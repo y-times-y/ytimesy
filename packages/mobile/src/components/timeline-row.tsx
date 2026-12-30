@@ -29,12 +29,12 @@ import {
 	secretRequestOutcome,
 } from "#/domain/secret-request";
 import type {
-	MessageSender,
 	NoticeSessionItem,
 	SessionItem,
 	UserMessageItem,
 } from "#/domain/session-item";
 import { userQuestionReply } from "#/domain/user-question";
+import { MESSAGE_SENDERS } from "#/domain/waiting-message";
 import { chatWebUrl } from "@/lib/links";
 import { openSheet } from "@/lib/open-sheet";
 import { color, radius, space } from "@/lib/theme";
@@ -247,15 +247,6 @@ function PushCardFor({
 	);
 }
 
-/** Who wrote a message the person did not. */
-const SENDERS: Partial<Record<MessageSender, string>> = {
-	"super-agent": "Super agent",
-	helper: "Helper",
-	lead: "Main",
-	wake: "ytimesy",
-	app: "ytimesy",
-};
-
 function UserMessage({
 	item,
 	chat,
@@ -263,7 +254,7 @@ function UserMessage({
 	item: UserMessageItem;
 	chat: ChatHandle;
 }) {
-	const sender = item.sentBy ? SENDERS[item.sentBy] : undefined;
+	const sender = item.sentBy ? MESSAGE_SENDERS[item.sentBy] : undefined;
 	// The others behind a turn wait on the message box, not here.
 	const waiting = item.queued === true && item.heldForSetup === true;
 	const menu = () =>

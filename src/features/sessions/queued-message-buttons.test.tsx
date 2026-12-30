@@ -73,6 +73,20 @@ describe("where a waiting message shows", () => {
 		).not.toContain("then the tests");
 	});
 
+	it("a Super agent's says who sent it, waiting and once read, and is not the person's to edit", () => {
+		const waiting = message({ sentBy: "super-agent" });
+		expect(buttons(waiting)).toEqual(["Send", "Remove"]);
+		expect(renderToStaticMarkup(<QueuedTray items={[waiting]} />)).toContain(
+			"Super agent",
+		);
+		const read = message({ sentBy: "super-agent", queued: undefined });
+		expect(
+			renderToStaticMarkup(
+				<SessionTimeline items={[read]} turnStatus="running" />,
+			),
+		).toContain("Super agent");
+	});
+
 	it("nothing is drawn when nothing waits", () => {
 		const sent = message({ queued: undefined });
 		expect(renderToStaticMarkup(<QueuedTray items={[sent]} />)).toBe("");

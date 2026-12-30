@@ -120,6 +120,7 @@ import {
 	sameJsonValue,
 } from "#/domain/unchanged-items";
 import { userQuestionReply } from "#/domain/user-question";
+import { MESSAGE_SENDERS } from "#/domain/waiting-message";
 import {
 	SetupProjectContext,
 	SetupRequestItem,
@@ -1345,6 +1346,11 @@ function SessionItemView({
 					data-role="user"
 					data-sending={item.sending ? "true" : undefined}
 				>
+					{item.sentBy === "super-agent" ? (
+						<span className="session-message-sender">
+							{MESSAGE_SENDERS[item.sentBy]}
+						</span>
+					) : null}
 					<MessageAttachments attachments={item.attachments} />
 					<p>
 						<MentionText text={item.text} />

@@ -8,6 +8,7 @@ import {
 	type SessionItem,
 	type UserMessageItem,
 } from "#/domain/session-item";
+import { waitingWords } from "#/domain/waiting-message";
 import { useAutoGrow } from "../app/use-auto-grow";
 import { MentionText } from "./agent-chip";
 
@@ -78,6 +79,7 @@ const QueuedMessage = memo(function QueuedMessage({
 		if (editing) field.current?.focus();
 	}, [editing]);
 	const shown = (draft ?? item.text).trim();
+	const words = waitingWords(item);
 	// In a computer's own queue: only what the app holding it takes.
 	const changeable = !item.onComputer || item.changeable === true;
 	const canSend = onSend && changeable && !item.heldForSetup && !item.released;
@@ -108,12 +110,15 @@ const QueuedMessage = memo(function QueuedMessage({
 					}}
 				/>
 			) : (
-				<p className="queued-tray-text" title={item.text || undefined}>
+				<p className="queued-tray-text" title={words.text || undefined}>
+					{words.from ? (
+						<span className="queued-tray-from">{words.from}</span>
+					) : null}
 					{item.attachments?.length ? (
 						<Paperclip size={13} strokeWidth={1.5} aria-hidden="true" />
 					) : null}
-					{item.text ? (
-						<MentionText text={item.text} />
+					{words.text ? (
+						<MentionText text={words.text} />
 					) : (
 						item.attachments?.map(({ name }) => name).join(", ")
 					)}
@@ -133,7 +138,7 @@ const QueuedMessage = memo(function QueuedMessage({
 								? "Sending now"
 								: "Queued in this chat"}
 				</span>
-				{onEdit && changeable ? (
+				{onEdit && changeable && words.from === null ? (
 					editing ? (
 						<>
 							<button

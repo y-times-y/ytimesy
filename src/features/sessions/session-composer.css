@@ -1315,6 +1315,11 @@ button.attachment-tile-body[data-state="open"] {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+.queued-tray-from {
+	margin-right: 8px;
+	color: rgba(255, 255, 255, 0.45);
+	font-weight: 500;
+}
 .queued-tray-text > svg {
 	display: inline;
 	margin-right: 6px;

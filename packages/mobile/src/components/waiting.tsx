@@ -10,6 +10,7 @@ import { type ComponentRef, useRef } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import type { UserMessageItem } from "#/domain/session-item";
+import { waitingWords } from "#/domain/waiting-message";
 import { color, space } from "@/lib/theme";
 import type { ChatHandle } from "@/stores/chat";
 import { Spinner } from "./brand";
@@ -27,7 +28,8 @@ export function waitingMenu(chat: ChatHandle, item: UserMessageItem) {
 	showMenu({
 		items: [
 			// Its files would be lost on the way back to the composer.
-			...(item.attachments?.length
+			// Another's words are not the person's to change.
+			...(item.attachments?.length || waitingWords(item).from
 				? []
 				: [
 						{
@@ -93,17 +95,23 @@ export function WaitingTray({
 function Waiting({ chat, item }: { chat: ChatHandle; item: UserMessageItem }) {
 	const leaving = item.released === true || item.sending === true;
 	const menu = () => waitingMenu(chat, item);
-	const text = item.text || item.attachments?.[0]?.name || "";
+	const words = waitingWords(item);
+	const text = words.text || item.attachments?.[0]?.name || "";
 	return (
 		<View style={styles.row}>
 			<Press
-				accessibilityLabel={`Queued: ${text}`}
+				accessibilityLabel={`Queued: ${words.from ? `${words.from}, ` : ""}${text}`}
 				disabled={leaving}
 				onPress={menu}
 				quietlyDisabled
 				style={styles.message}
 				testID="waiting-message"
 			>
+				{words.from ? (
+					<Txt numberOfLines={1} size="small" tone="muted" weight="600">
+						{words.from}
+					</Txt>
+				) : null}
 				{item.attachments?.length ? (
 					<Icon of={ImageIcon} size={15} tint={color.muted} />
 				) : null}
