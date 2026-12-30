@@ -268,6 +268,7 @@ import {
 	withoutDistantPages,
 } from "#/domain/transcript-page";
 import { sessionStoppedByUser } from "#/domain/turn-end";
+import { turnPhaseOf } from "#/domain/turn-phase";
 import { displayTurnStatus } from "#/domain/turn-saving";
 import type { HubStateMessage } from "#/domain/user-hub";
 import {
@@ -3574,7 +3575,7 @@ export function WorkspaceHome({
 					),
 					hasOlderItems: next.hasOlderItems,
 					turnStatus: stands ? current.turnStatus : progress.turnStatus,
-					turnPhase: progress.phase,
+					turnPhase: turnPhaseOf(progress),
 					usage: progress.usage ?? current.usage,
 				};
 				// A long run read at its end holds its latest pages, not every item since it opened.

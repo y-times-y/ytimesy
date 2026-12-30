@@ -14,7 +14,6 @@ import {
 	withQueuedUserMessages,
 } from "#/domain/session-item";
 import { SNAPSHOT_TURNS } from "#/domain/transcript-page";
-import type { TurnPhase } from "#/domain/turn-phase";
 import { database } from "./database";
 import { queuedTimelineItemSql } from "./queued-user-messages";
 import {
@@ -41,6 +40,7 @@ const UPDATE_COLUMNS = `s.user_id,s.id session_id,s.items_rev::text items_rev,pa
 	 /* a running turn on a chat with no machine yet is making or placing one; a flagged (waking) machine, for a few minutes at most */
 	 case when s.turn_status='running' and (s.provider_ref is null
 	   or (s.status='starting' and s.updated_at > now() - interval '3 minutes')) then 'workspace' end as turn_phase,
+	 s.provider_ref is not null as has_machine,
 	 (select jsonb_agg(${queuedTimelineItemSql} order by q.created_at,q.id) from agent_peer_inbox q
 	  where q.recipient_id=s.id and not q.accepted and q.queued_send is not null) as queued`;
 const updateJoins = (base: string) =>
@@ -64,8 +64,18 @@ type DeliveryRow = {
 	/** Messages still waiting behind the running turn, oldest first. */
 	queued: UserMessageItem[] | null;
 	turn_status: ConversationSnapshot["progress"]["turnStatus"];
-	turn_phase?: TurnPhase | null;
+	turn_phase?: ConversationSnapshot["progress"]["phase"] | null;
+	/** With a phase: the chat's own machine is waking, not a new one being made. */
+	has_machine?: boolean;
 };
+
+function phaseOf(row: DeliveryRow) {
+	if (!row.turn_phase) return {};
+	return {
+		phase: row.turn_phase,
+		...(row.has_machine ? { waking: true } : {}),
+	};
+}
 
 /** One stored item as the view shows it; null when the view drops it. */
 function publicItem(stored: unknown): SessionItem | null {
@@ -92,7 +102,7 @@ function snapshot(row: DeliveryRow): ConversationSnapshot {
 			items,
 			hasOlderItems: row.has_older_items,
 			turnStatus: row.turn_status,
-			...(row.turn_phase ? { phase: row.turn_phase } : {}),
+			...phaseOf(row),
 			usage: row.context_usage ?? recordedContextUsage(items),
 		},
 		window: {
@@ -127,7 +137,7 @@ function update(row: DeliveryRow): ConversationUpdate {
 		queued,
 		hasOlderItems: row.has_older_items,
 		turnStatus: row.turn_status,
-		...(row.turn_phase ? { phase: row.turn_phase } : {}),
+		...phaseOf(row),
 	};
 	// The stored usage covers every row; the page's own copy adds nothing to it.
 	const usage = row.context_usage ?? recordedContextUsage(queued);

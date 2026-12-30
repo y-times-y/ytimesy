@@ -300,9 +300,10 @@ it("names the workspace as the phase while a chat's sleeping machine wakes, and 
 	await markAgentSessionWaking(id);
 	const waking = await claim();
 	expect(waking.update.revision).not.toBe(first.update.revision);
-	expect((await conversationSnapshot("alice", id))?.progress.phase).toBe(
-		"workspace",
-	);
+	expect((await conversationSnapshot("alice", id))?.progress).toMatchObject({
+		phase: "workspace",
+		waking: true,
+	});
 	await settleConversationDelivery(waking, true);
 
 	await clearAgentSessionWaking(id);

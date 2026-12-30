@@ -97,15 +97,6 @@ export function deferredApiTurnWorkspace(
 		) => void;
 		/** The chat's VM runs (before its checkout): what needs only a running VM may start. */
 		onRunning?: (vm: WorkspaceId) => void;
-		/**
-		 * Told when waking the chat's existing machine takes longer than a moment
-		 * (`begin`), and when that wake ends, well or not (`end`). Both are best
-		 * effort: a failing write never fails the turn.
-		 */
-		wakingNotice?: {
-			begin: () => Promise<void>;
-			end: () => Promise<void>;
-		};
 	} = {},
 ) {
 	let prepared: Promise<AgentToolWorkspace> | undefined;
@@ -237,10 +228,7 @@ export function deferredApiTurnWorkspace(
 		const scoped = machinesForAgentSession(machines, bound.session);
 		const vm = WorkspaceId(bound.providerRef);
 		signal.throwIfAborted();
-		await withWakingNotice(
-			owner.providerRef ? options.wakingNotice : undefined,
-			() => turnSpan("ws:ensureRunning", () => scoped.ensureRunning(vm)),
-		);
+		await turnSpan("ws:ensureRunning", () => scoped.ensureRunning(vm));
 		options.onPhase?.("workspaceRunning");
 		signal.throwIfAborted();
 		options.onRunning?.(vm);
@@ -589,31 +577,3 @@ export async function blockGuestMetadata(
 
 /** How long a reader waits for its parent's VM (a writer's fork pauses it). */
 const SHARED_PARENT_WAIT_MS = 120_000;
-
-/** A machine that wakes faster than this is not worth a write. */
-const WAKING_NOTICE_AFTER_MS = 1_500;
-
-/**
- * Runs `wake`; if it is still going after a moment, tells `notice.begin()`,
- * and `notice.end()` once it settles. A fast wake writes nothing; a failing
- * notice never changes the wake's outcome.
- */
-async function withWakingNotice<T>(
-	notice: { begin: () => Promise<void>; end: () => Promise<void> } | undefined,
-	wake: () => Promise<T>,
-): Promise<T> {
-	if (!notice) return wake();
-	let begun: Promise<void> | undefined;
-	const timer = setTimeout(() => {
-		begun = notice.begin().catch(() => {});
-	}, WAKING_NOTICE_AFTER_MS);
-	try {
-		return await wake();
-	} finally {
-		clearTimeout(timer);
-		if (begun) {
-			await begun;
-			await notice.end().catch(() => {});
-		}
-	}
-}
