@@ -6,6 +6,10 @@ import {
 	verifyTurnBoxGrant,
 } from "../../domain/turn-box-grant";
 import { withCodexSubscriptionEgress } from "../adapters/codex-subscription-transport";
+import {
+	jobExecutionContext,
+	withJobExecutionContext,
+} from "./background-job-context";
 import { admitQueuedTurns, startBackgroundJob } from "./background-jobs";
 import { durableObjectLocation } from "./durable-object-location";
 import type { EdgeExecutorEnvironment } from "./environment";
@@ -20,8 +24,14 @@ const asRecord = (env: EdgeExecutorEnvironment) =>
 
 /** The edge Worker as the box API's host: Hyperdrive scopes, the chat's Durable Object, WebSocketPair. */
 function workerHost(env: EdgeExecutorEnvironment): TurnBoxHost {
+	// Kept from the request: a box's socket messages run outside its async
+	// context, and a job started without it waits for the minute's cron (a
+	// finished subagent's report did, 2026-12-30).
+	const invocation = jobExecutionContext();
 	const dispatch = (job: Parameters<typeof startBackgroundJob>[1]) =>
-		startBackgroundJob(env, job).then(() => undefined);
+		withJobExecutionContext(invocation, () =>
+			startBackgroundJob(env, job).then(() => undefined),
+		);
 	const chat = (turn: { user_id: string; session_id: string }) =>
 		env.MODEL_CONVERSATIONS.getByName(
 			modelConversationName({
