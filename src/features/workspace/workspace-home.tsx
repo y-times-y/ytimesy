@@ -163,6 +163,7 @@ import {
 import {
 	type Project,
 	projectDisplayName,
+	type RepositoryChoice,
 	repositoriesForProject,
 	selectedProjectIdAfterDelete,
 } from "#/domain/projects";
@@ -518,6 +519,7 @@ import {
 } from "./pull-request-detail-query";
 import type { PullRequestChat } from "./pull-request-marks";
 import { referenceClick } from "./reference-click";
+import { referenceRepository } from "./reference-repository";
 import { chatRemoval, projectRemoval } from "./sidebar-removals";
 import { readCloudConsentFn } from "./training-consent.fn";
 import { UsageWarningBanner } from "./usage-warning-banner";
@@ -5682,16 +5684,51 @@ export function WorkspaceHome({
 		[labelProjectName, threadsKey],
 	);
 	/**
-	 * A pull request or issue chip was clicked: when it is in this project it
+	 * A pull request or issue chip was clicked: when the app can read its
+	 * repository (reference-repository.ts) it
 	 * shows in the side panel beside the chat (never switching chat; the chat
 	 * that owns a pull request is offered there), else it opens on GitHub.
 	 */
 	function openReferenceInApp(detail: OpenReferenceDetail) {
-		const repository = `${detail.owner}/${detail.repo}`.toLowerCase();
-		const connected = projectRepositories.find(
-			(candidate) => candidate.fullName.toLowerCase() === repository,
-		);
-		if (!connected) return;
+		const fullName = `${detail.owner}/${detail.repo}`;
+		const reachableKey = ["github", "repositories"];
+		const connected = referenceRepository({
+			fullName,
+			project: selectedProject,
+			projects: projects.data ?? [],
+			reachable: queryClient.getQueryData<{
+				repositories: RepositoryChoice[];
+			}>(reachableKey)?.repositories,
+		});
+		if (!connected) {
+			// In no project: GitHub's list says whether the app can read it. The
+			// list is read once and kept; without it the link opens GitHub.
+			const read = queryClient.getQueryState(reachableKey)?.status;
+			if (read === "success" || read === "error") return;
+			detail.handled = true;
+			const onGitHub = () =>
+				window.open(
+					`https://github.com/${fullName}/${detail.kind === "pull-request" ? "pull" : "issues"}/${detail.number}`,
+					"_blank",
+					"noopener,noreferrer",
+				);
+			void queryClient
+				.fetchQuery({
+					queryKey: reachableKey,
+					queryFn: () =>
+						requestJson<{ repositories: RepositoryChoice[] }>(
+							"/api/github/repositories",
+						),
+					staleTime: 5 * 60_000,
+					retry: false,
+				})
+				.then(() => {
+					const again = { ...detail, handled: false };
+					openReferenceRef.current(again);
+					if (!again.handled) onGitHub();
+				}, onGitHub);
+			return;
+		}
 		const key = referenceKey(detail);
 		if (detail.kind === "number") {
 			// A bare #12: a listed pull request is known; any other number is
@@ -5737,11 +5774,11 @@ export function WorkspaceHome({
 		const openInWorkPage = () => {
 			const target = workItemsTarget(
 				detail,
-				projectRepositories.filter((candidate) =>
-					workRepositories.some(
-						(work) => work.repositoryId === candidate.repositoryId,
-					),
-				),
+				workRepositories.some(
+					(work) => work.repositoryId === connected.repositoryId,
+				)
+					? [connected]
+					: [],
 				Date.now(),
 			);
 			if (!target) return;
