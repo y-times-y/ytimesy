@@ -1,10 +1,11 @@
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import { ArrowUpRight, ChevronRight, Lock, Plus } from "lucide-react-native";
+import { ChevronRight, Lock } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, StyleSheet, View } from "react-native";
 import { addedProjectBranch } from "#/domain/add-project";
 import { Field } from "@/components/field";
+import { Mark } from "@/components/marks";
 import { Sheet } from "@/components/sheet";
 import { Button, ErrorNote, Icon, Press, Txt } from "@/components/ui";
 import { ApiError, errorMessage, getJson, postJson } from "@/lib/api";
@@ -12,7 +13,9 @@ import type { Project } from "@/lib/chats";
 import { connectGithub } from "@/lib/github";
 import { haptic } from "@/lib/haptics";
 import {
+	madeMeanwhile,
 	newRepositories,
+	newRepositoryUrl,
 	type RepositoryChoice,
 	repositoryName,
 } from "@/lib/setup";
@@ -25,35 +28,57 @@ type Github = {
 	readonly repositories: readonly RepositoryChoice[];
 	readonly installationUrl: string;
 	readonly canCreateRepository?: boolean;
+	/** Where the person lets ytimesy create repositories, when that is all it takes. */
+	readonly approveCreationUrl?: string;
 };
 
-const NEW_REPOSITORY_URL = "https://github.com/new?visibility=private";
 /** The server's answer when GitHub is not connected, or no longer. */
 const CONNECT_FIRST = 409;
 /** More than this and searching is quicker than scrolling. */
 const MOST_ROWS = 60;
+/** Fewer than this and looking is quicker than typing. */
+const SEARCH_FROM = 8;
 
-/** Connect GitHub, then pick a repository or make a new one. A thread in it follows. */
+/** Shows a page of GitHub's; resolves once the person is back in the app. */
+async function backFrom(url: string) {
+	const { type } = await WebBrowser.openBrowserAsync(url);
+	// Android answers at once, with the page still in front.
+	if (type !== "opened") return;
+	await new Promise<void>((resolve) => {
+		let away = AppState.currentState !== "active";
+		const change = AppState.addEventListener("change", (state) => {
+			if (state !== "active") away = true;
+			else if (away) {
+				change.remove();
+				resolve();
+			}
+		});
+	});
+}
+
+/** Name a new project, or open a repository. A thread in it follows. */
 export default function AddProjectSheet() {
 	const projects = useApp((state) => state.projects);
 	const [github, setGithub] = useState<Github | null>(null);
 	const [unconnected, setUnconnected] = useState(false);
 	const [query, setQuery] = useState("");
-	/** The new repository's name; null while none is being made. */
-	const [name, setName] = useState<string | null>(null);
+	const [name, setName] = useState("");
 	/** What is under way: "connect", "create", or a repository's id. */
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 
 	const read = useCallback(async () => {
 		try {
-			setGithub(await getJson<Github>("/api/github/repositories"));
+			const now = await getJson<Github>("/api/github/repositories");
+			setGithub(now);
 			setUnconnected(false);
 			setError(null);
+			return now;
 		} catch (cause) {
 			if (cause instanceof ApiError && cause.status === CONNECT_FIRST)
-				return setUnconnected(true);
-			setError(errorMessage(cause));
+				setUnconnected(true);
+			else setError(errorMessage(cause));
+			return null;
 		}
 	}, []);
 	useEffect(() => void read(), [read]);
@@ -94,13 +119,49 @@ export default function AddProjectSheet() {
 			recheckChats();
 			await read();
 		});
-	const add = (what: string, path: string, body: unknown) =>
-		run(what, async () => {
-			const project = await postJson<Project>(path, body);
-			await projectAdded(project);
-			haptic("success");
-			router.back();
-			newThread(project.id);
+	/** The project is there: its first thread opens. */
+	const added = async (project: Project) => {
+		await projectAdded(project);
+		haptic("success");
+		router.back();
+		newThread(project.id);
+	};
+	const fromRepository = (repository: RepositoryChoice) =>
+		postJson<Project>("/api/projects", {
+			installationId: repository.installationId,
+			repositoryId: repository.repositoryId,
+			branch: addedProjectBranch(repository),
+		});
+	const wanted = repositoryName(name);
+	const create = () =>
+		run("create", async () => {
+			if (!wanted || !github) return;
+			let allowed = github.canCreateRepository !== false;
+			const { approveCreationUrl } = github;
+			if (!allowed && approveCreationUrl) {
+				// Asked once: from then on a name is all it takes.
+				await backFrom(approveCreationUrl);
+				allowed = (await read())?.canCreateRepository !== false;
+				if (!allowed)
+					throw new Error(
+						"Approve the new permission on GitHub, then tap Create again.",
+					);
+			}
+			if (allowed)
+				return added(
+					await postJson<Project>("/api/github/repositories", { name: wanted }),
+				);
+			await backFrom(newRepositoryUrl(wanted));
+			const now = await read();
+			const made = madeMeanwhile(
+				github.repositories,
+				now?.repositories ?? [],
+				wanted,
+			);
+			if (made) return added(await fromRepository(made));
+			setError(
+				"ytimesy cannot see that repository yet. Choose it under Repositories on GitHub.",
+			);
 		});
 
 	if (unconnected)
@@ -111,6 +172,7 @@ export default function AddProjectSheet() {
 				</Txt>
 				{error ? <ErrorNote message={error} /> : null}
 				<Button
+					icon={<Mark of="github" size={19} tint={color.onPrimary} />}
 					busy={busy === "connect"}
 					onPress={connect}
 					testID="connect-github"
@@ -120,66 +182,44 @@ export default function AddProjectSheet() {
 		);
 
 	const found = newRepositories(github?.repositories ?? [], projects, query);
-	const wanted = name === null ? null : repositoryName(name);
+	const total = found.length;
+	const listed = github?.repositories.length ?? 0;
 	return (
-		<Sheet testID="add-project" title="Add a project" typing>
-			{error ? <ErrorNote message={error} /> : null}
+		<Sheet testID="add-project" title="New project" typing>
 			{github ? (
 				<>
-					{name === null ? (
-						<Press
-							onPress={() =>
-								github.canCreateRepository === false
-									? openGithub(NEW_REPOSITORY_URL)
-									: setName("")
-							}
-							style={styles.row}
-							testID="new-repository"
-						>
-							<Icon of={Plus} tint={color.text} />
-							<Txt size="row" style={styles.grow}>
-								New repository
-							</Txt>
-							{github.canCreateRepository === false ? (
-								<Icon of={ArrowUpRight} size={16} tint={color.muted} />
-							) : null}
-						</Press>
-					) : (
-						<View style={styles.create}>
-							<Field
-								accessibilityLabel="Repository name"
-								autoFocus
-								editable={busy === null}
-								onChangeText={setName}
-								placeholder="my-new-app"
-								returnKeyType="done"
-								value={name}
-							/>
-							<View style={styles.buttons}>
-								<Button
-									disabled={busy !== null}
-									kind="quiet"
-									onPress={() => setName(null)}
-									style={styles.grow}
-									title="Cancel"
-								/>
-								<Button
-									busy={busy === "create"}
-									disabled={!wanted || busy !== null}
-									onPress={() =>
-										add("create", "/api/github/repositories", { name: wanted })
-									}
-									style={styles.grow}
-									testID="create-repository"
-									title="Create"
-								/>
-							</View>
-							<Txt size="small" tone="muted">
-								Private, on your GitHub.
-							</Txt>
-						</View>
-					)}
-					{name === null && github.repositories.length ? (
+					<View style={styles.create}>
+						<Field
+							accessibilityLabel="Project name"
+							editable={busy === null}
+							onChangeText={setName}
+							onSubmitEditing={create}
+							placeholder="Project name"
+							returnKeyType="go"
+							testID="project-name"
+							value={name}
+						/>
+						<Button
+							busy={busy === "create"}
+							disabled={!wanted || busy !== null}
+							onPress={create}
+							testID="create-repository"
+							title="Create"
+						/>
+						<Txt size="small" style={styles.center} tone="muted">
+							{wanted
+								? `Makes ${wanted}, private, on your GitHub.`
+								: "A private repository on your GitHub."}
+						</Txt>
+					</View>
+					{error ? <ErrorNote message={error} /> : null}
+					<View style={styles.from}>
+						<Mark of="github" size={16} tint={color.secondary} />
+						<Txt size="label" style={styles.grow} tone="secondary" weight="600">
+							Or open a repository
+						</Txt>
+					</View>
+					{listed >= SEARCH_FROM || query ? (
 						<Field
 							accessibilityLabel="Search repositories"
 							onChangeText={setQuery}
@@ -188,74 +228,69 @@ export default function AddProjectSheet() {
 							value={query}
 						/>
 					) : null}
-					{name === null ? (
-						<>
-							<View>
-								{found.slice(0, MOST_ROWS).map((repository) => {
-									const id = String(repository.repositoryId);
-									const [owner, ...rest] = repository.fullName.split("/");
-									return (
-										<Press
-											accessibilityLabel={`Add ${repository.fullName}`}
-											disabled={busy !== null}
-											key={id}
-											onPress={() =>
-												add(id, "/api/projects", {
-													installationId: repository.installationId,
-													repositoryId: repository.repositoryId,
-													branch: addedProjectBranch(repository),
-												})
-											}
-											quietlyDisabled={busy === id}
-											style={styles.row}
-										>
-											<View style={styles.names}>
-												<Txt numberOfLines={1} size="row">
-													{rest.join("/")}
-												</Txt>
-												<Txt numberOfLines={1} size="small" tone="muted">
-													{owner}
-												</Txt>
-											</View>
-											{busy === id ? (
-												<ActivityIndicator color={color.muted} size="small" />
-											) : repository.private ? (
-												<Icon of={Lock} size={14} tint={color.muted} />
-											) : null}
-										</Press>
-									);
-								})}
-								{found.length ? null : (
-									<Txt size="label" tone="muted">
-										{query.trim()
-											? "No repositories match."
-											: github.repositories.length
-												? "Every repository is already a project."
-												: "ytimesy cannot see any repositories yet."}
-									</Txt>
-								)}
-								{found.length > MOST_ROWS ? (
-									<Txt size="small" style={styles.more} tone="muted">
-										Search to see {found.length - MOST_ROWS} more.
-									</Txt>
-								) : null}
-							</View>
-							<Press
-								accessibilityRole="link"
-								onPress={() => openGithub(github.installationUrl)}
-								style={styles.row}
-								testID="github-access"
-							>
-								<Txt size="label" style={styles.grow} tone="secondary">
-									Choose repositories on GitHub
-								</Txt>
-								<Icon of={ChevronRight} size={16} tint={color.muted} />
-							</Press>
-						</>
-					) : null}
+					<View>
+						{found.slice(0, MOST_ROWS).map((repository) => {
+							const id = String(repository.repositoryId);
+							const [owner, ...rest] = repository.fullName.split("/");
+							return (
+								<Press
+									accessibilityLabel={`Add ${repository.fullName}`}
+									disabled={busy !== null}
+									key={id}
+									onPress={() =>
+										run(id, async () => added(await fromRepository(repository)))
+									}
+									quietlyDisabled={busy === id}
+									style={styles.row}
+								>
+									<View style={styles.names}>
+										<Txt numberOfLines={1} size="row">
+											{rest.join("/")}
+										</Txt>
+										<Txt numberOfLines={1} size="small" tone="muted">
+											{owner}
+										</Txt>
+									</View>
+									{busy === id ? (
+										<ActivityIndicator color={color.muted} size="small" />
+									) : repository.private ? (
+										<Icon of={Lock} size={14} tint={color.muted} />
+									) : null}
+								</Press>
+							);
+						})}
+						{total ? null : (
+							<Txt size="label" tone="muted">
+								{query.trim()
+									? "No repositories match."
+									: listed
+										? "Every repository is already a project."
+										: "ytimesy cannot see any repositories yet."}
+							</Txt>
+						)}
+						{total > MOST_ROWS ? (
+							<Txt size="small" style={styles.more} tone="muted">
+								Search to see {total - MOST_ROWS} more.
+							</Txt>
+						) : null}
+					</View>
+					<Press
+						accessibilityRole="link"
+						onPress={() => openGithub(github.installationUrl)}
+						style={styles.row}
+						testID="github-access"
+					>
+						<Txt size="label" style={styles.grow} tone="secondary">
+							Choose repositories on GitHub
+						</Txt>
+						<Icon of={ChevronRight} size={16} tint={color.muted} />
+					</Press>
 				</>
 			) : error ? (
-				<Button kind="quiet" onPress={() => void read()} title="Try again" />
+				<>
+					<ErrorNote message={error} />
+					<Button kind="quiet" onPress={() => void read()} title="Try again" />
+				</>
 			) : (
 				<ActivityIndicator color={color.muted} />
 			)}
@@ -273,6 +308,14 @@ const styles = StyleSheet.create({
 	grow: { flex: 1 },
 	names: { flex: 1, gap: 2 },
 	create: { gap: space.md },
-	buttons: { flexDirection: "row", gap: space.sm },
+	from: {
+		alignItems: "center",
+		borderTopColor: color.line,
+		borderTopWidth: 1,
+		flexDirection: "row",
+		gap: space.sm,
+		paddingTop: space.lg,
+	},
+	center: { textAlign: "center" },
 	more: { paddingVertical: space.md },
 });

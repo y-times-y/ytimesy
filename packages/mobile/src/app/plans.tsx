@@ -9,6 +9,7 @@ import type {
 } from "#/domain/subscription-accounts";
 import { Field } from "@/components/field";
 import { openLink } from "@/components/markdown";
+import { Mark } from "@/components/marks";
 import { Sheet } from "@/components/sheet";
 import { Button, Card, ErrorNote, Icon, Txt } from "@/components/ui";
 import { call, errorMessage } from "@/lib/api";
@@ -29,6 +30,7 @@ type Login =
 const BY_CODE = [
 	{
 		provider: "codex",
+		mark: "openai",
 		title: "ChatGPT",
 		start: "startChatgpt",
 		poll: "pollChatgpt",
@@ -39,6 +41,7 @@ const BY_CODE = [
 	},
 	{
 		provider: "grok",
+		mark: "grok",
 		title: "Grok",
 		start: "startGrok",
 		poll: "pollGrok",
@@ -98,14 +101,17 @@ export default function PlansSheet() {
 }
 
 function Heading({
+	mark,
 	title,
 	state,
 }: {
+	mark: string;
 	title: string;
 	state: SubscriptionAccount["state"] | undefined;
 }) {
 	return (
 		<View style={styles.heading}>
+			<Mark of={mark} />
 			<Txt size="row" style={styles.grow} tone="strong" weight="600">
 				{title}
 			</Txt>
@@ -192,7 +198,7 @@ function CodePlan({
 	const said = error ?? (login.status === "failed" ? login.message : null);
 	return (
 		<Card testID={`plan-${plan.provider}`}>
-			<Heading state={state} title={plan.title} />
+			<Heading mark={plan.mark} state={state} title={plan.title} />
 			{login.status === "pending" ? (
 				<>
 					<Txt
@@ -271,7 +277,7 @@ function ClaudePlan({
 	};
 	return (
 		<Card testID="plan-claude">
-			<Heading state={state} title="Claude" />
+			<Heading mark="anthropic" state={state} title="Claude" />
 			{state === "valid" || state === "limited" ? null : token === null ? (
 				<Button
 					disabled={!ready}
@@ -311,7 +317,7 @@ function ClaudePlan({
 }
 
 const styles = StyleSheet.create({
-	heading: { alignItems: "center", flexDirection: "row", gap: space.xs + 2 },
+	heading: { alignItems: "center", flexDirection: "row", gap: space.sm },
 	grow: { flex: 1 },
 	code: {
 		fontFamily: mono,

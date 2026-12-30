@@ -17,7 +17,7 @@ const LINKS = [
 
 const SCREENS = [
 	{ title: "AI plans", path: "/plans" },
-	{ title: "Add a project", path: "/add-project" },
+	{ title: "New project", path: "/add-project" },
 ] as const;
 
 export default function SettingsSheet() {

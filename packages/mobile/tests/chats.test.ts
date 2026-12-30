@@ -31,7 +31,7 @@ describe("chats", () => {
 describe("models", () => {
 	it("puts plans before keys, and a key's models under their maker", () => {
 		const model = (id: string) => ({ id, label: id }) as Parameters<typeof modelSections>[0][number];
-		expect(modelSections([model("gpt-6.1-sol")], [model("api/k/x-ai%2Fgrok-4.7"), model("claude-code/opus")]).map(({ title, caption }) => `${title}, ${caption}`)).toEqual(["OpenAI, ChatGPT plan", "Anthropic, Claude plan", "xAI, Your API key"]);
+		expect(modelSections([model("gpt-6.1-sol")], [model("api/k/x-ai%2Fgrok-4.7"), model("claude-code/opus")]).map(({ title, caption }) => `${title}, ${caption}`)).toEqual(["ChatGPT, Your plan", "Claude, Your plan", "xAI, Your API key"]);
 	});
 	it("knows a model's runtime by its id", () => {
 		expect([harnessOf("gpt-6.1-sol"), harnessOf("claude-code/opus")]).toEqual(["codex", "api"]);

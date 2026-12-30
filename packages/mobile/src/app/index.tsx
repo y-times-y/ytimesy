@@ -98,10 +98,10 @@ function Current() {
 			) : loaded ? (
 				<Empty
 					action={{
-						title: "Add a project",
+						title: "New project",
 						onPress: () => router.push("/add-project"),
 					}}
-					detail="Pick a repository, or start a new one."
+					detail="Start a new one, or open a repository."
 					title="No projects yet"
 				/>
 			) : (

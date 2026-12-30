@@ -67,25 +67,25 @@ const functions = new Map(
 
 const reasoning = {
 	levels: [
-		{ id: "low", label: "Low" },
-		{ id: "medium", label: "Medium" },
-		{ id: "high", label: "High" },
+		{ id: "low", label: "low" },
+		{ id: "medium", label: "medium" },
+		{ id: "high", label: "high" },
 	],
 	defaultLevelId: "medium",
 };
 /** The ChatGPT plan's models: bare ids. */
 const MODELS = [
-	{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol", supportsFastMode: true, speeds: [{ id: "fast", priceMultiple: 2 }], reasoning },
-	{ id: "gpt-6-astra", label: "GPT-6 Astra", reasoning: { levels: [{ id: "high", label: "High" }], defaultLevelId: "high" } },
+	{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol", contextCapacity: 272_000, supportsFastMode: true, speeds: [{ id: "fast", priceMultiple: 2 }], reasoning },
+	{ id: "gpt-6-astra", label: "GPT-6 Astra", reasoning: { levels: [{ id: "high", label: "high" }], defaultLevelId: "high" } },
 ];
 /** The other runtime's: the Claude plan, then models on API keys ("api/<connection>/<model>"). */
 const KEY = "33333333-3333-4333-8333-333333333333";
 const API_MODELS = [
 	{ id: "claude-code/claude-opus-5-5", label: "Claude Opus 5.5" },
 	{ id: "claude-code/claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
-	{ id: `api/${KEY}/${encodeURIComponent("x-ai/grok-4.7")}`, label: "Grok 4.7" },
-	{ id: `api/${KEY}/${encodeURIComponent("google/gemini-3-pro")}`, label: "Gemini 3 Pro" },
-	{ id: `api/${KEY}/${encodeURIComponent("anthropic/claude-haiku-5.5")}`, label: "Claude Haiku 5.5", notice: "Uses your API key" },
+	{ id: `api/${KEY}/${encodeURIComponent("x-ai/grok-4.7")}`, label: "Grok 4.7 · OpenRouter" },
+	{ id: `api/${KEY}/${encodeURIComponent("google/gemini-3-pro")}`, label: "Gemini 3 Pro · OpenRouter" },
+	{ id: `api/${KEY}/${encodeURIComponent("anthropic/claude-haiku-5.5")}`, label: "Claude Haiku 5.5 · OpenRouter", contextCapacity: 400_000 },
 ];
 
 const DIFF = [
@@ -122,6 +122,8 @@ function seed() {
 		merged: new Set(),
 		deletions: 0,
 		githubConnected: true,
+		/** May ytimesy create repositories: "yes", "ask" (the person has yet to approve), or "no". */
+		creation: "yes",
 		githubStates: new Set(),
 		plans: new Set(["codex", "claude"]),
 		/** Codes shown and not used yet, by plan; true once the maker's page was opened. */
@@ -660,6 +662,7 @@ const server = createServer(async (request, response) => {
 		const sessions = state?.sessions ?? [];
 		if (url.searchParams.get("account") === "new") seedNew();
 		else seed();
+		state.creation = url.searchParams.get("creation") ?? "yes";
 		for (const session of sessions) state.sessions.add(session);
 		return send(response, 200, { ok: true });
 	}
@@ -688,6 +691,11 @@ const server = createServer(async (request, response) => {
 	if (url.pathname === "/__test/app") {
 		state.app.opened += 1;
 		return send(response, 200, "<!doctype html><meta name=viewport content='width=device-width'><h1>Hello from your app</h1>", { "content-type": "text/html" });
+	}
+	// GitHub's page for a new permission, approved by opening it.
+	if (url.pathname === "/__test/permission") {
+		state.creation = "yes";
+		return send(response, 200, "<!doctype html><meta name=viewport content='width=device-width'><h1>Permission approved</h1>", { "content-type": "text/html" });
 	}
 	// GitHub's page, where the person says yes at once.
 	if (url.pathname === "/__test/github") {
@@ -788,7 +796,8 @@ const server = createServer(async (request, response) => {
 	}
 	if (url.pathname === "/api/github/repositories") {
 		if (!state.githubConnected) return send(response, 409, "Connect GitHub to choose repositories.");
-		if (request.method === "GET") return send(response, 200, { repositories: REPOSITORIES, installationUrl: `${origin}/__test/approve`, canCreateRepository: true });
+		if (request.method === "GET") return send(response, 200, { repositories: REPOSITORIES, installationUrl: `${origin}/__test/approve`, canCreateRepository: state.creation === "yes", ...(state.creation === "ask" ? { approveCreationUrl: `${origin}/__test/permission` } : {}) });
+		if (state.creation !== "yes") return send(response, 409, { error: "ytimesy's GitHub app cannot create repositories. Create it on GitHub, then add it here." });
 		const { name } = JSON.parse(await readBody(request));
 		if (!/^[A-Za-z0-9_.-]{1,100}$/.test(name)) return send(response, 400, "Repository name is invalid.");
 		return send(response, 200, addProject({ installationId: 2, repositoryId: 1000 + state.projects.length, fullName: `test-person/${name}`, defaultBranch: "main" }));

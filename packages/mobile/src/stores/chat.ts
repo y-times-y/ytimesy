@@ -13,6 +13,7 @@ import {
 	type ModelSection,
 	modelSections,
 	offersFast,
+	tidied,
 } from "@/lib/models";
 import { readStored, removeStored, writeStored } from "@/lib/storage";
 import { reuseRows, type TimelineRow, timelineRows } from "@/lib/timeline";
@@ -188,7 +189,7 @@ function createChat(projectId: string, openedId: string | null) {
 			turnStatus,
 			phase: view.turnPhase,
 			branch: view.selectedBranch ?? state.branch,
-			models: view.models?.length ? view.models : state.models,
+			models: view.models?.length ? view.models.map(tidied) : state.models,
 			listedModelId: view.listedModelId || state.listedModelId,
 			canSend: view.canSend ?? true,
 			blockers: view.sendBlockers ?? [],
@@ -213,7 +214,7 @@ function createChat(projectId: string, openedId: string | null) {
 				// Not made yet: only what a first message needs to know.
 				const { models, listedModelId, canSend, sendBlockers } = answer.view;
 				set({
-					models: models ?? [],
+					models: (models ?? []).map(tidied),
 					listedModelId: listedModelId ?? "",
 					canSend: canSend ?? true,
 					blockers: sendBlockers ?? [],

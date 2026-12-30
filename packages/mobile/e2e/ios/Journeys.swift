@@ -147,16 +147,15 @@ final class Journeys: XCTestCase {
 		XCUIDevice.shared.system.open(URL(string: "exp://127.0.0.1:8091")!)
 		see("No projects yet", 40)
 		keep("setup-1-empty")
-		app.buttons["Add a project"].firstMatch.tap()
+		app.buttons["New project"].firstMatch.tap()
 		XCTAssertTrue(id("connect-github").waitForExistence(timeout: 10))
 		keep("setup-2-github")
 		id("connect-github").tap()
 		allowBrowser()
-		XCTAssertTrue(id("new-repository").waitForExistence(timeout: 20))
+		XCTAssertTrue(id("project-name").waitForExistence(timeout: 20))
 		keep("setup-3-repositories")
-		id("new-repository").tap()
-		let name = app.textFields["Repository name"]
-		XCTAssertTrue(name.waitForExistence(timeout: 5))
+		let name = id("project-name")
+		name.tap()
 		name.typeText("My first app")
 		keep("setup-4-create")
 		id("create-repository").tap()
@@ -225,6 +224,81 @@ final class Journeys: XCTestCase {
 		usleep(700_000)
 		XCTAssertEqual(try ran().last, "echo y")
 		keep("setup-t2-control")
+	}
+
+	/// The model: how hard it thinks by a drag, another source, a model from it.
+	func test9Models() throws {
+		arrive()
+		element("Fix flaky checkout test").tap()
+		XCTAssertTrue(id("model-button").waitForExistence(timeout: 10))
+		id("model-button").tap()
+		XCTAssertTrue(id("level-high").waitForExistence(timeout: 10))
+		keep("setup-m1-models")
+		let low = id("level-low").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+		id("level-medium").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: low)
+		see("Low")
+		id("level-high").tap()
+		XCTAssertTrue(app.staticTexts["High"].waitForExistence(timeout: 3))
+		id("source-claude").tap()
+		id("model-claude-code/claude-opus-5-5").tap()
+		keep("setup-m2-claude")
+		app.swipeDown(velocity: .fast)
+		see("Model: Claude Opus 5.5")
+	}
+
+	/// ytimesy may not create repositories yet: approved once, the project is made.
+	func test10ApproveCreatingRepositories() throws {
+		arrive()
+		_ = try read("reset?creation=ask")
+		id("sidebar-new-thread").tap()
+		XCTAssertTrue(id("choose-project").waitForExistence(timeout: 10))
+		id("choose-project").tap()
+		XCTAssertTrue(id("add-project").waitForExistence(timeout: 10))
+		id("add-project").tap()
+		XCTAssertTrue(id("project-name").waitForExistence(timeout: 10))
+		id("project-name").tap()
+		id("project-name").typeText("Side idea")
+		keep("setup-n1-name")
+		id("create-repository").tap()
+		see("Permission approved", 20)
+		app.buttons["Done"].firstMatch.tap()
+		let end = Date().addingTimeInterval(15)
+		while Date() < end, !(try projects().contains("test-person/Side-idea")) { usleep(300_000) }
+		XCTAssertTrue(try projects().contains("test-person/Side-idea"))
+		usleep(900_000)
+		keep("setup-n2-made")
+	}
+
+	/// Every other screen, kept to look at.
+	func test11Tour() throws {
+		app.terminate()
+		_ = try read("reset")
+		XCUIDevice.shared.system.open(URL(string: "exp://127.0.0.1:8091")!)
+		arrive()
+		keep("setup-z1-sidebar")
+		id("open-settings").tap()
+		XCTAssertTrue(id("sign-out").waitForExistence(timeout: 10))
+		keep("setup-z2-settings")
+		app.swipeDown(velocity: .fast)
+		id("open-pulls").tap()
+		XCTAssertTrue(id("pull-128").waitForExistence(timeout: 10))
+		keep("setup-z3-pulls")
+		id("pull-128").tap()
+		see("Unit tests")
+		keep("setup-z4-pull")
+		app.navigationBars.buttons.firstMatch.tap()
+		app.navigationBars.buttons.firstMatch.tap()
+		element("Fix flaky checkout test").tap()
+		XCTAssertTrue(id("chat-menu").waitForExistence(timeout: 10))
+		keep("setup-z5-chat")
+		id("chat-menu").tap()
+		keep("setup-z6-menu")
+		app.buttons["Changes"].firstMatch.tap()
+		keep("setup-z7-changes")
+	}
+
+	private func projects() throws -> [String] {
+		try read("state")["projects"] as? [String] ?? []
 	}
 
 	private func ran() throws -> [String] {
