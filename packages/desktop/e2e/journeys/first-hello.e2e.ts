@@ -127,7 +127,7 @@ test("a task sent before there is a project waits, and goes by itself once a fol
 		"first-hello-task-first",
 		async (app) => {
 			await waitUntil(
-				async () => (await hello(app)).startsWith("Hi Maya."),
+				async () => (await hello(app)) === "What should we work on?",
 				"the hello",
 			);
 			app.model.sent.add("Add a changelog");

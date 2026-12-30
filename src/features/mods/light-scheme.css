@@ -728,6 +728,7 @@ html[data-app-scheme="light"] .mods-review-shot figcaption { color: #5c5c5c; }
 html[data-app-scheme="light"] .mods-undo { color: var(--text, #141414); }
 /* src/features/onboarding/first-hello.css */
 html[data-app-scheme="light"] .first-hello .first-hello-primary { color: var(--app-canvas, #eeeeee); }
+html[data-app-scheme="light"] .first-project-note button { color: var(--app-canvas, #eeeeee); }
 /* src/features/onboarding/first-run.css */
 html[data-app-scheme="light"] .first-run { background: #ffffff; color: #141414; }
 html[data-app-scheme="light"] .first-run-progress { color: #a3a3a3; }
@@ -956,6 +957,7 @@ html[data-app-scheme="light"] .base-branch-current:hover { color: rgba(0, 0, 0, 
 html[data-app-scheme="light"] .base-branch-from { color: rgba(0, 0, 0, 0.35); }
 :where(html[data-app-scheme="light"]) .session-launcher[data-layout="chat"] .session-composer { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); }
 html[data-app-scheme="light"] .session-launcher[data-layout="chat"] .session-composer:has(textarea:focus-visible) { box-shadow: inset 0 0 0 1px #7f7f7f, 0 1px 4px rgba(0, 0, 0, 0.07); }
+html[data-app-scheme="light"] .new-chat-headline > .local-folder-chip .menu-select-trigger { border: 1px solid rgba(0, 0, 0, 0.122); background: rgba(0, 0, 0, 0.039); color: #141414; }
 html[data-app-scheme="light"] .session-exploration > summary:hover .session-activity-title { color: rgba(0, 0, 0, 0.7); }
 html[data-app-scheme="light"] .session-tool-verb { color: #2b2b2b; }
 html[data-app-scheme="light"] .session-tool-target { color: #5c5c5c; }
