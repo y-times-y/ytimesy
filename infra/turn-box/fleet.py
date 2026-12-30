@@ -108,6 +108,8 @@ spec = {
 }
 if asg.describe_auto_scaling_groups(AutoScalingGroupNames=[args.name])["AutoScalingGroups"]:
     spec.pop("Tags")
+    # The group sizes itself (scaling.py); an update must not shrink it mid-rush.
+    spec.pop("DesiredCapacity")
     asg.update_auto_scaling_group(**spec)
     # Boxes already running keep their old template; replace them one at a time.
     asg.start_instance_refresh(AutoScalingGroupName=args.name, Preferences={"MinHealthyPercentage": 50})
