@@ -1,5 +1,6 @@
 import { Auth } from "#/components/auth/auth";
 import { BinaryRain } from "#/components/brand/binary/binary-rain";
+import { AuthForms } from "./auth-forms";
 import { OnboardingShell } from "./onboarding-shell";
 import { SignInStage } from "./sign-in-stage";
 
@@ -14,7 +15,9 @@ export function SignInScreen() {
 	return (
 		<OnboardingShell beside={<SignInStage />}>
 			<BinaryRain />
-			<Auth view="signIn" />
+			<AuthForms>
+				<Auth view="signIn" />
+			</AuthForms>
 		</OnboardingShell>
 	);
 }
