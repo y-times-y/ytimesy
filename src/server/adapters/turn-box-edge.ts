@@ -370,11 +370,9 @@ export function createTurnBoxEdgeOps(
 				const machines = options.machines;
 				// A local chat's work stays in its worktree on the user's
 				// computer: nothing to push from here (docs/local-execution.md).
-				if (
-					machines &&
-					turn.executor !== "device" &&
-					(saved === "completed" || (saved === "cancelled" && input.publish))
-				)
+				// However it ended: a stopped or failed turn's next message starts
+				// too, and a failed helper is reported to its lead.
+				if (machines && turn.executor !== "device" && saved)
 					await afterBoxTurnSettled(
 						turn,
 						{
