@@ -139,4 +139,8 @@ jobs:
             echo "Running the new failures once more to tell a flaky file from a broken one"
             pnpm exec vitest run --reporter=default --reporter=json --outputFile.json=vitest-again.json $(cat new-failures.txt) || true
             node --import tsx scripts/test-ratchet.ts vitest-again.json tests/known-failing.txt
+            # It passed this time: say so on the run's page, so it gets fixed.
+            while read -r file; do
+              echo "::warning file=$file::Failed once, then passed on its own. The reason is in this step's log."
+            done < new-failures.txt
           fi
