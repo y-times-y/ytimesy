@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
 	call: vi.fn(),
 	live: null as null | Record<string, (value?: unknown) => void>,
 	ids: 0,
+	stored: new Map<string, unknown>(),
 }));
 vi.mock("@/lib/api", () => {
 	class ApiError extends Error {
@@ -21,7 +22,11 @@ vi.mock("@/lib/live", () => ({
 		return () => undefined;
 	},
 }));
-vi.mock("@/lib/storage", () => ({ readStored: () => null, removeStored: () => undefined, writeStored: () => undefined }));
+vi.mock("@/lib/storage", () => ({
+	readStored: (key: string) => mocks.stored.get(key) ?? null,
+	removeStored: (key: string) => mocks.stored.delete(key),
+	writeStored: (key: string, value: unknown) => mocks.stored.set(key, value),
+}));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `message-${++mocks.ids}` }));
 vi.mock("@/stores/app", () => ({
 	noteChat: () => undefined,
@@ -55,6 +60,7 @@ const shown = (state: { items: readonly SessionItem[] }) => state.items.map(({ i
 const sent = () => mocks.call.mock.calls.filter(([name]) => name === "send").map(([, data]) => data);
 
 beforeEach(() => {
+	mocks.stored.clear();
 	mocks.call.mockReset();
 	mocks.call.mockImplementation(async (name: string, data: never) => answers[name]?.(data));
 });
@@ -149,5 +155,27 @@ describe("a thread on the phone", () => {
 		};
 		await chat.sendQueuedNow("queued");
 		expect(state().refused).toBe("That message could not be sent.");
+	});
+
+	it("a new thread starts with the model last picked", async () => {
+		const { chat } = await opened();
+		const fable = { id: "claude-code/fable", label: "Fable" };
+		answers.modelCatalog = ({ provider }) => (provider === "codex" ? [model] : [fable]);
+		chat.recheck();
+		await vi.waitFor(() => expect(chat.store.getState().sections).toHaveLength(2));
+		chat.pickModel(fable.id);
+		answers.readChat = () => ({ mode: "full", view: { models: [model], listedModelId: "", canSend: true } });
+		const next = chatFor("another", null);
+		next.view();
+		await vi.waitFor(() => expect(next.store.getState().sections).toHaveLength(2));
+		expect(next.selectedModel()?.id).toBe(fable.id);
+		// A thread already open keeps its own.
+		expect(chatFor("another", "elsewhere").store.getState().modelId).toBeNull();
+	});
+
+	it("says the thread's own machine is waking", async () => {
+		const { id, state } = await opened();
+		mocks.live?.progress?.({ sessionId: id, turnStatus: "running", phase: "workspace", waking: true, items: [], hasOlderItems: false });
+		expect(state().phase).toBe("waking");
 	});
 });

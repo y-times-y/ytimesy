@@ -301,14 +301,14 @@ final class Journeys: XCTestCase {
 	/// A message the server refuses inside its answer: said, kept, and nothing lost.
 	func test13RefusedMessage() throws {
 		arrive()
-		element("Fix flaky checkout test").tap()
+		element("Upgrade dependencies").tap()
 		XCTAssertTrue(id("composer-input").waitForExistence(timeout: 10))
 		id("composer-input").tap()
 		id("composer-input").typeText("please refuse this")
 		app.buttons["Send"].firstMatch.tap()
 		see("A turn is already running.")
 		XCTAssertEqual(id("composer-input").value as? String, "please refuse this")
-		see("Fixed")
+		see("Upgrade all dependencies.")
 		keep("setup-r1-refused")
 	}
 

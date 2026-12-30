@@ -4,7 +4,7 @@ import type { ListedModel } from "#/domain/listed-model";
 import { ownModelToFollow } from "#/domain/own-model";
 import type { SendBlocker } from "#/domain/send-blocked";
 import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
-import type { TurnPhase } from "#/domain/turn-phase";
+import { type TurnPhase, turnPhaseOf } from "#/domain/turn-phase";
 import { ApiError, call, errorMessage } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 import { followChat, type LiveProgress } from "@/lib/live";
@@ -86,6 +86,9 @@ type SavedChat = Pick<
 
 type Offered = Pick<ChatState, "models" | "sections" | "listedModelId">;
 const NEW_KEY = "new-thread";
+/** What was last picked, for the next new thread to start with. */
+type Picked = Pick<ChatState, "modelId" | "levelId" | "fast">;
+const PICKED_KEY = "picked-model";
 /** The server's words for a thread that was deleted. */
 const GONE = "Session is not in this project.";
 /** A turn that has not stopped by then may be asked again. */
@@ -121,6 +124,8 @@ function createChat(projectId: string, openedId: string | null) {
 	/** What a new thread offered last time, so the first frame has its model. */
 	const offered = openedId ? null : readStored<Offered>(NEW_KEY);
 
+	const picked = openedId ? null : readStored<Picked>(PICKED_KEY);
+
 	const store: StoreApi<ChatState> = createStore<ChatState>(() => ({
 		projectId,
 		sessionId: openedId,
@@ -145,9 +150,9 @@ function createChat(projectId: string, openedId: string | null) {
 		onComputer: false,
 		draft: readStored<string>(draftKey(openedId)) ?? "",
 		images: [],
-		modelId: null,
-		levelId: null,
-		fast: false,
+		modelId: picked?.modelId ?? null,
+		levelId: picked?.levelId ?? null,
+		fast: picked?.fast ?? false,
 	}));
 	const { getState: get, setState: set } = store;
 
@@ -312,7 +317,8 @@ function createChat(projectId: string, openedId: string | null) {
 
 	function takeProgress(progress: LiveProgress) {
 		const before = get().turnStatus;
-		const { turnStatus, phase } = progress;
+		const { turnStatus } = progress;
+		const phase = turnPhaseOf(progress);
 		if (turnStatus !== "running") stopped();
 		set({ turnStatus, phase, loading: false, connected: true, error: null });
 		showItems(progress.items, progress.hasOlderItems);
@@ -465,6 +471,15 @@ function createChat(projectId: string, openedId: string | null) {
 		}
 	}
 
+	function pick(change: Partial<Picked>) {
+		set(change);
+		writeStored(PICKED_KEY, {
+			modelId: selectedModel()?.id ?? null,
+			levelId: get().levelId,
+			fast: get().fast,
+		} satisfies Picked);
+	}
+
 	const handle = {
 		store,
 		selectedModel,
@@ -574,9 +589,9 @@ function createChat(projectId: string, openedId: string | null) {
 				set({ loadingOlder: false });
 			}
 		},
-		pickModel: (modelId: string) => set({ modelId, levelId: null }),
-		pickLevel: (levelId: string) => set({ levelId }),
-		setFast: (fast: boolean) => set({ fast }),
+		pickModel: (modelId: string) => pick({ modelId, levelId: null }),
+		pickLevel: (levelId: string) => pick({ levelId }),
+		setFast: (fast: boolean) => pick({ fast }),
 		dismissError: () => set({ error: null, refused: null }),
 	};
 	return handle;

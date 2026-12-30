@@ -10,7 +10,7 @@ import { color, space } from "@/lib/theme";
 import { signOut, useApp } from "@/stores/app";
 
 const LINKS = [
-	{ title: "Usage and everything else", path: "/" },
+	{ title: "Open on the web", path: "/" },
 	{ title: "Privacy", path: "/privacy" },
 	{ title: "Terms", path: "/terms" },
 ] as const;

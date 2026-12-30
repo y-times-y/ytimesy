@@ -6,7 +6,6 @@ import {
 	LIVE_SOCKET_PONG,
 } from "#/domain/live-progress-socket";
 import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
-import type { TurnPhase } from "#/domain/turn-phase";
 import { requestHeaders } from "./api";
 import { BASE_URL } from "./config";
 
@@ -16,7 +15,9 @@ export type LiveProgress = {
 	readonly items: readonly SessionItem[];
 	readonly hasOlderItems: boolean;
 	readonly turnStatus: SessionTurnStatus;
-	readonly phase?: TurnPhase;
+	readonly phase?: "workspace";
+	/** With `phase`: the thread's own machine is waking. */
+	readonly waking?: boolean;
 };
 
 type Copy = Parameters<typeof applyConversationDelta>[0];
