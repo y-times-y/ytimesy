@@ -45,6 +45,7 @@ import type {
 	ComputerUseStatus,
 } from "./local-computer";
 import type { LocalAgent } from "./local-import-view";
+import type { LocalServer } from "./local-model-server";
 import type { LocalPlanModel, LocalProvider } from "./local-route";
 import type { SessionImportStatus } from "./session-import-view";
 import type { SessionSyncStatus } from "./session-sync-view";
@@ -718,6 +719,11 @@ export type LocalChatsState = {
 		Record<LocalProvider, readonly LocalPlanModel[]>
 	>;
 	/**
+	 * Models running on the person's own hardware: the servers found here and
+	 * the one they named. Absent in older apps, which have no such models.
+	 */
+	readonly modelServers?: readonly LocalModelServerState[];
+	/**
 	 * A ChatGPT sign-in in progress (the code to approve at the link), or why
 	 * the last one failed. Absent in older apps.
 	 */
@@ -754,7 +760,21 @@ export interface CliToolsBridge {
 	onProgress(listener: (progress: CliUpdateProgress) => void): () => void;
 }
 
+export type LocalModelServerState = {
+	readonly server: LocalServer;
+	readonly url: string;
+	readonly running: boolean;
+	/** Models it offers that can work as an agent. */
+	readonly models: number;
+};
+
 export interface LocalChatsBridge {
+	/** Keeps the address (and key) of the person's own server once it answers; null removes it. Absent in older apps. */
+	saveModelServer?(
+		input: { readonly url: string; readonly key?: string } | null,
+	): Promise<LocalChatsState>;
+	/** One small request with a tool to a local model: null when it works, else why not. Absent in older apps. */
+	testLocalModel?(modelId: string): Promise<string | null>;
 	/** The command line tools on this computer. Absent in older apps. */
 	cliTools?: CliToolsBridge;
 	status(): Promise<LocalChatsState>;

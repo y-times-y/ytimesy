@@ -72,11 +72,11 @@ import { prefetchInitialAgentReads } from "./agent-initial-reads";
 import { discoverableAgentTools } from "./agent-tool-discovery";
 import {
 	type ArchivedHistory,
+	budgetPressure,
 	CONTEXT_SUMMARY_INSTRUCTIONS,
 	compactApiHistory,
 	contextMeasurement,
 	contextParts,
-	contextTokenPressure,
 	estimateContextTokens,
 	type FallbackContextPolicy,
 	inStreamCompactedHistory,
@@ -826,6 +826,8 @@ async function executeModelSteps(
 			workingContextTokens: runtime.workingContextTokens,
 			fixedTokens: fixedTokens(),
 		});
+	const pressureOf = (messages: ModelMessage[]) =>
+		budgetPressure(messages, measured, fixedTokens(), runtime.contextWindow);
 	const accumulated = { usage: null as ApiTokenUsage | null };
 	/** The history before the last step, when that step was an output-limit cut. */
 	let cutBefore: ModelMessage[] | undefined;
@@ -919,7 +921,7 @@ async function executeModelSteps(
 		)
 			return;
 		const budget = contextBudget(history);
-		const pressure = contextTokenPressure(history, measured);
+		const pressure = pressureOf(history);
 		if (
 			pressure < budget.compactAtTokens * 0.85 ||
 			pressure >= budget.compactAtTokens
@@ -977,8 +979,7 @@ async function executeModelSteps(
 				runSignal.throwIfAborted();
 				await consumeBackground(
 					backgroundCompaction.running &&
-						contextTokenPressure(history, measured) >=
-							contextBudget(history).compactAtTokens,
+						pressureOf(history) >= contextBudget(history).compactAtTokens,
 				);
 				stage = "step-preparation";
 				if (runtime.prefetchInitialReads) {
@@ -1009,7 +1010,7 @@ async function executeModelSteps(
 				const budget = forced
 					? overflowCompactionBudget(contextBudget(history), forced)
 					: contextBudget(history);
-				const contextTokens = contextTokenPressure(history, measured);
+				const contextTokens = pressureOf(history);
 				stage = "context-compaction";
 				// Each compaction is a chance to switch models (the cache misses anyway).
 				const switchDecision =

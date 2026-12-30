@@ -4,6 +4,7 @@ import {
 	capabilityModels,
 	type DeviceCapabilities,
 } from "./local-capabilities";
+import { isLocalServerRoute, modelsWithinReach } from "./local-model-server";
 import { parseLocalRouteId } from "./local-route";
 import { modelTier, SUBSCRIPTION_MODEL_EQUIVALENTS } from "./model-failover";
 import type { ResolvedChildModel } from "./role-models";
@@ -82,9 +83,13 @@ export function withheldPaidModels(
 	leadModelId: string,
 	askBeforePaid: boolean,
 ): readonly ThreadModel[] {
-	if (!askBeforePaid) return models;
-	return models.map((model) =>
-		!model.usable || model.billing === "plan" || model.id === leadModelId
+	const reach = modelsWithinReach(models, leadModelId);
+	if (!askBeforePaid) return reach;
+	return reach.map((model) =>
+		!model.usable ||
+		model.billing === "plan" ||
+		model.id === leadModelId ||
+		isLocalServerRoute(model.id)
 			? model
 			: {
 					...model,

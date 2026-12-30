@@ -294,6 +294,28 @@ export function localModelBaseUrl(env: Env) {
 	) as Partial<Record<LocalProvider, string>>;
 }
 
+/**
+ * Development: where Ollama and LM Studio are looked for, as JSON
+ * (`{"ollama":"http://127.0.0.1:9/v1"}`; `{}` looks nowhere), so a driven run
+ * never lists what the developer happens to run. Never in an installed build.
+ */
+export function devModelServers(input: {
+	readonly packaged: boolean;
+	readonly env: Env;
+}): Partial<Record<"ollama" | "lm-studio", string>> | undefined {
+	const value = input.packaged
+		? undefined
+		: input.env.YTIMESY_DEV_MODEL_SERVERS;
+	if (!value) return undefined;
+	const servers = JSON.parse(value) as Record<string, unknown>;
+	return Object.fromEntries(
+		Object.entries(servers).filter(
+			([, url]) =>
+				typeof url === "string" && LOOPBACK_HOSTS.has(new URL(url).hostname),
+		),
+	);
+}
+
 /** Where ChatGPT's Codex backend is (a ChatGPT plan login's model requests and catalog). */
 const CODEX_BACKEND = "https://chatgpt.com/backend-api";
 /** Where a Grok plan's (or an xAI key's) model requests go. */

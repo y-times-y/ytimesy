@@ -289,6 +289,9 @@ export class LocalChatsStore {
 					label: String(model.label || model.id).slice(0, 120),
 					// The plan lists a Fast speed for it (the picker's Speed row).
 					...(model.fast === true ? { fast: true } : {}),
+					...(model.contextWindow
+						? { contextWindow: model.contextWindow }
+						: {}),
 				})),
 		};
 		this.write();

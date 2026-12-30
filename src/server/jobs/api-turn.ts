@@ -81,6 +81,8 @@ import { SessionItemId, WorkspaceId } from "#/domain/ids";
 import { prepareInterruptedStep } from "#/domain/interrupted-step";
 import { MACHINE_START_FAILED_KIND } from "#/domain/interruption-report";
 import { HANDOFF_HISTORY_INSTRUCTIONS } from "#/domain/local-import";
+import { isLocalServer } from "#/domain/local-model-server";
+import { parseLocalRevision } from "#/domain/local-route";
 import { MACHINE_RECOVERING_NOTICE } from "#/domain/machine-health";
 import { withMemoryRecall } from "#/domain/memory-marker";
 import { withAttachmentImageTool } from "#/domain/message-attachment";
@@ -2967,6 +2969,8 @@ async function runApiTurnAttempt(
 		// never a subagent, a helper thread or an evaluation.
 		const suggestionWanted =
 			apiTurnSettings(turn.settings).suggest === true &&
+			// A second full request would hold up the person's own graphics chip.
+			!isLocalServer(parseLocalRevision(turn.connection_revision)?.provider) &&
 			!evaluation &&
 			!owner.agentRole &&
 			(!owner.parentSessionId || isSideChat(owner));

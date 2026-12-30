@@ -11,13 +11,14 @@ import { OFFERED_API_MODELS } from "./api-model-list";
 import { AUTHOR_LABELS, matchesModelSearch } from "./browse-models";
 import { modelNeedsCliUpdate } from "./cli-model-requirements";
 import type { CliId } from "./cli-tools";
+import { LOCAL_SERVERS } from "./local-model-server";
 import {
 	type LocalProvider,
 	localProviderLabel,
 	localRouteId,
 	parseLocalRouteId,
 } from "./local-route";
-import { localSourceLine } from "./local-sources";
+import { localSourceLine, localSourceName } from "./local-sources";
 
 /** The key that serves a maker's own models directly (not OpenRouter's). */
 const DIRECT_PROVIDER: Readonly<Record<string, LocalProvider>> = {
@@ -57,9 +58,9 @@ export type LocalSectionRow = {
 };
 
 export type LocalSection = {
-	/** The rail key: a plan source ("codex") or a maker ("google", "x-ai"). */
+	/** The rail key: a plan source ("codex"), a local server ("ollama") or a maker ("google", "x-ai"). */
 	readonly id: string;
-	readonly kind: "plan" | "maker";
+	readonly kind: "plan" | "maker" | "server";
 	readonly name: string;
 	/** The plan source's provider (plan sections only). */
 	readonly plan: LocalProvider | null;
@@ -168,7 +169,29 @@ export function localSections(
 			rows,
 		};
 	});
-	return [...plans, ...makers];
+	const servers = LOCAL_SERVERS.flatMap((provider): LocalSection[] => {
+		const rows = models.filter((model) => model.provider === provider);
+		return rows.length
+			? [
+					{
+						id: provider,
+						kind: "server",
+						name: localSourceName(provider),
+						plan: null,
+						line: localSourceLine(provider),
+						locked: false,
+						rows: rows.map((model) => ({
+							route: model.id,
+							label: model.label,
+							priceId: model.id,
+							logo: provider,
+							via: provider,
+						})),
+					},
+				]
+			: [];
+	});
+	return [...plans, ...servers, ...makers];
 }
 
 /**

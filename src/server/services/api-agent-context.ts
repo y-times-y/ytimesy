@@ -117,6 +117,28 @@ export function contextTokenPressure(
 		: estimate;
 }
 
+/** Up to this window the instructions and tools are a large part of what a provider counts. */
+const SMALL_CONTEXT_WINDOW = 65_536;
+
+/**
+ * The pressure to hold against a budget, which has the instructions and tool
+ * definitions taken off already. A provider's count includes them: on a 32K
+ * window that alone passed the limit and the chat was summarized after every
+ * step. Larger windows keep the plain count, where the difference is small
+ * and only compacts a little earlier.
+ */
+export function budgetPressure(
+	history: ModelMessage[],
+	measurement: ContextMeasurement | undefined,
+	fixedTokens: number,
+	contextWindow: number | undefined,
+) {
+	const pressure = contextTokenPressure(history, measurement);
+	return measurement && contextWindow && contextWindow <= SMALL_CONTEXT_WINDOW
+		? Math.max(0, pressure - fixedTokens)
+		: pressure;
+}
+
 /** Function results were produced after inference, so they are not included in that call's usage. */
 export function contextMeasurement(
 	historyBeforeStep: ModelMessage[],

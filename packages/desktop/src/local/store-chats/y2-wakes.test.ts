@@ -105,3 +105,33 @@ it("a thread the person starts in a project here wakes its Super agent with the 
 		'- The person started "Write the release notes" themselves (Write the release notes).',
 	);
 });
+
+it("a chat on the person's own model wakes no Super agent, whatever that one runs on", async () => {
+	vi.useFakeTimers();
+	const project = store.addLocalProject("/code/shop");
+	const chatId = crypto.randomUUID();
+	store.receiveTurn({
+		chatId,
+		turnId: "t1",
+		epoch: "e",
+		fromId: "u1",
+		items: [{ kind: "userMessage", id: "u1", text: "Private" }] as never,
+		messages: [{ role: "user", content: "Private" }],
+		messagesFrom: 0,
+	});
+	store.setChatMeta(chatId, {
+		folder: "/code/shop",
+		localOnly: true,
+		projectId: project.id,
+		route: { modelId: "qwen3:8b", revision: localRevision("ollama") },
+	});
+	const sent: LocalSendRequest[] = [];
+	const wakes = storeY2Wakes({
+		store,
+		submit: async (request) => sent.push(request),
+	});
+	wakes.started({ chatId, turnId: "t1" });
+	wakes.settled({ chatId, turnId: "t1", settled: "completed" });
+	await vi.advanceTimersByTimeAsync(10_000);
+	expect(sent).toEqual([]);
+});

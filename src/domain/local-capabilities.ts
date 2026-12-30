@@ -32,6 +32,7 @@ export const deviceCapabilitiesSchema = z
 							id: z.string().max(200),
 							label: z.string().max(200),
 							fast: z.boolean().optional(),
+							contextWindow: z.number().int().positive().optional(),
 						}),
 					)
 					.max(100),
@@ -108,10 +109,11 @@ export function capabilitiesFromState(state: {
 				? [
 						[
 							key,
-							models.map(({ id, label, fast }) => ({
+							models.map(({ id, label, fast, contextWindow }) => ({
 								id,
 								label,
 								...(fast ? { fast: true } : {}),
+								...(contextWindow ? { contextWindow } : {}),
 							})),
 						],
 					]

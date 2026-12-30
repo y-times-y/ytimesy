@@ -32,7 +32,7 @@ test("Settings says why an endpoint's address cannot work, and lets a public one
 				await page.locator('input[type="password"]').fill("sk-test-key-1");
 				const form = page.locator("form.settings-form-grid");
 				for (const [typed, said] of [
-					["http://localhost:11434/v1", /on your computer/],
+					["http://localhost:11434/v1", /can't reach your computer/],
 					["https://8.8.8.8/v1", /domain name/],
 					["https://edge.ytimesy.com/v1", /ytimesy's own/],
 				] as const) {

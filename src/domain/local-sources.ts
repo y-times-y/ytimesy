@@ -13,6 +13,10 @@ export function localSourceLine(provider: LocalProvider): string {
 			return "Your Claude Code login";
 		case "codex":
 			return "Your ChatGPT plan";
+		case "ollama":
+		case "lm-studio":
+		case "local-server":
+			return "Runs on your own hardware";
 		default:
 			return `Your ${localProviderLabel(provider).replace(/\s*\(.*\)$/, "")} key`;
 	}
@@ -35,6 +39,10 @@ export function localSourceName(provider: LocalProvider): string {
 			return "Google";
 		case "openrouter":
 			return "OpenRouter";
+		case "ollama":
+		case "lm-studio":
+		case "local-server":
+			return localProviderLabel(provider);
 	}
 }
 
@@ -57,6 +65,9 @@ const GROUP_ORDER: readonly LocalProvider[] = [
 	"google",
 	"xai",
 	"openrouter",
+	"ollama",
+	"lm-studio",
+	"local-server",
 ];
 
 export type LocalModelGroup<T> = {

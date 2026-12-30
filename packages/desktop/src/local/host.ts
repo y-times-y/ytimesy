@@ -23,6 +23,7 @@ import {
 	session,
 	shell,
 } from "electron";
+import { isLocalServer } from "#/domain/local-model-server";
 import type { DesktopEventName } from "../../../../src/domain/analytics.ts";
 import type {
 	DevicePairing,
@@ -87,6 +88,7 @@ import {
 	confirmPair,
 	confirmPush,
 } from "../confirm.ts";
+import { devModelServers } from "../dev-hooks";
 import {
 	codexBackendFetch,
 	devAddFolder,
@@ -146,6 +148,7 @@ import {
 } from "./logins.ts";
 import { localMemoryDirectory, registerMemoryIpc } from "./memory-ipc.ts";
 import { readMemoryLoad } from "./memory-load.ts";
+import { createModelServers } from "./model-servers";
 import { ReadApprovalCenter, readQuestion } from "./read-approvals.ts";
 import { gitVersion } from "./requirements.ts";
 import { chatWorktreeToReveal } from "./reveal.ts";
@@ -563,6 +566,10 @@ export async function startLocalChats(input: {
 	/** Git (its version) and, on Windows, Git Bash, once looked for. */
 	let git: string | null | undefined;
 	let gitBash = true;
+	const modelServers = createModelServers({
+		store,
+		found: devModelServers({ packaged: app.isPackaged, env }),
+	});
 	const state = (): LocalChatsState => {
 		const saved = store.state(runner);
 		return {
@@ -570,10 +577,16 @@ export async function startLocalChats(input: {
 			...(!saved.paired && unpairedNote ? { message: unpairedNote } : {}),
 			// Claude Code is offered when its CLI is here: it signs in by itself.
 			// Signed out, its models are not offered; unknown keeps them.
-			providers:
-				claudeCode && claudeSignedIn !== false
-					? [...saved.providers, "claude-code"]
-					: saved.providers,
+			// The person's own models come last: a plan's stay what a new chat starts on.
+			providers: [
+				...saved.providers.filter((provider) => !isLocalServer(provider)),
+				...(claudeCode && claudeSignedIn !== false
+					? (["claude-code"] as const)
+					: []),
+				...modelServers.providers(),
+			],
+			planModels: { ...saved.planModels, ...modelServers.planModels() },
+			modelServers: modelServers.state(),
 			claudeCode,
 			claudeCodeAuth: !claudeCode
 				? "unknown"
@@ -646,7 +659,7 @@ export async function startLocalChats(input: {
 		]);
 		claudeSignedIn = claudeCode ? await claudeCodeSignedIn({ env }) : null;
 		gitBash = process.platform !== "win32" || localShell("win32", env) !== null;
-		await useFoundLogins();
+		await Promise.all([useFoundLogins(), modelServers.look()]);
 		// Claude Code found (or gone) changes what the web list may offer.
 		if (worker) updateRunner();
 		else broadcast();
@@ -729,7 +742,7 @@ export async function startLocalChats(input: {
 		worker.postMessage({
 			type: "update",
 			...(store.device() ? { identity: store.device()?.identity } : {}),
-			keys: store.keys(),
+			keys: { ...store.keys(), ...modelServers.logins() },
 			folders: store.folders(),
 			unguardedFolders: store.unguardedFolders(),
 			capabilities: capabilities(),
@@ -809,7 +822,7 @@ export async function startLocalChats(input: {
 		const data: RunnerWorkerData = {
 			edgeUrl: device.edgeUrl,
 			identity: device.identity,
-			keys: store.keys(),
+			keys: { ...store.keys(), ...modelServers.logins() },
 			folders: store.folders(),
 			unguardedFolders: store.unguardedFolders(),
 			capabilities: capabilities(),
@@ -1759,12 +1772,21 @@ export async function startLocalChats(input: {
 		};
 		if (!isLocalProvider(provider)) throw new Error("Unknown provider.");
 		// A plan's login is written by the app's own sign-in, never by a page.
+		if (isLocalServer(provider)) throw new Error("That model has no key.");
 		if (isLocalSignInProvider(provider) || isLocalCliProvider(provider))
 			throw new Error("Sign in to that plan from Settings › This computer.");
 		await store.setKey(provider, typeof key === "string" ? key : null);
 		updateRunner();
 		return state();
 	});
+	handle(CHANNELS.localSaveModelServer, async (_event, value) => {
+		await modelServers.save(value);
+		updateRunner();
+		return state();
+	});
+	handle(CHANNELS.localTestModel, (_event, modelId) =>
+		modelServers.test(modelId),
+	);
 	handle(CHANNELS.localAddFolder, async (event) => {
 		const window = BrowserWindow.fromWebContents(event.sender);
 		// Development only (scripts/desktop-dev.ts): a driven run has no one to
@@ -2219,6 +2241,14 @@ export async function startLocalChats(input: {
 		});
 	};
 	app.on("browser-window-focus", lookForClaudeSignIn);
+	// Ollama or LM Studio started, stopped or given a model since the last look.
+	const lookForModelServers = () =>
+		void modelServers.lookAgain().then((changed) => {
+			if (!changed) return;
+			if (worker) updateRunner();
+			else broadcast();
+		});
+	app.on("browser-window-focus", lookForModelServers);
 	// The server can turn the user on or off later: ask again now and then.
 	const rolloutTimer = setInterval(
 		() => void refreshServerRollout(),
@@ -2228,6 +2258,7 @@ export async function startLocalChats(input: {
 	return {
 		stop: () => {
 			app.off("browser-window-focus", lookForClaudeSignIn);
+			app.off("browser-window-focus", lookForModelServers);
 			clearInterval(rolloutTimer);
 			stopRunner("all");
 		},

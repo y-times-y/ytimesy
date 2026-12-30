@@ -187,6 +187,8 @@ async function launchApp(
 			...ROLLOUTS,
 			YTIMESY_DEV_HIDE_WINDOW: "1",
 			YTIMESY_DEV_AUTO_CONFIRM: "1",
+			// Never what the developer happens to run on this computer.
+			YTIMESY_DEV_MODEL_SERVERS: "{}",
 			// macOS gets Chromium's mock keychain from the launcher's --use-mock-keychain;
 			// a Linux runner has no keyring, so the app is told the same (dev-hooks.ts).
 			...(process.platform === "linux"

@@ -123,6 +123,10 @@ if (
 		turnOff: (reason) => ipcRenderer.invoke(CHANNELS.localTurnOff, reason),
 		setModelKey: (provider, key) =>
 			ipcRenderer.invoke(CHANNELS.localSetKey, { provider, key }),
+		saveModelServer: (input) =>
+			ipcRenderer.invoke(CHANNELS.localSaveModelServer, input),
+		testLocalModel: (modelId) =>
+			ipcRenderer.invoke(CHANNELS.localTestModel, modelId),
 		addFolder: () => ipcRenderer.invoke(CHANNELS.localAddFolder),
 		memoryLoad: (folder) =>
 			ipcRenderer.invoke(CHANNELS.localMemoryLoad, folder),

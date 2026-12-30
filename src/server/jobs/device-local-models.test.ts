@@ -1,0 +1,245 @@
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { stepCountIs, streamText, tool } from "ai";
+import { expect, it, vi } from "vitest";
+import { z } from "zod";
+import {
+	localModelContext,
+	localServerModels,
+	ollamaChatFetch,
+	openLocalModel,
+} from "./device-local-models";
+
+const URL_ = "http://127.0.0.1:11434/v1";
+type Answer = { status?: number; json?: unknown; lines?: unknown[] };
+/** A server that answers by path, and what it was asked. */
+function server(answers: Record<string, Answer | Answer[]>) {
+	const asked: { path: string; body: Record<string, unknown> }[] = [];
+	const fetch = vi.fn(async (input: unknown, init?: RequestInit) => {
+		const path = new URL(String(input)).pathname;
+		asked.push({ path, body: init?.body ? JSON.parse(String(init.body)) : {} });
+		const found = answers[path];
+		const answer = Array.isArray(found) ? found.shift() : found;
+		if (!answer) return new Response("{}", { status: 404 });
+		return answer.lines
+			? new Response(
+					answer.lines.map((row) => `${JSON.stringify(row)}\n`).join(""),
+				)
+			: Response.json(answer.json, { status: answer.status ?? 200 });
+	}) as unknown as typeof globalThis.fetch;
+	return { fetch, asked };
+}
+const tags = (rows: unknown[]) => ({ "/api/tags": { json: { models: rows } } });
+const qwen = {
+	name: "qwen3:8b",
+	details: { context_length: 40_960 },
+	capabilities: ["completion", "tools", "thinking"],
+};
+
+it("lists what Ollama has that can work as an agent", async () => {
+	const { fetch } = server(
+		tags([
+			qwen,
+			{ name: "embed:latest", capabilities: ["embedding"] },
+			{ name: "old:latest", details: {} },
+		]),
+	);
+	expect(await localServerModels("ollama", { url: URL_ }, fetch)).toEqual([
+		{ id: "qwen3:8b", label: "qwen3:8b", contextWindow: 32_768 },
+		{ id: "old:latest", label: "old", contextWindow: 32_768 },
+	]);
+});
+
+it("lists LM Studio's models and keeps the size the person loaded one with", async () => {
+	const { fetch } = server({
+		"/api/v1/models": {
+			json: {
+				models: [
+					{
+						type: "llm",
+						key: "openai/gpt-oss-20b",
+						display_name: "GPT-OSS 20B",
+						max_context_length: 131_072,
+						loaded_instances: [{ id: "a", config: { context_length: 65_536 } }],
+					},
+					{ type: "embedding", key: "nomic" },
+				],
+			},
+		},
+	});
+	expect(await localServerModels("lm-studio", { url: URL_ }, fetch)).toEqual([
+		{ id: "openai/gpt-oss-20b", label: "GPT-OSS 20B", contextWindow: 65_536 },
+	]);
+});
+
+it("gives a model more room on a computer with memory to spare, never past the person's own setting", () => {
+	const model = { id: "m", label: "m", maxContext: 131_072 };
+	const GB = 1024 ** 3;
+	expect(localModelContext(model, 16 * GB)).toBe(32_768);
+	expect(localModelContext(model, 64 * GB)).toBe(65_536);
+	expect(localModelContext({ ...model, maxContext: 40_960 }, 64 * GB)).toBe(
+		40_960,
+	);
+	expect(localModelContext({ ...model, loadedContext: 48_000 }, 64 * GB)).toBe(
+		48_000,
+	);
+	expect(
+		localModelContext({ ...model, maxContext: 16_384 }, 64 * GB),
+	).toBeNull();
+});
+
+it("says plainly why a local model cannot run", async () => {
+	const open = (
+		answers: Record<string, Answer>,
+		modelId = "qwen3:8b",
+		kind: "ollama" | "lm-studio" = "ollama",
+	) =>
+		openLocalModel({
+			server: kind,
+			login: { url: URL_ },
+			modelId,
+			fetch: server(answers).fetch,
+		});
+	await expect(
+		openLocalModel({
+			server: "ollama",
+			login: { url: URL_ },
+			modelId: "x",
+			fetch: (async () => {
+				throw new TypeError("fetch failed");
+			}) as typeof globalThis.fetch,
+		}),
+	).rejects.toThrow("Ollama is not running. Start it, then send again.");
+	await expect(open(tags([]))).rejects.toThrow("no longer has qwen3:8b");
+	await expect(
+		open(tags([{ ...qwen, capabilities: ["completion"] }])),
+	).rejects.toThrow("can't use tools");
+	await expect(
+		open(tags([{ ...qwen, details: { context_length: 8_192 } }])),
+	).rejects.toThrow("can hold only 8,192 tokens");
+	const loaded = (context_length: number) => ({
+		"/api/v1/models": {
+			json: {
+				models: [
+					{ key: "m", loaded_instances: [{ config: { context_length } }] },
+				],
+			},
+		},
+	});
+	await expect(open(loaded(4_096), "m", "lm-studio")).rejects.toThrow(
+		"loaded with only 4,096 tokens",
+	);
+	await expect(open(loaded(32_768), "m", "lm-studio")).resolves.toBeTruthy();
+});
+
+it("has LM Studio load a model with room for an agent", async () => {
+	const { fetch, asked } = server({
+		"/api/v1/models": {
+			json: { models: [{ key: "m", max_context_length: 131_072 }] },
+		},
+		"/api/v1/models/load": { json: { status: "loaded" } },
+	});
+	await openLocalModel({
+		server: "lm-studio",
+		login: { url: URL_ },
+		modelId: "m",
+		fetch,
+	});
+	expect(asked.at(-1)).toEqual({
+		path: "/api/v1/models/load",
+		body: { model: "m", context_length: 32_768 },
+	});
+});
+
+it("runs a tool and an answer through Ollama's own API with the context set", async () => {
+	const { fetch, asked } = server({
+		"/api/chat": [
+			{
+				lines: [
+					{ message: { role: "assistant", thinking: "Look first." } },
+					{
+						message: {
+							role: "assistant",
+							content: "",
+							tool_calls: [
+								{ function: { name: "bash", arguments: { command: "ls" } } },
+							],
+						},
+					},
+					{
+						done: true,
+						done_reason: "stop",
+						prompt_eval_count: 90,
+						eval_count: 9,
+					},
+				],
+			},
+			{
+				lines: [
+					{ message: { role: "assistant", content: "Two " } },
+					{ message: { role: "assistant", content: "files." } },
+					{
+						done: true,
+						done_reason: "stop",
+						prompt_eval_count: 120,
+						eval_count: 4,
+					},
+				],
+			},
+		],
+	});
+	const result = streamText({
+		model: createOpenAICompatible({
+			name: "compatible",
+			baseURL: URL_,
+			fetch: ollamaChatFetch({ contextWindow: 32_768, images: false, fetch }),
+		})("qwen3:8b"),
+		messages: [{ role: "user", content: "How many files?" }],
+		tools: {
+			bash: tool({
+				inputSchema: z.object({ command: z.string() }),
+				execute: async () => "a\nb",
+			}),
+		},
+		stopWhen: stepCountIs(3),
+	});
+	expect(await result.text).toBe("Two files.");
+	const steps = await result.steps;
+	expect(steps[0]?.toolCalls[0]?.input).toEqual({ command: "ls" });
+	expect(steps[0]?.reasoningText).toBe("Look first.");
+	expect(steps[1]?.usage.inputTokens).toBe(120);
+	expect(asked.map((row) => row.path)).toEqual(["/api/chat", "/api/chat"]);
+	expect(asked[0]?.body.options).toMatchObject({ num_ctx: 32_768 });
+	expect(asked[1]?.body.messages).toMatchObject([
+		{ role: "user", content: "How many files?" },
+		{
+			role: "assistant",
+			tool_calls: [
+				{ function: { name: "bash", arguments: { command: "ls" } } },
+			],
+		},
+		{ role: "tool", tool_name: "bash", content: "a\nb" },
+	]);
+});
+
+it("never shows an answer Ollama broke off as finished", async () => {
+	const call = async (answer: Answer) => {
+		const { fetch } = server({ "/api/chat": answer });
+		const response = await ollamaChatFetch({
+			contextWindow: 32_768,
+			images: false,
+			fetch,
+		})(`${URL_}/chat/completions`, {
+			method: "POST",
+			body: JSON.stringify({ model: "m", messages: [], stream: true }),
+		});
+		return { status: response.status, text: () => response.text() };
+	};
+	const cut = await call({ lines: [{ message: { content: "Half an" } }] });
+	await expect(cut.text()).rejects.toThrow("stopped before it finished");
+	const refused = await call({
+		status: 500,
+		json: { error: "model requires more system memory" },
+	});
+	expect(refused.status).toBe(500);
+	expect(await refused.text()).toContain("more system memory");
+});

@@ -3,6 +3,12 @@ import { APP_CUSTOMIZE_TOOL } from "#/domain/app-customize";
 import { latestCanvasRevision } from "#/domain/canvas";
 import type { HtmlPreviewPort } from "#/domain/html-render";
 import {
+	isLocalServer,
+	LOCAL_CONTEXT_LARGE,
+	parseLocalServerLogin,
+	SMALL_CONTEXT_HIDDEN_TOOLS,
+} from "#/domain/local-model-server";
+import {
 	isLocalSignInProvider,
 	type LocalProvider,
 	localConnection,
@@ -22,6 +28,7 @@ import { managedAuth } from "../auth/codex-managed-auth";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import { materializeMessageAttachments } from "../services/message-attachments";
 import { deviceCodexAccess } from "./device-codex";
+import { openLocalModel } from "./device-local-models";
 import { deviceMemoryPort, deviceNoSubagentMemory } from "./device-memory";
 import {
 	deviceMoveForTurn,
@@ -120,7 +127,9 @@ export class LocalLoginMissing extends Error {
 		super(
 			isLocalSignInProvider(provider)
 				? "This computer is not signed in to your ChatGPT plan. Sign in in the desktop app (Settings › This computer), then send again."
-				: `No ${localConnection(provider).label.replace(" on this computer", "")} key on this computer. Add it in the desktop app (Settings › This computer), then send again.`,
+				: isLocalServer(provider)
+					? `${localConnection(provider).label.replace(" on this computer", "")} is not set up on this computer. Add it in the desktop app (Settings › This computer), then send again.`
+					: `No ${localConnection(provider).label.replace(" on this computer", "")} key on this computer. Add it in the desktop app (Settings › This computer), then send again.`,
 		);
 		this.name = "LocalLoginMissing";
 	}
@@ -279,11 +288,32 @@ export async function deviceTurnPorts(
 	const route = parseLocalRevision(session.turn.connection_revision);
 	if (!route)
 		throw new Error("This turn is not a local chat's: it cannot run here.");
-	const apiKey = await input.logins.apiKey(route.provider);
-	if (!apiKey) throw new LocalLoginMissing(route.provider);
+	const held = await input.logins.apiKey(route.provider);
+	if (!held) throw new LocalLoginMissing(route.provider);
+	const serverLogin = isLocalServer(route.provider)
+		? parseLocalServerLogin(held)
+		: null;
+	if (isLocalServer(route.provider) && !serverLogin)
+		throw new LocalLoginMissing(route.provider);
+	// The person's own server: it runs, holds the model and gives it room.
+	const localModel =
+		serverLogin && isLocalServer(route.provider)
+			? await openLocalModel({
+					server: route.provider,
+					login: serverLogin,
+					modelId: session.turn.model_id,
+					...(input.fetch ? { fetch: input.fetch } : {}),
+				})
+			: null;
+	const apiKey = serverLogin ? (serverLogin.key ?? "local") : held;
 	const connection = (id: string): PublicModelConnection | null => {
 		const provider = parseLocalConnectionId(id);
 		if (provider !== route.provider) return null;
+		if (localModel && serverLogin)
+			return {
+				...localConnection(provider, { planModels: [localModel.model] }),
+				baseUrl: serverLogin.url,
+			};
 		const base = localConnection(provider, { includeRetired: true });
 		const override = input.modelBaseUrl?.[provider];
 		return override ? { ...base, baseUrl: override } : base;
@@ -426,10 +456,11 @@ export async function deviceTurnPorts(
 			loadConnection: async (_userId, connectionId) => connection(connectionId),
 			// The provider's own API: the SDK appends its paths to this.
 			baseUrl:
+				serverLogin?.url ??
 				input.modelBaseUrl?.[route.provider] ??
 				localConnection(route.provider).baseUrl,
 			apiKey: xaiLogin?.accessToken ?? apiKey,
-			fetch: xaiFetch ?? input.fetch ?? globalThis.fetch,
+			fetch: localModel?.fetch ?? xaiFetch ?? input.fetch ?? globalThis.fetch,
 		},
 		...(codexAccess
 			? {
@@ -473,7 +504,10 @@ export async function deviceTurnPorts(
 			: {}),
 		// Y² placed on this computer: what it starts and messages stays here.
 		ySquaredComputer: true,
-		hiddenTools: DEVICE_HIDDEN_TOOLS,
+		hiddenTools:
+			localModel && (localModel.model.contextWindow ?? 0) < LOCAL_CONTEXT_LARGE
+				? [...DEVICE_HIDDEN_TOOLS, ...SMALL_CONTEXT_HIDDEN_TOOLS]
+				: DEVICE_HIDDEN_TOOLS,
 		contentStaysHere: () => session.contentStaysHereNow(),
 		...(session.queuedSends ? { queuedSends: session.queuedSends } : {}),
 		localHelpers: () => session.hasLocalHelpers(),

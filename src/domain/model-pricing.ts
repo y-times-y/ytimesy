@@ -96,6 +96,8 @@ export function modelPrice(
 	modelId: string,
 	at = Date.now(),
 ): ModelPrice | null {
+	// The person's own hardware: no provider charges for it (local-model-server.ts).
+	if (/^local\/(?:ollama|lm-studio|local-server)\//.test(modelId)) return null;
 	const id = pricedModelId(modelId);
 	for (const candidate of [
 		id,
