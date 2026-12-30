@@ -82,6 +82,10 @@ export default function RootLayout() {
 								options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }}
 							/>
 							<Stack.Screen
+								name="preview"
+								options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
+							/>
+							<Stack.Screen
 								name="plans"
 								options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }}
 							/>

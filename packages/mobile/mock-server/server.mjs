@@ -33,6 +33,7 @@ const PUSHES = "src/features/sessions/push-approval.fn.ts";
 const EXPLORER = "src/features/workspace/explorer.fn.ts";
 const PLANS = "src/features/sessions/subscription-accounts.fn.ts";
 const GROK = "src/features/sessions/xai-subscription.fn.ts";
+const PREVIEWS = "src/features/workspace/preview.fn.ts";
 const functions = new Map(
 	[
 		[AGENTS, "listProjectAgentSessions", "GET"],
@@ -51,6 +52,9 @@ const functions = new Map(
 		[SESSIONS, "removeQueuedSessionMessage", "POST"],
 		[SESSIONS, "releaseQueuedSessionMessage", "POST"],
 		[EXPLORER, "readWorkspaceChangesFn", "GET"],
+		[PREVIEWS, "getWorkspacePreviews", "GET"],
+		[PREVIEWS, "openWorkspacePreviewFn", "POST"],
+		[PREVIEWS, "setWorkspacePreviewSharingFn", "POST"],
 		[PLANS, "getSubscriptionAccounts", "GET"],
 		[SESSIONS, "startChatgptSignIn", "POST"],
 		[SESSIONS, "pollCodexLogin", "POST"],
@@ -122,6 +126,8 @@ function seed() {
 		plans: new Set(["codex", "claude"]),
 		/** Codes shown and not used yet, by plan; true once the maker's page was opened. */
 		logins: new Map(),
+		/** The app on every machine: not running until an agent is asked to. */
+		app: { running: false, shareUrl: null, opened: 0 },
 	};
 	addChat({
 		id: "aaaaaaaa-0000-4000-8000-0000000000f2",
@@ -446,6 +452,7 @@ function cancelTurn(chat) {
 
 /** A scripted turn: think, run a command, edit a file, then stream a reply. */
 function runTurn(chat, text) {
+	if (text.startsWith("Run this project's app")) state.app.running = true;
 	cancelTurn(chat);
 	const slow = /slow/i.test(text);
 	const step = slow ? 1500 : STEP_MS;
@@ -618,6 +625,19 @@ function callFunction(name, data) {
 			if (!String(data.token).startsWith("sk-ant-oat")) return { enabled: true, status: "refused", limitedUntil: null, ySquaredRunner: false, models: [] };
 			state.plans.add("claude");
 			return { enabled: true, status: "connected", limitedUntil: null, ySquaredRunner: false, models: [] };
+		case "getWorkspacePreviews":
+			return {
+				status: "ready",
+				ports: [
+					{ port: 5432, loopbackOnly: true, shareUrl: null },
+					...(state.app.running ? [{ port: 3000, loopbackOnly: false, shareUrl: state.app.shareUrl }] : []),
+				],
+			};
+		case "openWorkspacePreviewFn":
+			return { url: `http://127.0.0.1:${PORT}/__test/app` };
+		case "setWorkspacePreviewSharingFn":
+			state.app.shareUrl = data.shared ? "https://share.example.test" : null;
+			return { shareUrl: state.app.shareUrl };
 		case "readWorkspaceChangesFn":
 			return [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }];
 		default:
@@ -651,6 +671,7 @@ const server = createServer(async (request, response) => {
 			projects: state.projects.map(({ fullName }) => fullName),
 			plans: [...state.plans],
 			githubConnected: state.githubConnected,
+			app: state.app,
 			chats: [...state.chats.values()].map((chat) => ({ id: chat.id, title: chat.title, turnStatus: chat.turnStatus, items: chat.items.length, lastSend: chat.lastSend ?? null, listedModelId: chat.listedModelId })),
 		});
 	}
@@ -660,6 +681,11 @@ const server = createServer(async (request, response) => {
 		const login = state.logins.get(url.searchParams.get("plan"));
 		if (login) login.approved = true;
 		return send(response, 200, "<!doctype html><meta name=viewport content='width=device-width'><h1>Code accepted</h1>", { "content-type": "text/html" });
+	}
+	// The app an agent built, running on its machine.
+	if (url.pathname === "/__test/app") {
+		state.app.opened += 1;
+		return send(response, 200, "<!doctype html><meta name=viewport content='width=device-width'><h1>Hello from your app</h1>", { "content-type": "text/html" });
 	}
 	// GitHub's page, where the person says yes at once.
 	if (url.pathname === "/__test/github") {

@@ -327,6 +327,31 @@ def merge():
     see("Merged")
 
 
+def preview():
+    """The app an agent built, seen on the phone: asked for, opened, shared."""
+    open_chat("Fix flaky checkout test")
+    tap("Thread actions")
+    tap("Preview")
+    see("Only reachable inside the machine")
+    shot("preview-none")
+    tap("Ask the agent to run it")
+    until(lambda: server()["app"]["running"], "the agent was asked")
+    see("You said")
+    tap("Thread actions")
+    tap("Preview")
+    see("Port 3000")
+    shot("preview")
+    tap("Share port 3000")
+    tap("Share a public link")
+    see("Anyone with the link can open the app.")
+    tap("SHARE", last=True)
+    until(lambda: server()["app"]["shareUrl"], "shared")
+    back()  # The system's share sheet.
+    see("Anyone with the link")
+    tap("Open")
+    until(lambda: server()["app"]["opened"] > 0, "app opened", 40)
+
+
 def older():
     tap("Move routes to the new router")
     see("Route 60 now uses the new router.")
@@ -440,7 +465,7 @@ def delete_account():
     assert server()["deletions"] == 2, server()["deletions"]
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, merge, older, archive, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, merge, preview, older, archive, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]
