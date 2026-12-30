@@ -1711,17 +1711,22 @@ function toSession(row: AgentSessionRow): AgentSessionRecord {
 }
 
 /**
- * Helpers left in `draft` (created, never started: the start request failed
- * before its turn was queued) for over 15 minutes, with no turn: marked
- * failed, so their card stops showing "Starting" with nothing behind it.
+ * Helpers with no turn 15 minutes after they were last touched: created and
+ * never started (`draft`), or marked working by a start that ended before it
+ * queued the turn (Stop pressed on the lead in that moment). Marked failed, so
+ * their card stops showing "Starting" or "Working" with nothing behind it.
+ * Production, 2026-12-29: one was "working" for 16 hours, and kept an EC2
+ * host up all that time. A chat on a computer has no turn rows here.
  */
-export async function failAbandonedHelperDrafts() {
-	const result = await database().query(
-		`/* failAbandonedHelperDrafts */ update agent_session s set task_state='failed', updated_at=now()
-		 where s.agent_role is not null and s.task_state='draft'
-		 and s.turn_status is distinct from 'running'
+export const FAIL_UNSTARTED_HELPERS_SQL = `/* failAbandonedHelperDrafts */ update agent_session s
+		 set task_state='failed', turn_status='idle', updated_at=now()
+		 where s.agent_role is not null and s.execution_place is distinct from 'device'
+		 and ((s.task_state='draft' and s.turn_status is distinct from 'running')
+		  or (s.task_state='working' and s.turn_status='running'))
 		 and s.updated_at < now() - interval '15 minutes'
-		 and not exists (select 1 from api_turn t where t.session_id=s.id)`,
-	);
+		 and not exists (select 1 from api_turn t where t.session_id=s.id)`;
+
+export async function failAbandonedHelperDrafts() {
+	const result = await database().query(FAIL_UNSTARTED_HELPERS_SQL);
 	return result.rowCount ?? 0;
 }
