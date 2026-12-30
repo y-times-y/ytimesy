@@ -5,6 +5,7 @@ import {
 	xaiSubscriptionEnabled,
 	xaiSubscriptionModels,
 } from "#/domain/xai-subscription";
+import { noteConnectStep } from "../adapters/connect-steps";
 import { database } from "../adapters/database";
 import { discoverConnectionModels } from "../adapters/model-catalog";
 import { modelEndpointTransport } from "../adapters/model-endpoint";
@@ -180,6 +181,7 @@ export async function startXaiDeviceLogin(
 		 on conflict(user_id) do update set sealed_login=excluded.sealed_login,updated_at=now()`,
 		[userId, await seal(JSON.stringify(login), { purpose: PURPOSE, userId })],
 	);
+	noteConnectStep(userId, "grok", "started");
 	return pendingView(login);
 }
 
@@ -228,6 +230,11 @@ export async function advanceXaiDeviceLogin(
 					userId,
 				]);
 			await client.query("commit");
+			if (
+				login &&
+				(result.status === "connected" || result.status === "failed")
+			)
+				noteConnectStep(userId, "grok", result.status);
 			return result;
 		};
 		const keep = async (next: PendingLogin) => {

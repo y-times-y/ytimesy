@@ -234,6 +234,7 @@ import {
 	Y_SQUARED_CLAUDE_CODE_NOTE,
 } from "#/domain/y-squared";
 import { captureAnalytics } from "#/features/analytics/client";
+import { noteFirstStep } from "#/features/analytics/first-steps";
 import { noteSendStopped } from "#/features/analytics/send-stopped";
 import { startInteraction } from "#/features/analytics/web-vitals";
 import {
@@ -3618,6 +3619,7 @@ export function SessionLauncher({
 							suggestion={suggestion}
 							onAcceptSuggestion={acceptSuggestion}
 							onChange={(value) => {
+								if (value.trim()) noteFirstStep("typed");
 								// Typing dismisses the suggestion for good.
 								if (value && offeredSuggestion)
 									setDismissedSuggestion(suggestionKey);

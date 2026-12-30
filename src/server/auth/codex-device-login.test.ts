@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { noteConnectStep } from "../adapters/connect-steps";
 import { database } from "../adapters/database";
 import {
 	advanceCodexDeviceLogin,
@@ -7,6 +8,7 @@ import {
 } from "./codex-device-login";
 import { seal, unseal } from "./token-vault";
 
+vi.mock("../adapters/connect-steps", () => ({ noteConnectStep: vi.fn() }));
 vi.mock("../adapters/database", () => ({ database: vi.fn() }));
 vi.mock("./token-vault", () => ({ seal: vi.fn(), unseal: vi.fn() }));
 
@@ -64,6 +66,7 @@ function query(sql: string, params: unknown[] = []) {
 beforeEach(() => {
 	row = undefined;
 	statements.length = 0;
+	vi.mocked(noteConnectStep).mockClear();
 	// Like the real vault: a blob opens only with the binding it was sealed with.
 	const bound = (binding?: { purpose?: string; userId?: string | null }) =>
 		`${binding?.purpose ?? "none"}/${binding?.userId ?? "none"}`;
@@ -170,6 +173,12 @@ it("exchanges an approved code and stores the login where turns read it", async 
 	expect(await advanceCodexDeviceLogin("user")).toEqual({
 		status: "connected",
 	});
+	// Polled again while the page is open: still one start and one finish.
+	await advanceCodexDeviceLogin("user");
+	expect(vi.mocked(noteConnectStep).mock.calls).toEqual([
+		["user", "chatgpt", "started"],
+		["user", "chatgpt", "connected"],
+	]);
 	const exchange = fetch.mock.calls.find(([url]) =>
 		String(url).endsWith("/oauth/token"),
 	)?.[1] as RequestInit;
