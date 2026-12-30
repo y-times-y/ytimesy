@@ -1,5 +1,5 @@
-# Test files that fail on main in CI (Linux), as of 2026-12-11.
-# scripts/test-ratchet.ts fails CI on any other failing file. Fix a file, then delete its line;
+# Tests that fail on main in CI (Linux): the same ones in all eight runs read on 2026-12-29.
+# scripts/test-ratchet.ts fails CI on any other failing test. Fix a test, then delete its line;
 # never add a line to make a pull request pass.
 #
 # Added 2026-12-11 (failing on main when CI was switched on, not looked into yet):
@@ -8,37 +8,147 @@
 #   src/server/adapters/turn-cost-invariant.sql.test.ts: a migration runs
 #     DROP INDEX CONCURRENTLY inside the test's transaction.
 #   tests/infrastructure-usage.test.ts: the two referral-reset cases.
-packages/desktop/src/local/agent-sessions.test.ts
-packages/ytimesy-cli/src/repo-snapshot.test.ts
-src/domain/subagent-reader.test.ts
-src/features/landing/preview/preview-drift.test.tsx
-src/local-sessions/import-items.test.ts
-src/server/adapters/agent-session-egress.test.ts
-src/server/adapters/agent-session-items.test.ts
-src/server/adapters/agent-session-pages.test.ts
-src/server/adapters/held-for-setup.test.ts
+packages/desktop/src/local/agent-sessions.test.ts > listing the sessions on this computer finds a session for every supported agent, with the fields the list shows
+packages/desktop/src/local/agent-sessions.test.ts > listing the sessions on this computer shows folders under the home as ~/ and gives the page only opaque ids
+packages/ytimesy-cli/src/repo-snapshot.test.ts > snapshotRepository commits staged, unstaged, deleted and allowed untracked files without touching the checkout
+src/domain/subagent-reader.test.ts > reader Linux user runs a command as the reader inside its own network namespace, the command intact
+src/features/landing/preview/preview-drift.test.tsx > the generated preview is what the product's components render today
+src/local-sessions/import-items.test.ts > every agent's session becomes the cards the timeline renders cursor-agent: marked as imported, user message first, a command card, nothing left running
+src/local-sessions/import-items.test.ts > every agent's session becomes the cards the timeline renders cursor: marked as imported, user message first, a command card, nothing left running
+src/server/adapters/agent-session-egress.test.ts > regression guard: hot-path functions do not select the transcript column
+src/server/adapters/agent-session-egress.test.ts > regression guard: hot-path reads never return a chat's `items`
+src/server/adapters/agent-session-items.test.ts > lists chats and a parent's child without their transcripts
+src/server/adapters/agent-session-pages.test.ts > lists each chat with what it waits on, not its items
+src/server/adapters/held-for-setup.test.ts > keeps a held message in its chat, listed in the sidebar as waiting for setup
+src/server/adapters/held-for-setup.test.ts > no turn end, Send or step takes a held message; the ready environment releases it once
 src/server/adapters/turn-cost-invariant.sql.test.ts
-src/server/jobs/api-turn-y-squared-matrix.test.ts
-src/server/services/command-output-artifacts.test.ts
-src/server/services/lean-helpers.test.ts
-src/server/services/lean-tools.test.ts
-src/server/sockets/desktop-session.test.ts
-tests/agent-session-delete.test.ts
-tests/api-send-idempotency.test.ts
-tests/api-turns.test.ts
-tests/background-command-exits.test.ts
-tests/claude-code-send.test.ts
-tests/identity-projects.test.ts
-tests/infrastructure-usage.test.ts
-tests/model-conversation-turn-loop.test.ts
-tests/project-environment.test.ts
-tests/project-environments.test.ts
-tests/rigkit-engine.test.ts
-tests/runtime-switch-send.test.ts
-tests/send-blockers.test.ts
-tests/subscription-send-response.test.ts
-tests/turn-history-version.test.ts
-tests/usage-admission-decisions.test.ts
-tests/workspace-retention.test.ts
-tests/workspaces.test.ts
-tests/y-squared-crew-wake.test.ts
+src/server/jobs/api-turn-y-squared-matrix.test.ts > Y² on the Claude Code route starts Claude with no workspace, no machines and Y²'s prompt and tools
+src/server/services/command-output-artifacts.test.ts > waits without model polling and retrieves complete background output beyond the initial page
+src/server/services/lean-helpers.test.ts > conversation history files writes them to ~/.ytimesy/history/ and cites that path in the compacted summary
+src/server/services/lean-tools.test.ts > files go through one reader, writer and edit engine Glob and Grep search with ripgrep
+src/server/sockets/desktop-session.test.ts > tells the viewer the desktop is still starting instead of the runtime's abort text
+tests/agent-session-delete.test.ts > deletes a shared child session without destroying its parent's machine
+tests/agent-session-delete.test.ts > deletes every stored file and the retained snapshots only the deleted chats used
+tests/agent-session-delete.test.ts > destroys agent copies and side-chat copies, never the template VM
+tests/agent-session-delete.test.ts > does not let another user delete a session
+tests/agent-session-delete.test.ts > does not switch a running turn or another owner's runtime
+tests/agent-session-delete.test.ts > drops a leftover template-bound session row without deleting the template VM
+tests/agent-session-delete.test.ts > gives a api root chat whose VM is gone a fresh copy, never a child
+tests/agent-session-delete.test.ts > gives a branchless root chat its publication branch once, during a running turn, and never renames it
+tests/agent-session-delete.test.ts > gives a codex root chat whose VM is gone a fresh copy, never a child
+tests/agent-session-delete.test.ts > never destroys a parent VM its reader shares, deleting the reader alone or a legacy role-less shared child
+tests/agent-session-delete.test.ts > opens a new chat without copying a VM and inherits the last listed model
+tests/agent-session-delete.test.ts > persists branch drafts independently across chats and protects ownership
+tests/agent-session-delete.test.ts > persists the selected runtime before a reused chat starts polling
+tests/agent-session-delete.test.ts > starts a new root chat with no task access: it publishes as a chat
+tests/agent-session-delete.test.ts > stores a subagent draft without compute and starts it once
+tests/agent-session-delete.test.ts > stores the listed model last submitted on an agent session
+tests/api-send-idempotency.test.ts > answers a send with the committed chat, reading the chat once
+tests/api-send-idempotency.test.ts > does not queue a replayed send twice
+tests/api-send-idempotency.test.ts > lands a resent first message in the chat it already opened
+tests/api-send-idempotency.test.ts > opens a chat for a first message that never landed, committing its branch first
+tests/api-send-idempotency.test.ts > queues the same words sent again as a new message
+tests/api-send-idempotency.test.ts > with the model history to continue, appends the message without reading the transcript
+tests/api-turns.test.ts > a box's turn handed to its chat's object on a large chat keeps only its own items on the turn and never changes or loses an earlier item through progress, checkpoint, finish and the next turn
+tests/api-turns.test.ts > a box's turn handed to its chat's object on a large chat leaves a chat with no turn start, or whose start's id repeats later, in the whole shape
+tests/api-turns.test.ts > a box's turn handed to its chat's object on a large chat leaves the whole array in place when the chat changed since the turn's last write, or the lease is not the holder's
+tests/api-turns.test.ts > admits another user's queued work when one user reaches their shared worker limit
+tests/api-turns.test.ts > appends a send's message to the stored transcript without the caller reading it
+tests/api-turns.test.ts > assigns one immutable executor when admitting a turn
+tests/api-turns.test.ts > backs off a failed room without blocking another room
+tests/api-turns.test.ts > cancels a running turn on the heartbeat once its runner deadline passes
+tests/api-turns.test.ts > checkpoints usage through reconnect and failed completion without a schema change
+tests/api-turns.test.ts > coalesces streamed checkpoints into one recoverable owner-scoped mailbox
+tests/api-turns.test.ts > continues a settled turn's history inside the database and seeds only the messages after it
+tests/api-turns.test.ts > deletes a claimed queued message in the transaction that creates its turn, and never before
+tests/api-turns.test.ts > does not let the Cloudflare dispatcher claim a legacy Node turn
+tests/api-turns.test.ts > empties settled turns' conversation copies except each chat's latest and training-eligible ones
+tests/api-turns.test.ts > expires a parked Claude Code turn only after the chat objects' three minutes
+tests/api-turns.test.ts > fails expired leases instead of replaying uncertain side effects
+tests/api-turns.test.ts > hands a turn whose box stopped heartbeating to another box, then to the chat's object
+tests/api-turns.test.ts > isolated admission cannot claim another chat's queued turn
+tests/api-turns.test.ts > keeps a stopped step's started tool call in the history the next turn continues
+tests/api-turns.test.ts > keeps context usage when a large turn pushes its user message outside the delivered page
+tests/api-turns.test.ts > keeps the last checkpoint when a turn settles without in-flight calls
+tests/api-turns.test.ts > lets a chat object's Claude Code turn renew within 150 seconds, other turns still within 45
+tests/api-turns.test.ts > loads and checkpoints only the active visible turn while retaining every archived item
+tests/api-turns.test.ts > moves a running turn to its fallback in one fenced checkpoint and keeps the chosen route
+tests/api-turns.test.ts > plans on the history itself when the last turn left a tool call unanswered
+tests/api-turns.test.ts > queues a prepared subagent's first turn while its row already shows it working
+tests/api-turns.test.ts > queues a send only behind a running turn and shows it until a step takes it
+tests/api-turns.test.ts > rebuilds a new turn's transcript from a copy and only the rows written since
+tests/api-turns.test.ts > rejects a connection belonging to another owner
+tests/api-turns.test.ts > rejects another owner's session
+tests/api-turns.test.ts > rejects streaming after cancellation or expiry without advancing delivery
+tests/api-turns.test.ts > revokes a turn runner box: it is no longer registered, alive or active, and stays revoked
+tests/api-turns.test.ts > routes an enabled user's API turn to a box only while one was seen lately
+tests/api-turns.test.ts > runs the durable subscription lifecycle without a model_connection and keeps the Codex identity
+tests/api-turns.test.ts > shares a fleet ceiling across dispatchers and releases it when a turn settles
+tests/api-turns.test.ts > stops after cancellation and fences late checkpoints after completion
+tests/api-turns.test.ts > switches runtime on the same session and freezes the model on the queued turn
+tests/background-command-exits.test.ts > applyBackgroundCommandExits guards is null for a chat that is not the user's
+tests/background-command-exits.test.ts > applyBackgroundCommandExits guards leaves a running turn's timeline alone and reports what it records
+tests/background-command-exits.test.ts > applyBackgroundCommandExits guards reports an idle chat with no open card as closed
+tests/background-command-exits.test.ts > applyBackgroundCommandExits matches withBackgroundCommandExits changes nothing when no exit matches an open card
+tests/background-command-exits.test.ts > applyBackgroundCommandExits matches withBackgroundCommandExits leaves cards that already exited (an exitCode, even null) alone
+tests/background-command-exits.test.ts > applyBackgroundCommandExits matches withBackgroundCommandExits records an announced exit and appends its notice line
+tests/background-command-exits.test.ts > applyBackgroundCommandExits matches withBackgroundCommandExits records an exit nobody announces without a notice
+tests/background-command-exits.test.ts > applyBackgroundCommandExits matches withBackgroundCommandExits reports the chat closed once its last open card exits
+tests/background-command-exits.test.ts > applyBackgroundCommandExits matches withBackgroundCommandExits takes several exits at once, announced and not, in card order, with other cards still open
+tests/claude-code-send.test.ts > lists Claude Code beside API keys only when switched on and connected
+tests/identity-projects.test.ts > personal project ownership keeps two users on the same repository isolated, including branch updates
+tests/infrastructure-usage.test.ts > sizes the shared tools image as the base image, with no source VM to read
+tests/infrastructure-usage.test.ts > spends an earned referral reset once, when a new turn would be held back
+tests/infrastructure-usage.test.ts > spends an earned referral reset when a machine start would be refused
+tests/model-conversation-turn-loop.test.ts > renews the lease and chat coordination before resuming
+tests/model-conversation-turn-loop.test.ts > resumes a step whose previous attempt was interrupted, then gives up after repeated interruptions
+tests/model-conversation-turn-loop.test.ts > serves cached history and reloads after cache failure (active view: false)
+tests/project-environment.test.ts > does not touch a VM for an unchanged environment and records preflight failures
+tests/project-environments.test.ts > backfills existing single-repository projects and keeps branch updates synchronized
+tests/project-environments.test.ts > stores multiple repositories atomically without replacing an existing project
+tests/rigkit-engine.test.ts > executes the pinned Rigkit engine under Bun and reuses task outputs
+tests/runtime-switch-send.test.ts > adds no envelope when the runtime does not change
+tests/runtime-switch-send.test.ts > sends from the chat it read and its branch commit wrote, reading it once
+tests/runtime-switch-send.test.ts > switching back to a subscription model sends the request, with the envelope only as a fallback
+tests/send-blockers.test.ts > keeps the user's Claude model listed while failover can carry its turns
+tests/send-blockers.test.ts > never asks GitHub for a chat already on its branch
+tests/subscription-send-response.test.ts > answers a send with the committed chat, without reading the chat again
+tests/subscription-send-response.test.ts > commits a composer draft's new chat branch before queueing its turn
+tests/subscription-send-response.test.ts > refuses a chat from another project before queueing anything
+tests/subscription-send-response.test.ts > titles an untitled chat after a web send's response
+tests/turn-history-version.test.ts > adds usage to an idle chat without touching finished turns
+tests/turn-history-version.test.ts > drops the copy when another writer changed the turn before the step's next write
+tests/turn-history-version.test.ts > follows the turn's own checkpoints and progress writes
+tests/turn-history-version.test.ts > invalidates a running turn's copy when usage is added to its chat's items
+tests/turn-history-version.test.ts > keeps the ended turn's history at the version its last write left, for the turn that continues it
+tests/turn-history-version.test.ts > leaves the chat's copy at the revision of the turn's last write, for the next turn to start from
+tests/usage-admission-decisions.test.ts > a refused resume still settles the paused hold and revokes its cap, as before
+tests/usage-admission-decisions.test.ts > admits a running VM that has no admission yet and enrolls its retention
+tests/usage-admission-decisions.test.ts > buys a new VM's cap before creating it and binds the VM after
+tests/usage-admission-decisions.test.ts > does not enroll a VM created before the retention cutover
+tests/usage-admission-decisions.test.ts > keeps a running VM's covering cap without buying runtime
+tests/usage-admission-decisions.test.ts > leaves a paused VM covered by its new hold when the single cap update fails
+tests/usage-admission-decisions.test.ts > lets the operations right after a wake reuse its admission once the machine runs
+tests/usage-admission-decisions.test.ts > rebinds retention left on a lost VM when the chat's current VM is admitted
+tests/usage-admission-decisions.test.ts > refuses a top-up past the fleet's lifetime budget
+tests/usage-admission-decisions.test.ts > refuses a top-up past the fleet's monthly budget
+tests/usage-admission-decisions.test.ts > refuses another generation before touching the provider
+tests/usage-admission-decisions.test.ts > refuses another owner before touching the provider
+tests/usage-admission-decisions.test.ts > refuses changed resources before touching the provider
+tests/usage-admission-decisions.test.ts > refuses no owner before touching the provider
+tests/usage-admission-decisions.test.ts > refuses rebound retention before touching the provider
+tests/usage-admission-decisions.test.ts > refuses recovering retention before touching the provider
+tests/usage-admission-decisions.test.ts > refuses recovering retention on the chat's VM before touching the provider
+tests/usage-admission-decisions.test.ts > refuses to resume a paused VM once a usage window is exhausted, unless a turn still runs
+tests/usage-admission-decisions.test.ts > revokes first, then buys a fresh cap, when a paused VM's cap reaches past the new one
+tests/usage-admission-decisions.test.ts > settles a paused VM and buys a fresh cap before resuming it
+tests/usage-admission-decisions.test.ts > stops extending a running VM at the hard ceiling past an exhausted window
+tests/usage-admission-decisions.test.ts > takes the cap update's own answer as its confirmation, and re-reads only when it does not show the cap
+tests/usage-admission-decisions.test.ts > tops up a running VM past an exhausted usage window, so its turn finishes
+tests/usage-admission-decisions.test.ts > tops up a running VM whose cap no longer covers the operation
+tests/workspace-retention.test.ts > protects machines created before the fixed rollout cutover
+tests/workspace-retention.test.ts > self-heals a touch only for the chat's current VM while active
+tests/workspaces.test.ts > does not enqueue a second machine after preparation has started
+tests/workspaces.test.ts > keeps workspace rows owner-scoped and reuses one workspace per project
+tests/workspaces.test.ts > records queue failures without storing secrets
+tests/y-squared-crew-wake.test.ts > admits the turn a crew wake queues in the same alarm

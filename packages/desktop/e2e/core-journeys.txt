@@ -1,14 +1,21 @@
 # The journeys every pull request runs (e2e.yml), with the ones it changes: send,
-# continue, stop, the Super agent, the local runner. The full set runs on main,
+# continue, stop, the Super agent, the local runner, and what broke for people:
+# a slow server, a dropped connection, a frozen window, a used-up plan. The full set runs on main,
 # nightly and before a desktop release.
 background-work-here
+connection-dropped
 continue-session-claude-code
 import-and-continue
 model-per-chat
+new-chat-slow-server
 open-every-thread
 place-invariant
 runner-crash-recovers
 send-and-come-back
+slow-chat-read-first-draw
+slow-send-answers
+subscription-switch
 super-agent
 super-agent-wake
+window-settles
 working-thread

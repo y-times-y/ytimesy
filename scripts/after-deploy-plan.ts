@@ -150,10 +150,21 @@ const planUsedUp = (path: PathOutcome) =>
 	path.status === "fail" &&
 	/plan's (Codex )?usage is used up/.test(path.detail ?? "");
 
-/** Whether every path that failed did so only because the test account's plan is used up. */
+/**
+ * Whether the test account's used-up plan explains every failure: one path
+ * said so, and the others needed an answer from the same plan (2026-12-29: the
+ * Super agent only timed out beside one that said it, and a good deploy was
+ * rolled back).
+ */
 function onlyPlanUsedUp(run: CheckRun) {
 	const failed = run.paths.filter((p) => p.status === "fail");
-	return !run.fault && failed.length > 0 && failed.every(planUsedUp);
+	const asksTheModel = (id: PathId) =>
+		CHECK_PATHS.some((path) => path.id === id && path.turns > 0);
+	return (
+		!run.fault &&
+		failed.some(planUsedUp) &&
+		failed.every((p) => planUsedUp(p) || asksTheModel(p.id))
+	);
 }
 
 /**

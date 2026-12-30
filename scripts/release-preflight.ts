@@ -126,6 +126,18 @@ export function versionProblems(input: {
 // ---- the command -------------------------------------------------------------
 
 const CI_CHECK = "check";
+const JOURNEYS_CHECK = "linux-journeys";
+
+/**
+ * Why the journeys stop a deploy, or null. Only a failure does: they take
+ * half an hour on main, and a pull request ran the core ones already.
+ */
+export function journeysProblem(runs: readonly CheckRun[]): string | null {
+	const verdict = ciVerdict(runs, JOURNEYS_CHECK);
+	return verdict.state === "failed"
+		? "The Linux journeys failed on this commit (E2E workflow). Fix what they found, or run them again if a runner broke."
+		: null;
+}
 
 function run(command: string, args: readonly string[]): string {
 	return execFileSync(command, args, {
@@ -161,7 +173,7 @@ async function ciProblem(
 			]),
 		) as CheckRun[];
 		const verdict = ciVerdict(runs, CI_CHECK);
-		if (verdict.state === "passed") return null;
+		if (verdict.state === "passed") return journeysProblem(runs);
 		if (verdict.state === "failed") return verdict.detail;
 		if (Date.now() >= deadline)
 			return `${verdict.detail} Waited ${waitMinutes} minutes.`;
