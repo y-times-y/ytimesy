@@ -39,9 +39,13 @@ describe("models", () => {
 	it("lets a model from another source send, but nothing without GitHub", () => {
 		const claude = { id: "claude-code/opus", label: "Opus" } as Parameters<typeof modelSections>[0][number];
 		const sections = modelSections([], [claude]);
-		const asked = { canSend: false, model: claude, sections };
+		const asked = { canSend: false, model: claude, sections, modelsRead: true };
 		expect(sendBlocker({ ...asked, blockers: ["no_model"] })).toBeNull();
 		expect(sendBlocker({ ...asked, blockers: ["no_model", "github"] })).toBe("github");
 		expect(sendBlocker({ ...asked, model: undefined, sections: [], blockers: ["no_model"] })).toBe("no_model");
+		// The server names no reason for a first message without any plan.
+		const nothing = { canSend: false, model: undefined, sections: [], blockers: [] };
+		expect(sendBlocker({ ...nothing, modelsRead: true })).toBe("no_model");
+		expect(sendBlocker({ ...nothing, modelsRead: false })).toBeNull();
 	});
 });

@@ -157,13 +157,17 @@ export function sendBlocker(input: {
 	readonly blockers: readonly SendBlocker[];
 	readonly model: ListedModel | undefined;
 	readonly sections: readonly ModelSection[];
+	/** Until the models are read, having none means nothing. */
+	readonly modelsRead: boolean;
 }): SendBlocker | null {
 	if (input.canSend) return null;
 	if (input.blockers.includes("github")) return "github";
 	const usable = input.sections.some(({ models }) =>
 		models.some(({ id }) => id === input.model?.id),
 	);
-	return usable ? null : (input.blockers[0] ?? null);
+	if (usable) return null;
+	const none = !input.sections.some(({ models }) => models.length);
+	return input.blockers[0] ?? (none && input.modelsRead ? "no_model" : null);
 }
 
 /** The level a model runs at: the one chosen when it has it, else its own default. */

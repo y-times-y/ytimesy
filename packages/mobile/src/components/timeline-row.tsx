@@ -23,6 +23,7 @@ import {
 } from "lucide-react-native";
 import { memo, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
+import { pendingPlanId } from "#/domain/agent-plan";
 import { chatEvent } from "#/domain/chat-event";
 import { pushApprovalOutcome } from "#/domain/push-approval";
 import {
@@ -111,7 +112,7 @@ function Item({
 						Plan
 					</Txt>
 					<Markdown text={item.text} />
-					{isLast ? (
+					{pendingPlanId(items) === item.id ? (
 						<Button
 							onPress={() =>
 								chat.send("Approved. Go ahead with the plan.", {

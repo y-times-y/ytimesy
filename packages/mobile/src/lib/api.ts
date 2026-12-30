@@ -27,6 +27,15 @@ export class ApiError extends Error {
 }
 
 const REQUEST_TIMEOUT_MS = 60_000;
+/** Some of these start a sleeping machine before they answer. */
+const SLOW_TIMEOUT_MS = 180_000;
+const SLOW: ReadonlySet<keyof typeof SERVER_FUNCTIONS> = new Set([
+	"send",
+	"wakeMachine",
+	"openPreview",
+	"sharePreview",
+	"push",
+]);
 /** The server stops turns and removes every file of the account first. */
 const DELETION_TIMEOUT_MS = 300_000;
 
@@ -70,7 +79,11 @@ async function request(
 ) {
 	const sentWith = session;
 	const abort = new AbortController();
-	const timeout = setTimeout(() => abort.abort(), patience);
+	let late = false;
+	const timeout = setTimeout(() => {
+		late = true;
+		abort.abort();
+	}, patience);
 	let response: Response;
 	try {
 		response = await fetch(`${BASE_URL}${path}`, {
@@ -86,7 +99,9 @@ async function request(
 	} catch {
 		throw new ApiError(
 			"offline",
-			"No connection. Check your network and try again.",
+			late
+				? "This is taking longer than usual. Try again in a moment."
+				: "No connection. Check your network and try again.",
 		);
 	} finally {
 		clearTimeout(timeout);
@@ -178,16 +193,23 @@ export async function call<T>(
 	const [id, payload] = await Promise.all([functionId(fn), encodeCall(data)]);
 	const path = `/_serverFn/${id}`;
 	const headers = { "x-tsr-serverFn": "true" };
+	const patience = SLOW.has(name) ? SLOW_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
 	const response =
 		fn.method === "GET"
-			? await request(`${path}?payload=${encodeURIComponent(payload)}`, {
-					headers,
-				})
-			: await request(path, {
-					method: "POST",
-					headers: { ...headers, "Content-Type": "application/json" },
-					body: payload,
-				});
+			? await request(
+					`${path}?payload=${encodeURIComponent(payload)}`,
+					{ headers },
+					patience,
+				)
+			: await request(
+					path,
+					{
+						method: "POST",
+						headers: { ...headers, "Content-Type": "application/json" },
+						body: payload,
+					},
+					patience,
+				);
 	const text = await response.text();
 	if (response.headers.get("x-tss-raw"))
 		throw text.trim()

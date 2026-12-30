@@ -417,7 +417,7 @@ const sessionView = (chat) => ({
 	listedModelId: chat?.listedModelId ?? (state.plans.has("codex") ? MODELS[0].id : ""),
 	blockedListedModelIds: [],
 	canSend: state.githubConnected && state.plans.size > 0,
-	sendBlockers: [...(state.githubConnected ? [] : ["github"]), ...(state.plans.size ? [] : ["no_model"])],
+	sendBlockers: [...(state.githubConnected ? [] : ["github"])],
 	turnStatus: chat?.turnStatus ?? "idle",
 	items: (chat?.items ?? []).slice(-PAGE),
 	hasOlderItems: (chat?.items.length ?? 0) > PAGE,
@@ -604,6 +604,8 @@ function callFunction(name, data) {
 		case "sendCodexSessionTask": {
 			if (typeof data.text !== "string" || typeof data.modelId !== "string") throw new Error("Write a message first.");
 			if (/fail/i.test(data.text)) throw new Error("The model is not available right now.");
+			// As production: some refusals are an empty view that says why.
+			if (/refuse/i.test(data.text)) return { ...sessionView(null), connection: { status: "failed", message: "A turn is already running." } };
 			let chat;
 			if (data.createNew || !data.sessionId) {
 				const id = randomUUID();
@@ -619,13 +621,14 @@ function callFunction(name, data) {
 		}
 		case "stopCodexSessionTurn": {
 			const chat = chatFor();
+			// As production: stopping only asks; the turn ends when its machine has stopped.
 			cancelTurn(chat);
-			update(chat, (c) => {
+			setTimeout(() => update(chat, (c) => {
 				c.items = c.items.map((item) => (item.status === "inProgress" ? { ...item, status: "failed" } : item.streaming ? { ...item, streaming: false } : item));
 				c.items.push({ kind: "notice", id: `stopped-${randomUUID().slice(0, 8)}`, message: "Stopped", stopped: true });
 				c.turnStatus = "idle";
 				c.workingSince = null;
-			});
+			}), 700);
 			return sessionView(chat);
 		}
 		case "getAgentModelCatalog":

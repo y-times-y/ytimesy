@@ -80,6 +80,14 @@ export default function TerminalScreen() {
 	const [live, setLive] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [control, setControl] = useState(false);
+	/** A machine that is awake answers sooner than this. */
+	const [slow, setSlow] = useState(false);
+	useEffect(() => {
+		setSlow(false);
+		if (live || error) return;
+		const wait = setTimeout(() => setSlow(true), 2_000);
+		return () => clearTimeout(wait);
+	}, [live, error]);
 
 	const tell = useCallback((script: string) => {
 		page.current?.injectJavaScript(`${script};true`);
@@ -192,7 +200,7 @@ export default function TerminalScreen() {
 								<Button onPress={connect} title="Connect again" />
 							</View>
 						) : (
-							<Loading />
+							<Loading note={slow ? "Starting the machine" : undefined} />
 						)}
 					</View>
 				)}

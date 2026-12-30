@@ -24,6 +24,7 @@ import {
 } from "react-native";
 import { useStore } from "zustand";
 import type { SendBlocker } from "#/domain/send-blocked";
+import { imagesRefusal } from "@/lib/images";
 import { levelOf, markOf, sendBlocker } from "@/lib/models";
 import { openSheet } from "@/lib/open-sheet";
 import { color, radius, space, type } from "@/lib/theme";
@@ -138,9 +139,15 @@ export function Composer({
 
 	const attach = async () => {
 		const add = (pick: () => Promise<PickedImage[]>) => () =>
-			pick().then(chat.addImages, (error: Error) =>
-				Alert.alert("Could not attach", error.message),
-			);
+			pick()
+				.then((picked) => {
+					const refused = imagesRefusal([...images, ...picked]);
+					if (refused) throw new Error(refused);
+					chat.addImages(picked);
+				})
+				.catch((error: Error) =>
+					Alert.alert("Could not attach", error.message),
+				);
 		const pasteable = await Clipboard.hasImageAsync().catch(() => false);
 		showMenu({
 			items: [

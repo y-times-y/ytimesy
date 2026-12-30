@@ -5,7 +5,7 @@ import { ownModelToFollow } from "#/domain/own-model";
 import type { SendBlocker } from "#/domain/send-blocked";
 import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
 import type { TurnPhase } from "#/domain/turn-phase";
-import { call, errorMessage } from "@/lib/api";
+import { ApiError, call, errorMessage } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 import { followChat, type LiveProgress } from "@/lib/live";
 import {
@@ -39,6 +39,10 @@ type ServerView = {
 	readonly turnPhase?: TurnPhase;
 	readonly items?: readonly SessionItem[];
 	readonly hasOlderItems?: boolean;
+	/** A message the server refused comes back as an empty view that says why. */
+	readonly connection?: { readonly status: string; readonly message?: string };
+	/** "device": the messages are on the person's computer, not in this view. */
+	readonly contentHome?: string;
 };
 
 export type ChatState = {
@@ -62,7 +66,12 @@ export type ChatState = {
 	readonly sending: boolean;
 	readonly stopping: boolean;
 	readonly connected: boolean;
+	/** The last read's; the next one that works clears it. */
 	readonly error: string | null;
+	/** Why the last thing the person did failed; stays until they do another. */
+	readonly refused: string | null;
+	/** Its messages are kept on the person's computer. */
+	readonly onComputer: boolean;
 	readonly draft: string;
 	readonly images: readonly PickedImage[];
 	readonly modelId: string | null;
@@ -77,6 +86,10 @@ type SavedChat = Pick<
 
 type Offered = Pick<ChatState, "models" | "sections" | "listedModelId">;
 const NEW_KEY = "new-thread";
+/** The server's words for a thread that was deleted. */
+const GONE = "Session is not in this project.";
+/** A turn that has not stopped by then may be asked again. */
+const STOP_WAIT_MS = 20_000;
 
 /** The end of a chat kept on the phone, so opening it again is instant. */
 const SAVED_ITEMS = 60;
@@ -94,6 +107,9 @@ export function joinOlder(
 	const joint = first ? shown.findIndex(({ id }) => id === first) : -1;
 	return joint > 0 ? [...shown.slice(0, joint), ...latest] : null;
 }
+
+const isSending = (item: SessionItem) =>
+	item.kind === "userMessage" && item.sending === true;
 
 export type ChatHandle = ReturnType<typeof createChat>;
 
@@ -125,6 +141,8 @@ function createChat(projectId: string, openedId: string | null) {
 		stopping: false,
 		connected: true,
 		error: null,
+		refused: null,
+		onComputer: false,
 		draft: readStored<string>(draftKey(openedId)) ?? "",
 		images: [],
 		modelId: null,
@@ -135,6 +153,12 @@ function createChat(projectId: string, openedId: string | null) {
 
 	/** Shown at once, until a copy from the server holds it. */
 	let pending: SessionItem | null = null;
+	/**
+	 * A message whose answer was lost: the server may hold it. Sent again as it
+	 * was it keeps its id, by which the server knows it and runs it once.
+	 */
+	let lost: { id: string; key: string; text: string } | null = null;
+	let stopWait: ReturnType<typeof setTimeout> | undefined;
 	let unfollow: (() => void) | null = null;
 	let polling: ReturnType<typeof setTimeout> | null = null;
 	let viewers = 0;
@@ -154,6 +178,14 @@ function createChat(projectId: string, openedId: string | null) {
 	function showItems(latest: readonly SessionItem[], hasOlderItems: boolean) {
 		const shown = get().items.filter(({ id }) => id !== pending?.id);
 		if (pending && latest.some(({ id }) => id === pending?.id)) pending = null;
+		if (lost && latest.some(({ id }) => id === lost?.id)) {
+			// It did arrive: not to be sent a second time.
+			if (get().draft.trim() === lost.text) {
+				handle.setDraft("");
+				set({ images: [], refused: null });
+			}
+			lost = null;
+		}
 		const joined = joinOlder(shown, latest);
 		const next = [...(joined ?? latest), ...(pending ? [pending] : [])];
 		set((state) => ({
@@ -183,8 +215,15 @@ function createChat(projectId: string, openedId: string | null) {
 			writeStored(savedKey(sessionId), kept);
 	}
 
+	/** A stop only asks: the turn is over once a view or a frame says so. */
+	function stopped() {
+		clearTimeout(stopWait);
+		if (get().stopping) set({ stopping: false });
+	}
+
 	function takeView(view: ServerView) {
 		const turnStatus = view.turnStatus ?? "idle";
+		if (turnStatus !== "running") stopped();
 		set((state) => ({
 			turnStatus,
 			phase: view.turnPhase,
@@ -195,6 +234,7 @@ function createChat(projectId: string, openedId: string | null) {
 			blockers: view.sendBlockers ?? [],
 			loading: false,
 			error: null,
+			onComputer: view.contentHome === "device",
 		}));
 		showItems(view.items ?? [], view.hasOlderItems ?? false);
 		const { sessionId } = get();
@@ -209,7 +249,11 @@ function createChat(projectId: string, openedId: string | null) {
 				scope(),
 			);
 			if (answer.mode !== "full" || !answer.view) return;
-			if (get().sessionId) takeView(answer.view);
+			const { sessionId } = get();
+			// A sign-in or database that failed for a moment answers as if nothing were there.
+			if (sessionId && answer.view.agentSessionId !== sessionId)
+				throw new Error("This thread could not be read. Try again.");
+			if (sessionId) takeView(answer.view);
 			else {
 				// Not made yet: only what a first message needs to know.
 				const { models, listedModelId, canSend, sendBlockers } = answer.view;
@@ -222,6 +266,7 @@ function createChat(projectId: string, openedId: string | null) {
 				saveOffered();
 			}
 		} catch (error) {
+			if (errorMessage(error) === GONE) return gone();
 			// Before a first message only a model matters, from whichever source.
 			if (!get().sessionId) await modelsRead;
 			const { items, sessionId, sections } = get();
@@ -231,6 +276,17 @@ function createChat(projectId: string, openedId: string | null) {
 				...(usable ? {} : { error: errorMessage(error) }),
 			});
 		}
+	}
+
+	function gone() {
+		rest();
+		stopped();
+		set({
+			loading: false,
+			connected: true,
+			turnStatus: "idle",
+			error: "This thread is no longer available.",
+		});
 	}
 
 	async function readModels() {
@@ -257,6 +313,7 @@ function createChat(projectId: string, openedId: string | null) {
 	function takeProgress(progress: LiveProgress) {
 		const before = get().turnStatus;
 		const { turnStatus, phase } = progress;
+		if (turnStatus !== "running") stopped();
 		set({ turnStatus, phase, loading: false, connected: true, error: null });
 		showItems(progress.items, progress.hasOlderItems);
 		noteChat(progress.sessionId, { turnStatus });
@@ -293,7 +350,7 @@ function createChat(projectId: string, openedId: string | null) {
 			{
 				progress: takeProgress,
 				notOffered: poll,
-				gone: () => set({ error: "This thread is no longer available." }),
+				gone,
 				connection: (connected) => {
 					set({ connected });
 					// Some networks block sockets but not requests.
@@ -311,11 +368,15 @@ function createChat(projectId: string, openedId: string | null) {
 		save();
 	}
 
-	const selectedModel = () => {
+	const selectedModel = (): ListedModel | undefined => {
 		const { modelId, listedModelId, sections, models } = get();
 		const known = [...sections.flatMap((section) => section.models), ...models];
 		const id = modelId ?? listedModelId;
-		return known.find((model) => model.id === id) ?? known[0];
+		const found = known.find((model) => model.id === id);
+		if (found || !id || !get().sessionId) return found ?? known[0];
+		// The thread's own, though no longer offered or on a computer: it is
+		// never swapped for another behind the person's back.
+		return { id, label: id.slice(id.lastIndexOf("/") + 1) };
 	};
 
 	async function send(
@@ -328,9 +389,10 @@ function createChat(projectId: string, openedId: string | null) {
 	): Promise<boolean> {
 		const model = selectedModel();
 		if (!model || get().sending) return false;
-		const messageId = Crypto.randomUUID();
 		const { sessionId, levelId, fast } = get();
 		const images = options.images ?? [];
+		const key = JSON.stringify([text, images.map(({ id }) => id)]);
+		const messageId = lost?.key === key ? lost.id : Crypto.randomUUID();
 		const level = model.reasoning?.levels.some(({ id }) => id === levelId)
 			? levelId
 			: model.reasoning?.defaultLevelId;
@@ -341,7 +403,7 @@ function createChat(projectId: string, openedId: string | null) {
 			sending: true,
 			sentBy: "person",
 		};
-		set({ sending: true, error: null });
+		set({ sending: true, error: null, refused: null });
 		showItems(get().items, get().hasOlderItems);
 		haptic("send");
 		try {
@@ -366,6 +428,11 @@ function createChat(projectId: string, openedId: string | null) {
 						}
 					: {}),
 			});
+			if (view.connection?.status === "failed")
+				throw new Error(
+					view.connection.message ?? "The message was not sent. Try again.",
+				);
+			lost = null;
 			if (!sessionId && view.agentSessionId) {
 				set({ sessionId: view.agentSessionId });
 				open.set(view.agentSessionId, handle);
@@ -378,11 +445,18 @@ function createChat(projectId: string, openedId: string | null) {
 		} catch (error) {
 			const failed = pending?.id;
 			pending = null;
+			// Already here by a frame: only its answer was lost.
+			if (get().items.some((i) => i.id === messageId && !isSending(i)))
+				return true;
+			lost =
+				error instanceof ApiError && error.kind === "offline"
+					? { id: messageId, key, text }
+					: null;
 			const kept = get().items.filter(({ id }) => id !== failed);
 			set({
 				items: kept,
 				rows: timelineRows(kept),
-				error: errorMessage(error),
+				refused: errorMessage(error),
 			});
 			haptic("failure");
 			return false;
@@ -444,25 +518,33 @@ function createChat(projectId: string, openedId: string | null) {
 		},
 		async stop() {
 			if (!get().sessionId || get().stopping) return;
-			set({ stopping: true });
+			set({ stopping: true, refused: null });
+			clearTimeout(stopWait);
+			stopWait = setTimeout(stopped, STOP_WAIT_MS);
 			haptic("tap");
 			try {
-				takeView(await call<ServerView>("stop", scope()));
+				const view = await call<ServerView>("stop", scope());
+				if (view.connection?.status === "failed")
+					throw new Error(
+						view.connection.message ?? "It could not be stopped.",
+					);
+				if (view.agentSessionId === get().sessionId) takeView(view);
 			} catch (error) {
-				set({ error: errorMessage(error) });
-			} finally {
-				set({ stopping: false });
+				stopped();
+				set({ refused: errorMessage(error) });
 			}
 		},
 		async removeQueued(messageId: string) {
+			set({ refused: null });
 			await call("removeQueued", { ...scope(), messageId }).catch(
-				(error: unknown) => set({ error: errorMessage(error) }),
+				(error: unknown) => set({ refused: errorMessage(error) }),
 			);
 			await read();
 		},
 		async sendQueuedNow(messageId: string) {
+			set({ refused: null });
 			await call("releaseQueued", { ...scope(), messageId }).catch(
-				(error: unknown) => set({ error: errorMessage(error) }),
+				(error: unknown) => set({ refused: errorMessage(error) }),
 			);
 			await read();
 		},
@@ -495,7 +577,7 @@ function createChat(projectId: string, openedId: string | null) {
 		pickModel: (modelId: string) => set({ modelId, levelId: null }),
 		pickLevel: (levelId: string) => set({ levelId }),
 		setFast: (fast: boolean) => set({ fast }),
-		dismissError: () => set({ error: null }),
+		dismissError: () => set({ error: null, refused: null }),
 	};
 	return handle;
 }

@@ -298,6 +298,20 @@ final class Journeys: XCTestCase {
 		see("checkout.test.ts", 15)
 	}
 
+	/// A message the server refuses inside its answer: said, kept, and nothing lost.
+	func test13RefusedMessage() throws {
+		arrive()
+		element("Fix flaky checkout test").tap()
+		XCTAssertTrue(id("composer-input").waitForExistence(timeout: 10))
+		id("composer-input").tap()
+		id("composer-input").typeText("please refuse this")
+		app.buttons["Send"].firstMatch.tap()
+		see("A turn is already running.")
+		XCTAssertEqual(id("composer-input").value as? String, "please refuse this")
+		see("Fixed")
+		keep("setup-r1-refused")
+	}
+
 	/// Every other screen, kept to look at.
 	func test11Tour() throws {
 		app.terminate()

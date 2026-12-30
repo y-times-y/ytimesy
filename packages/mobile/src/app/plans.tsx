@@ -82,7 +82,12 @@ export default function PlansSheet() {
 			<Txt size="label" tone="secondary">
 				Your agents run on a plan you already pay for.
 			</Txt>
-			{error ? <ErrorNote message={error} /> : null}
+			{error ? (
+				<>
+					<ErrorNote message={error} />
+					<Button kind="quiet" onPress={() => void read()} title="Try again" />
+				</>
+			) : null}
 			{BY_CODE.map((plan) => (
 				<CodePlan
 					key={plan.provider}

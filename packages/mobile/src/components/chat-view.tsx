@@ -31,6 +31,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
+import { liveStepLabel, liveStepOf } from "#/domain/live-step";
 import { threadColor } from "#/domain/thread-color";
 import { threadLabel } from "#/domain/thread-label";
 import { startingTurnLabel } from "#/domain/turn-phase";
@@ -313,7 +314,8 @@ function Transcript({
 	useEffect(() => {
 		if (sending) toEnd(true);
 	}, [sending]);
-	const { rows, loading, loadingOlder, error } = state;
+	const { rows, loading, loadingOlder } = state;
+	const error = state.refused ?? state.error;
 	const last = rows.at(-1);
 
 	const onScroll = ({
@@ -331,6 +333,11 @@ function Transcript({
 			<View style={styles.alone}>
 				<ErrorNote message={error} />
 			</View>
+		) : state.onComputer ? (
+			<Empty
+				detail="Its messages stay there. Open it in the desktop app."
+				title="This thread is on your computer"
+			/>
 		) : (
 			<Empty icon={<YMark size={36} />} title="What should we build?" />
 		);
@@ -399,26 +406,31 @@ function Transcript({
 
 /** What the turn is doing, when no row already says so; then any failure. */
 function Footer({ state, since }: { state: ChatState; since: string | null }) {
+	const step = liveStepOf(state.items);
 	const last = state.items.findLast(
-		(item) => item.kind !== "userMessage" || !item.queued,
+		(item) =>
+			(item.kind !== "userMessage" || !item.queued) &&
+			!(item.kind === "reasoning" && item.step),
 	);
 	const says =
 		last &&
 		(isStepRunning(last) ||
 			(last.kind === "agentMessage" && last.streaming === true));
 	const busy = (state.turnStatus === "running" || state.sending) && !says;
+	const failure = state.refused ?? state.error;
 	return (
 		<View style={styles.footer}>
 			{busy ? (
 				<View style={styles.working} testID="working-line">
 					<Spinner size={13} />
 					<Txt size="label" tone="secondary">
-						{startingTurnLabel(state.phase)}
+						{/* No clock: the time beside it is the turn's. */}
+						{step ? liveStepLabel(step, null) : startingTurnLabel(state.phase)}
 					</Txt>
 					{since ? <Elapsed since={since} /> : null}
 				</View>
 			) : null}
-			{state.error ? <ErrorNote message={state.error} /> : null}
+			{failure ? <ErrorNote message={failure} /> : null}
 		</View>
 	);
 }

@@ -507,6 +507,20 @@ def files():
     see("listOrders")
 
 
+def refused_message():
+    """A message the server refuses inside its answer: said, kept, and nothing lost."""
+    server("reset")
+    launch("What should we build?")
+    open_sidebar()
+    open_chat("Fix flaky checkout test")
+    tap("Message")
+    write("please refuse this")
+    tap("Send")
+    see("A turn is already running.")
+    see("please refuse this")
+    see("Fixed")
+
+
 def asleep_changes():
     """What changed, on a machine that was asleep: it is started, never waited for in silence."""
     server("reset?machine=asleep")
@@ -561,7 +575,7 @@ def delete_account():
     assert server()["deletions"] == 2, server()["deletions"]
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, approve_creation, files, asleep_changes, merge, preview, terminal, older, archive, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, approve_creation, files, asleep_changes, refused_message, merge, preview, terminal, older, archive, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]
