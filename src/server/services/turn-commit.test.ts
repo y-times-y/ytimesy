@@ -668,7 +668,7 @@ describe("a turn with nothing new to push", () => {
 			items,
 			new MemoryWorkspaceRuntime(),
 		);
-		expect(outcome.publish).toBeUndefined();
+		expect(outcome?.publish).toBeUndefined();
 	});
 });
 

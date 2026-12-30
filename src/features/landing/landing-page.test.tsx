@@ -24,9 +24,10 @@ vi.mock("@tanstack/react-router", () => ({
 	),
 }));
 
+import { LandingPage } from "./front-page";
 import { BASH_TEST } from "./landing-facts";
 import { LANDING_HERO_END } from "./landing-first-paint";
-import { LandingHeader, LandingPage } from "./landing-page";
+import { LandingHeader } from "./landing-page";
 
 it("shows the pitch, the benchmark, and sign-in, sign-up, terms, privacy and support", () => {
 	const html = renderToStaticMarkup(<LandingPage />);

@@ -22,7 +22,7 @@ import {
 	SITE_TITLE,
 } from "../features/blog/posts";
 import { landingHeadLinks } from "../features/landing/landing-first-paint";
-import { LandingPage } from "../features/landing/landing-page";
+import { FrontPage, loadFrontPage } from "../features/landing/load-front-page";
 import { useFirstAnswerSeen } from "../features/onboarding/first-answer";
 import { useSetupOpen } from "../features/onboarding/setup-open";
 import {
@@ -58,9 +58,11 @@ export const Route = createFileRoute("/")({
 		const bootstrap = await getWorkspaceBootstrap({
 			data: { chatId: link.chat, projectId: link.project },
 		});
-		// The desktop's signed-out page is the sign-in card: its code is in
-		// hand before the page renders (and before React hydrates it).
-		if (bootstrap.desktop && !bootstrap.signedIn) await loadSignInScreen();
+		// Signed out, the desktop shows the sign-in card and the web its front
+		// page: that code is in hand before the page renders (and before React
+		// hydrates it).
+		if (!bootstrap.signedIn)
+			await (bootstrap.desktop ? loadSignInScreen() : loadFrontPage());
 		// Navigating here in the browser: the page shows with its chat open,
 		// not first without it. Only the server's page streams it in.
 		if (
@@ -157,7 +159,7 @@ function HomePage() {
 	return (
 		<IdentityGateCore
 			initialSignedIn={signedIn}
-			signedOut={desktop ? <DesktopWelcome /> : <LandingPage />}
+			signedOut={desktop ? <DesktopWelcome /> : <FrontPage />}
 		>
 			{/* Accounts that never set training consent see its card once. */}
 			<TrainingPromptAfterSetup />

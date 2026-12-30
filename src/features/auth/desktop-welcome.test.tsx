@@ -4,6 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("#/components/auth/auth", () => ({
 	Auth: ({ view }: { view: string }) => <div data-view={view}>the card</div>,
 }));
+vi.mock("./auth-forms", () => ({
+	AuthForms: ({ children }: { children: unknown }) => children,
+}));
 vi.mock("./onboarding-shell", () => ({
 	OnboardingShell: ({ children }: { children: unknown }) => (
 		<main className="onboarding-shell">{children as never}</main>
