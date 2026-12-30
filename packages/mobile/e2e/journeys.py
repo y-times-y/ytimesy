@@ -355,7 +355,8 @@ def preview():
     see("Anyone with the link can open the app.")
     tap("SHARE", last=True)
     until(lambda: server()["app"]["shareUrl"], "shared")
-    back()  # The system's share sheet.
+    see("share.example.test")  # The system's share sheet.
+    back()
     see("Anyone with the link")
     tap("Open")
     until(lambda: server()["app"]["opened"] > 0, "app opened", 40)

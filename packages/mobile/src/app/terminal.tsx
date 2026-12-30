@@ -150,6 +150,7 @@ export default function TerminalScreen() {
 			return shell.current?.send(withControl(keys));
 		}
 		typed.current = text;
+		if (keys.endsWith("\r")) startOver();
 		shell.current?.send(keys);
 	};
 
@@ -213,7 +214,8 @@ export default function TerminalScreen() {
 				keyboardType={
 					Platform.OS === "android" ? "visible-password" : "ascii-capable"
 				}
-				// Enter closes the keyboard of a one-line field on Android.
+				// Android closes a one-line field's keyboard at Enter. With more
+				// lines, Enter is a new line in the text, and is sent as one.
 				multiline={Platform.OS === "android"}
 				onChangeText={onChangeText}
 				onKeyPress={({ nativeEvent: { key } }) => {
@@ -229,7 +231,7 @@ export default function TerminalScreen() {
 				smartInsertDelete={false}
 				spellCheck={false}
 				style={styles.field}
-				submitBehavior="submit"
+				submitBehavior={Platform.OS === "android" ? "newline" : "submit"}
 				testID="terminal-input"
 			/>
 			<ScrollView
