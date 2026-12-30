@@ -1082,3 +1082,6 @@ const TURN_BOX_REFUSAL_REASONS: Readonly<Record<string, string>> = {
 
 /** The edge proxy's answer for an endpoint it does not call; the person reads UnsupportedEdgeModelEndpoint's words instead. */
 export const MODEL_ENDPOINT_REFUSED = "That model endpoint is not allowed.";
+
+/** Ours, not a provider's: the turn moved to another server or was settled. */
+export const TURN_ACCESS_ENDED = "This turn's access ended.";

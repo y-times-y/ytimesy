@@ -25,7 +25,7 @@ import {
 } from "./project-secret";
 import { redactSecrets } from "./redact-secrets";
 import { VerificationPolicyFailure } from "./task-integration-checks";
-import { MODEL_ENDPOINT_REFUSED } from "./turn-box-protocol";
+import { MODEL_ENDPOINT_REFUSED, TURN_ACCESS_ENDED } from "./turn-box-protocol";
 import {
 	Y_SQUARED_CLAUDE_RUNNER_REFUSAL,
 	Y_SQUARED_CLAUDE_RUNNER_UNREACHABLE,
@@ -1087,6 +1087,8 @@ export function apiModelFailureMessage(error: unknown): string {
 			error.statusCode === 400 ||
 			error.statusCode === 413 ||
 			error.statusCode === 422;
+		if (detail.includes(TURN_ACCESS_ENDED))
+			return "ytimesy lost its place in this turn. Your work is saved; retry to continue.";
 		if (error.statusCode === 403 && detail.includes(MODEL_ENDPOINT_REFUSED))
 			return new UnsupportedEdgeModelEndpoint().message;
 		if (error.statusCode === 403 && /18\+ age confirmation/i.test(detail))
