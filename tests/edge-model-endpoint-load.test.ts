@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { UnsupportedEdgeModelEndpoint } from "../src/domain/api-turn-failure";
 import { modelEndpointTransport } from "../src/server/adapters/model-endpoint";
 import {
 	edgeModelEndpointTransport,
@@ -19,12 +20,14 @@ it("lets a flagged load user reach the load-test fake model origin, and nobody e
 	// Another origin, even for a load user.
 	expect(() =>
 		open("https://other.example.workers.dev/v1", "ytimesy-load-007"),
-	).toThrow("Custom model endpoints");
+	).toThrow(UnsupportedEdgeModelEndpoint);
 	// A real user, or no user, at the matching origin.
 	expect(() => open(`${FAKE}/v1`, "user-123")).toThrow(
-		"Custom model endpoints",
+		UnsupportedEdgeModelEndpoint,
 	);
-	expect(() => open(`${FAKE}/v1`, undefined)).toThrow("Custom model endpoints");
+	expect(() => open(`${FAKE}/v1`, undefined)).toThrow(
+		UnsupportedEdgeModelEndpoint,
+	);
 });
 
 it("refuses the fake model origin when the setting is unset or blank", () => {
@@ -36,7 +39,7 @@ it("refuses the fake model origin when the setting is unset or blank", () => {
 				"ytimesy-load-007",
 				setting,
 			),
-		).toThrow("Custom model endpoints");
+		).toThrow(UnsupportedEdgeModelEndpoint);
 });
 
 it("still confines a permitted load user's requests to the fake model origin", async () => {
@@ -61,10 +64,10 @@ it("hands the turn's user to the edge transport through the request-scoped facto
 				modelEndpointTransport(`${FAKE}/v1`, "ytimesy-load-007"),
 			).not.toThrow();
 			expect(() => modelEndpointTransport(`${FAKE}/v1`, "user-1")).toThrow(
-				"Custom model endpoints",
+				UnsupportedEdgeModelEndpoint,
 			);
 			expect(() => modelEndpointTransport(`${FAKE}/v1`)).toThrow(
-				"Custom model endpoints",
+				UnsupportedEdgeModelEndpoint,
 			);
 		});
 	} finally {

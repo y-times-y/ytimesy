@@ -1079,3 +1079,6 @@ const TURN_BOX_REFUSAL_REASONS: Readonly<Record<string, string>> = {
 	"y2:send:computer":
 		"the thread is not on this Y²'s own computer, on a local model",
 };
+
+/** The edge proxy's answer for an endpoint it does not call; the person reads UnsupportedEdgeModelEndpoint's words instead. */
+export const MODEL_ENDPOINT_REFUSED = "That model endpoint is not allowed.";

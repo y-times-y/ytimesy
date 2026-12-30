@@ -4,6 +4,12 @@ import {
 	CodexReconnectRequired,
 	XaiSubscriptionUnavailable,
 } from "./api-turn-failure";
+import { modelConnectionInput } from "./model-connection";
+import {
+	CUSTOM_CHOICE,
+	keyChoiceConnection,
+	keyProviderChoices,
+} from "./provider-access";
 import { generateTurnBoxKeyPair, issueTurnBoxGrant } from "./turn-box-grant";
 import {
 	proxyTurnBoxModel,
@@ -126,7 +132,35 @@ describe("turn box model proxy", () => {
 			expect(upstream).not.toHaveBeenCalled();
 		}
 		expect(TURN_BOX_MODEL_ORIGINS.has("https://api.openai.com")).toBe(true);
-		expect(TURN_BOX_MODEL_ORIGINS.size).toBe(4);
+	});
+
+	it("reaches every maker whose key Settings takes, and nothing beyond those", async () => {
+		// An xAI key was refused here while Settings offers it.
+		for (const choice of keyProviderChoices()) {
+			if (choice.id === CUSTOM_CHOICE) continue;
+			const { baseUrl } = modelConnectionInput.parse(
+				keyChoiceConnection(choice.id, {
+					label: "",
+					apiKey: "sk-real-key",
+					baseUrl: "",
+				}),
+			);
+			const { run, upstream } = await setup(
+				ok({ provider: "compatible", baseUrl }),
+			);
+			expect((await run()).status, choice.id).toBe(200);
+			expect(upstream.mock.calls[0]?.[0]).toBe(`${baseUrl}/chat/completions`);
+		}
+		expect([...TURN_BOX_MODEL_ORIGINS].sort()).toEqual([
+			"https://api.anthropic.com",
+			"https://api.deepseek.com",
+			"https://api.meta.ai",
+			"https://api.mistral.ai",
+			"https://api.openai.com",
+			"https://api.x.ai",
+			"https://generativelanguage.googleapis.com",
+			"https://openrouter.ai",
+		]);
 	});
 
 	it("reaches one extra origin only when the authorization carries exactly that permitted origin", async () => {

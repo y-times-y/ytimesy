@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { UnsupportedEdgeModelEndpoint } from "../src/domain/api-turn-failure";
 import { modelEndpointTransport } from "../src/server/adapters/model-endpoint";
 import {
 	edgeModelEndpointTransport,
@@ -115,7 +116,7 @@ it("selects the native factory only within the edge invocation", async () => {
 	await withEdgeModelEndpoints(async () => {
 		await Promise.resolve();
 		expect(() => modelEndpointTransport("https://gateway.example/v1")).toThrow(
-			"Custom model endpoints",
+			UnsupportedEdgeModelEndpoint,
 		);
 		await modelEndpointTransport("https://api.openai.com/v1").close();
 	});
