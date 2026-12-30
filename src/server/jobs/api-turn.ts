@@ -4918,11 +4918,11 @@ async function runApiTurnAttempt(
 									developmentFailureDetail(error);
 		// The heartbeat or the room usually notices the user's Stop before progress does.
 		// Or saving a step does: its write is refused, and that is no failure.
+		// Or the model request does: the edge refuses it once the turn is stopped.
 		const userCancelled =
 			userStopped(abort.signal.reason) ||
 			userStopped(error) ||
-			(abort.signal.aborted &&
-				(await apiTurnCancelRequested(turn).catch(() => false)));
+			(await apiTurnCancelRequested(turn).catch(() => false));
 		items = userCancelled
 			? withStoppedNotice(items, turn.id)
 			: [
