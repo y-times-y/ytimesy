@@ -68,6 +68,7 @@ import {
 	runClaudeCodeStep,
 	stopClaudeCodeRun,
 } from "./claude-code-runner";
+import { waitForClaudeRunnerRoom } from "./claude-runner-room";
 import {
 	claudeFeedStepMayPause,
 	claudeTurnFeed,
@@ -420,12 +421,23 @@ export async function runClaudeCodeTurnStep(input: {
 			...(input.runner
 				? {
 						beforeLaunch: async () => {
-							const share = await (host?.diskShare ?? claudeRunnerDiskShare)(
-								(input.runner as { box: ClaudeRunnerBox }).box,
-							);
+							const [share, room] = await Promise.all([
+								(host?.diskShare ?? claudeRunnerDiskShare)(
+									(input.runner as { box: ClaudeRunnerBox }).box,
+								),
+								waitForClaudeRunnerRoom({
+									shell: (box as NonNullable<typeof box>).shell,
+									signal: input.signal,
+									deadline: input.deadline,
+								}),
+							]);
 							if (share !== null && share >= CLAUDE_RUNNER_FULL_SHARE)
 								throw new ClaudeCodeRunFailure(
 									"its runner is full (the disk is almost out of space), so it did not start.",
+								);
+							if (!room)
+								throw new ClaudeCodeRunFailure(
+									"its runner is busy with other chats, so it did not start. Try again in a minute.",
 								);
 							// Its own directory: Claude keys the session file by it.
 							if (!workspace) {
