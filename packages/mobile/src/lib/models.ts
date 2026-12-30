@@ -1,6 +1,11 @@
 import { AUTHOR_LABELS } from "#/domain/browse-models";
 import { reasoningLevelLabel } from "#/domain/helper-runs-on";
 import type { ListedModel } from "#/domain/listed-model";
+import {
+	type LocalProvider,
+	localProviderLabel,
+	parseLocalRouteId,
+} from "#/domain/local-route";
 import type { SendBlocker } from "#/domain/send-blocked";
 import { XAI_SUBSCRIPTION_LABEL } from "#/domain/xai-subscription";
 
@@ -45,9 +50,21 @@ function makerOf(id: string): string | null {
 const markFor = (maker: string | null) =>
 	maker === "google" ? "gemini" : (maker ?? "custom");
 
+const LOCAL_MARKS: Readonly<Record<LocalProvider, string>> = {
+	anthropic: "anthropic",
+	"claude-code": "anthropic",
+	openai: "openai",
+	codex: "openai",
+	google: "gemini",
+	openrouter: "openrouter",
+	xai: "grok",
+};
+
 /** The logo for a model, from its id alone. */
 export function markOf(model: ListedModel): string {
 	if (model.id.startsWith("claude-code/")) return "anthropic";
+	const local = parseLocalRouteId(model.id);
+	if (local) return LOCAL_MARKS[local.provider];
 	if (!model.id.startsWith("api/")) return "openai";
 	return markFor(makerOf(model.id));
 }
@@ -127,6 +144,28 @@ export function modelSections(
 		plan("grok", "Grok", "grok", api.filter(onGrokPlan)),
 		...keys.values(),
 	].filter(({ models }) => models.length > 0);
+}
+
+/** What a computer offers, by the login or key there that brings it. */
+export function computerSections(
+	models: readonly ListedModel[],
+	computer: string,
+): ModelSection[] {
+	const sections = new Map<string, ModelSection>();
+	for (const model of models) {
+		const provider = parseLocalRouteId(model.id)?.provider;
+		if (!provider) continue;
+		const id = `computer-${provider}`;
+		const section = sections.get(id) ?? {
+			id,
+			title: localProviderLabel(provider),
+			caption: `On ${computer}`,
+			mark: LOCAL_MARKS[provider],
+			models: [],
+		};
+		sections.set(id, { ...section, models: [...section.models, model] });
+	}
+	return [...sections.values()];
 }
 
 /** Models from every source whose name, maker or source has all the words typed. */

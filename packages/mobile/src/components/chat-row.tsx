@@ -19,10 +19,10 @@ import {
 import type { ListedPullRequest } from "#/domain/sidebar-pr";
 import { sidebarChatPrMarkForWorkspace } from "#/domain/sidebar-pr";
 import { threadColor } from "#/domain/thread-color";
-import { threadLabel } from "#/domain/thread-label";
 import { errorMessage } from "@/lib/api";
 import {
 	type Chat,
+	chatLabel,
 	crewSummary,
 	isRunning,
 	isUnread,
@@ -59,6 +59,8 @@ export const openAsk = (chat: Chat) =>
 	});
 
 function rowMenu(chat: Chat) {
+	// Linked to and archived only by the app on its computer.
+	if (chat.deviceId) return;
 	haptic("select");
 	showMenu({
 		title: chat.title,
@@ -107,7 +109,7 @@ export const ChatRow = memo(function ChatRow({
 	const here = useHere((state) => state.chatId === chat.id);
 	return (
 		<Press
-			accessibilityHint="Long press for actions"
+			accessibilityHint={chat.deviceId ? undefined : "Long press for actions"}
 			accessibilityState={{ selected: here }}
 			onLongPress={() => rowMenu(chat)}
 			onPress={() => openChat(chat)}
@@ -146,7 +148,7 @@ export const ChatRow = memo(function ChatRow({
 					>
 						{waiting
 							? chatWaitingOnLabel(waiting)
-							: threadLabel(projectName(project), chat)}
+							: chatLabel(projectName(project), chat)}
 					</Txt>
 					{chat.executionPlace === "device" ? (
 						<Icon of={Laptop} size={12} tint={color.muted} />
@@ -245,7 +247,13 @@ export const SuperAgentRow = memo(function SuperAgentRow({
 					Super agent
 				</Txt>
 				<Txt numberOfLines={1} size="small" tone="muted">
-					{projectName(project)} · {crewSummary(threads)}
+					{[
+						projectName(project),
+						chat.deviceId ? chat.computerName : null,
+						crewSummary(threads),
+					]
+						.filter(Boolean)
+						.join(" · ")}
 				</Txt>
 			</View>
 			{waiting ? <View style={[styles.badge, styles.attention]} /> : null}

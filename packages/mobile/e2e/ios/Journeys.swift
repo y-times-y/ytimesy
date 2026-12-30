@@ -361,6 +361,37 @@ final class Journeys: XCTestCase {
 		XCTAssertFalse(app.staticTexts["Queued"].exists)
 	}
 
+	func test16ThreadsOnTheComputer() throws {
+		app.terminate()
+		_ = try read("reset?computer=ask")
+		XCUIDevice.shared.system.open(URL(string: "exp://127.0.0.1:8091")!)
+		arrive()
+		see("Allow this phone on your computer", 25)
+		keep("setup-c1-asks")
+		_ = try read("computer?allow=yes")
+		see("Speed up the shop page", 25)
+		keep("setup-c2-listed")
+		element("Speed up the shop page").tap()
+		see("It loads every product image at once")
+		sleep(1)
+		keep("setup-c3-thread")
+		compose("and the cart")
+		id("send-button").tap()
+		see("I ran the checks and they pass.", 20)
+		keep("setup-c4-replied")
+		id("model-button").tap()
+		XCTAssertTrue(id("models-sheet").waitForExistence(timeout: 5))
+		sleep(1)
+		keep("setup-c5-models")
+		XCTAssertFalse(id("connect-plan").exists)
+		app.swipeDown(velocity: .fast)
+		_ = try read("computer?mode=off")
+		see("Reconnecting", 25)
+		id("open-sidebar").tap()
+		see("Off, or ytimesy is not open there", 30)
+		keep("setup-c6-off")
+	}
+
 	/// Every other screen, kept to look at.
 	func test11Tour() throws {
 		app.terminate()

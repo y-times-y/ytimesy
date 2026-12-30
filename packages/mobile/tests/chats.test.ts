@@ -49,3 +49,12 @@ describe("models", () => {
 		expect(sendBlocker({ ...nothing, modelsRead: false })).toBeNull();
 	});
 });
+
+describe("a thread's label", () => {
+	it("is the project's name on a computer, which numbers no threads", async () => {
+		const { chatLabel } = await import("@/lib/chats");
+		const chat = { id: "c0c0c0c0", projectId: "shop", title: "Speed", turnStatus: "idle", threadNumber: 2 } as const;
+		expect(chatLabel("shop", chat)).toBe("shop-2");
+		expect(chatLabel("shop", { ...chat, deviceId: "mac" })).toBe("shop");
+	});
+});

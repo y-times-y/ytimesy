@@ -137,6 +137,8 @@ function Item({
 			const names = requestedSecrets(item)
 				.map(({ name }) => name)
 				.join(", ");
+			if (outcome === "pending" && chat.place())
+				return <Line text={`Add ${names} in ytimesy on your computer.`} />;
 			return outcome === "pending" ? (
 				<SecretsCard
 					answer={chat.send}
@@ -155,6 +157,10 @@ function Item({
 			);
 		}
 		case "pushApproval":
+			if (chat.place())
+				return pushApprovalOutcome(items, item.id).answer === "pending" ? (
+					<Line text="Waiting to push. Answer in ytimesy on your computer." />
+				) : null;
 			return sessionId ? (
 				<PushCardFor chat={chat} item={item} sessionId={sessionId} />
 			) : null;
@@ -198,6 +204,8 @@ function Item({
 		case "handoff":
 			return <Line text={`Continued from “${item.title}”`} />;
 		case "canvas":
+			if (chat.place())
+				return <Line text={`${item.title}: open it on your computer.`} />;
 			return (
 				<OnWeb
 					detail="Open on the web"

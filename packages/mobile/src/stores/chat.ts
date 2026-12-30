@@ -6,9 +6,11 @@ import type { SendBlocker } from "#/domain/send-blocked";
 import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
 import { type TurnPhase, turnPhaseOf } from "#/domain/turn-phase";
 import { ApiError, call, errorMessage } from "@/lib/api";
+import { askComputer, type ComputerPlace, modelsOf } from "@/lib/computer";
 import { haptic } from "@/lib/haptics";
 import { followChat, type LiveProgress } from "@/lib/live";
 import {
+	computerSections,
 	harnessOf,
 	type ModelSection,
 	modelSections,
@@ -17,7 +19,7 @@ import {
 } from "@/lib/models";
 import { readStored, removeStored, writeStored } from "@/lib/storage";
 import { reuseRows, type TimelineRow, timelineRows } from "@/lib/timeline";
-import { noteChat, refresh, useApp } from "./app";
+import { noteChat, readComputers, refresh, useApp } from "./app";
 
 export type PickedImage = {
 	readonly id: string;
@@ -88,7 +90,6 @@ type Offered = Pick<ChatState, "models" | "sections" | "listedModelId">;
 const NEW_KEY = "new-thread";
 /** What was last picked, for the next new thread to start with. */
 type Picked = Pick<ChatState, "modelId" | "levelId" | "fast">;
-const PICKED_KEY = "picked-model";
 /** The server's words for a thread that was deleted. */
 const GONE = "Session is not in this project.";
 /** A turn that has not stopped by then may be asked again. */
@@ -121,10 +122,34 @@ function createChat(projectId: string, openedId: string | null) {
 	const draftKey = (id: string | null) => `draft:${id ?? `new-${projectId}`}`;
 	const saved = openedId ? readStored<SavedChat>(savedKey(openedId)) : null;
 	const items = saved?.items ?? [];
+	/** The computer that holds it; the last one known, should its list be gone. */
+	let held: ComputerPlace | undefined;
+	const place = () => {
+		held =
+			useApp.getState().projects.find(({ id }) => id === projectId)?.computer ??
+			held;
+		return held;
+	};
+	/** The server, or the computer the thread is on, by the same names. */
+	const ask = <T>(
+		name: Parameters<typeof call>[0],
+		data: Record<string, unknown>,
+	): Promise<T> => {
+		const computer = place();
+		return computer
+			? (askComputer(computer, name, data) as Promise<T>)
+			: call<T>(name, data);
+	};
+	/** A computer's models are its own: a pick there is no pick for the cloud. */
+	const own = (key: string) => {
+		const id = place()?.device.id;
+		return id ? `${key}:${id}` : key;
+	};
+	const newThreadKey = own(NEW_KEY);
+	const pickedKey = own("picked-model");
 	/** What a new thread offered last time, so the first frame has its model. */
-	const offered = openedId ? null : readStored<Offered>(NEW_KEY);
-
-	const picked = openedId ? null : readStored<Picked>(PICKED_KEY);
+	const offered = openedId ? null : readStored<Offered>(newThreadKey);
+	const picked = openedId ? null : readStored<Picked>(pickedKey);
 
 	const store: StoreApi<ChatState> = createStore<ChatState>(() => ({
 		projectId,
@@ -240,8 +265,12 @@ function createChat(projectId: string, openedId: string | null) {
 			loading: false,
 			error: null,
 			onComputer: view.contentHome === "device",
+			...(held ? { connected: true } : {}),
 		}));
-		showItems(view.items ?? [], view.hasOlderItems ?? false);
+		showItems(
+			view.items ?? get().items,
+			view.hasOlderItems ?? get().hasOlderItems,
+		);
 		const { sessionId } = get();
 		if (sessionId) noteChat(sessionId, { turnStatus });
 		save();
@@ -249,7 +278,7 @@ function createChat(projectId: string, openedId: string | null) {
 
 	async function read() {
 		try {
-			const answer = await call<{ mode: string; view?: ServerView }>(
+			const answer = await ask<{ mode: string; view?: ServerView }>(
 				"readChat",
 				scope(),
 			);
@@ -278,6 +307,7 @@ function createChat(projectId: string, openedId: string | null) {
 			const usable = items.length > 0 || (!sessionId && sections.length > 0);
 			set({
 				loading: false,
+				...(held && sessionId ? { connected: false } : {}),
 				...(usable ? {} : { error: errorMessage(error) }),
 			});
 		}
@@ -295,6 +325,15 @@ function createChat(projectId: string, openedId: string | null) {
 	}
 
 	async function readModels() {
+		const computer = place();
+		if (computer) {
+			const models = modelsOf(computer).map(tidied);
+			set({
+				sections: computerSections(models, computer.device.name),
+				modelsRead: true,
+			});
+			return;
+		}
 		const [chatgpt, api] = await Promise.all(
 			["codex", "api"].map((provider) =>
 				call<ListedModel[]>("modelCatalog", { provider }).catch(() => []),
@@ -308,7 +347,7 @@ function createChat(projectId: string, openedId: string | null) {
 	function saveOffered() {
 		const { models, sections, listedModelId } = get();
 		if (sections.length)
-			writeStored(NEW_KEY, {
+			writeStored(newThreadKey, {
 				models,
 				sections,
 				listedModelId,
@@ -351,6 +390,8 @@ function createChat(projectId: string, openedId: string | null) {
 	function follow() {
 		const { sessionId } = get();
 		if (unfollow || !sessionId || viewers === 0) return;
+		// No socket reaches a computer: it is asked, often while it works.
+		if (place()) return poll();
 		unfollow = followChat(
 			{ projectId, sessionId },
 			{
@@ -413,7 +454,7 @@ function createChat(projectId: string, openedId: string | null) {
 		showItems(get().items, get().hasOlderItems);
 		haptic("send");
 		try {
-			const view = await call<ServerView>("send", {
+			const view = await ask<ServerView>("send", {
 				...scope(),
 				harnessId: harnessOf(model.id),
 				text,
@@ -447,6 +488,7 @@ function createChat(projectId: string, openedId: string | null) {
 			takeView(view);
 			follow();
 			void refresh();
+			if (held) void readComputers(true);
 			return true;
 		} catch (error) {
 			const failed = pending?.id;
@@ -473,7 +515,7 @@ function createChat(projectId: string, openedId: string | null) {
 
 	function pick(change: Partial<Picked>) {
 		set(change);
-		writeStored(PICKED_KEY, {
+		writeStored(pickedKey, {
 			modelId: selectedModel()?.id ?? null,
 			levelId: get().levelId,
 			fast: get().fast,
@@ -484,6 +526,11 @@ function createChat(projectId: string, openedId: string | null) {
 		store,
 		selectedModel,
 		send,
+		/** The computer the thread is on, if it is on one. */
+		place,
+		/** A step whole, when the transcript holds only its ends. */
+		detail: (sessionId: string, itemId: string) =>
+			ask<string | null>("itemDetail", { sessionId, itemId }),
 		/** The screen is showing the chat; the answer stops that. */
 		view() {
 			viewers += 1;
@@ -538,7 +585,7 @@ function createChat(projectId: string, openedId: string | null) {
 			stopWait = setTimeout(stopped, STOP_WAIT_MS);
 			haptic("tap");
 			try {
-				const view = await call<ServerView>("stop", scope());
+				const view = await ask<ServerView>("stop", scope());
 				if (view.connection?.status === "failed")
 					throw new Error(
 						view.connection.message ?? "It could not be stopped.",
@@ -551,7 +598,7 @@ function createChat(projectId: string, openedId: string | null) {
 		},
 		async removeQueued(messageId: string) {
 			set({ refused: null });
-			const removed = await call("removeQueued", {
+			const removed = await ask("removeQueued", {
 				...scope(),
 				messageId,
 			}).then(
@@ -574,7 +621,7 @@ function createChat(projectId: string, openedId: string | null) {
 		},
 		async sendQueuedNow(messageId: string) {
 			set({ refused: null });
-			await call("releaseQueued", { ...scope(), messageId }).catch(
+			await ask("releaseQueued", { ...scope(), messageId }).catch(
 				(error: unknown) => set({ refused: errorMessage(error) }),
 			);
 			await read();
@@ -585,7 +632,7 @@ function createChat(projectId: string, openedId: string | null) {
 			if (!hasOlderItems || loadingOlder || !sessionId || !before) return;
 			set({ loadingOlder: true });
 			try {
-				const page = await call<{
+				const page = await ask<{
 					items: SessionItem[];
 					hasOlderItems: boolean;
 					found: boolean;

@@ -40,6 +40,7 @@ const functions = new Map(
 		[AGENTS, "listProjectAgentSessions", "GET"],
 		[AGENTS, "deleteProjectAgentSession", "POST"],
 		[AGENTS, "readThreadAskFn", "GET"],
+		["src/features/local-devices/local-devices.fn.ts", "localDevicesFn", "GET"],
 		[AGENTS, "answerThreadFn", "POST"],
 		[SESSIONS, "getCodexSessionDelta", "GET"],
 		[SESSIONS, "getSessionItemDetail", "GET"],
@@ -294,6 +295,100 @@ function seedMore(minutesAgo) {
 function seedNew() {
 	seed();
 	Object.assign(state, { projects: [], chats: new Map(), githubConnected: false, plans: new Set() });
+}
+
+// ---- a computer of the person's, whose threads the account has no record of ----
+
+const DEVICE = "44444444-4444-4444-8444-444444444444";
+const COMPUTER_PROJECT = "local-0123456789abcdef";
+const COMPUTER_MODEL = "local/claude-code/claude-opus-5-5";
+const FOLDER = "folder-shop";
+
+/** `mode`: on, ask (it waits for `/__test/allow`), off, or nostarts. */
+function seedComputer(mode) {
+	state.computer = { mode, allowed: mode === "ask" ? null : true, asked: 0, waiting: [] };
+	const at = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+	const add = (chat) => addChat({ deviceId: DEVICE, projectId: COMPUTER_PROJECT, listedModelId: COMPUTER_MODEL, turnStatus: "idle", ...chat });
+	add({
+		id: "c0c0c0c0-0000-4000-8000-000000000001",
+		title: "Speed up the shop page",
+		updatedAt: at(3),
+		items: [
+			...Array.from({ length: 30 }, (_, index) => [
+				{ kind: "userMessage", id: `shop-q${index}`, text: `Shop question ${index + 1}` },
+				{ kind: "agentMessage", id: `shop-a${index}`, text: `Shop answer ${index + 1}` },
+			]).flat(),
+			{ kind: "userMessage", id: "shop-ask", text: "Why is the shop page slow?" },
+			{ kind: "agentMessage", id: "shop-reply", text: "It loads every product image at once. I made them load as you scroll." },
+		],
+	});
+	add({ id: "c0c0c0c0-0000-4000-8000-000000000002", title: "Tidy my notes", projectId: null, group: "notes", updatedAt: at(5), items: [{ kind: "userMessage", id: "notes-q", text: "Tidy my notes" }, { kind: "agentMessage", id: "notes-a", text: "Sorted by month." }] });
+}
+
+/** The relay's answer: lines that end with an end or an error. */
+const relayed = (response, line) => {
+	response.writeHead(200, { "content-type": "application/x-ndjson" });
+	response.end(`${JSON.stringify(line)}\n${line.t === "result" ? `${JSON.stringify({ t: "end" })}\n` : ""}`);
+};
+
+async function answerAsComputer(path, body, response) {
+	const { computer } = state;
+	const refuse = (status, error) => send(response, status, { error });
+	const fails = (code) => relayed(response, { t: "error", code });
+	const result = (data) => relayed(response, { t: "result", data });
+	if (!computer) return refuse(404, "unavailable");
+	if (body.deviceId !== DEVICE) return refuse(404, "computer-gone");
+	if (computer.mode === "off") return refuse(404, "computer-off");
+	const args = body.args ?? {};
+	const known = { page: ["beforeId", "turns"], detail: ["itemId"], list: ["cursor", "limit"], send: ["newChat"], stop: [], place: ["newChat"], queued: ["act"] }[body.op];
+	if (!known || Object.keys(args).some((key) => !known.includes(key))) return refuse(400, "bad-request");
+	if (computer.allowed === null) {
+		computer.asked += 1;
+		await new Promise((done) => computer.waiting.push(done));
+	}
+	if (!computer.allowed) return fails("denied");
+	const id = path.endsWith("/read") ? body.sessionId : body.chatId;
+	const chat = state.chats.get(id);
+	if (id && !args.newChat && !chat?.deviceId) return fails("not-found");
+	const queuedOf = () => chat.items.filter((item) => item.queued).map(({ queued: _queued, ...item }) => item);
+	const stateOf = ({ turnStatus }) => (turnStatus === "running" || turnStatus === "failed" ? turnStatus : "idle");
+	switch (body.op) {
+		case "list":
+			return result({
+				rows: [...state.chats.values()].filter((c) => c.deviceId).map((c) => ({ id: c.id, title: c.title, state: stateOf(c), updatedAt: Date.parse(c.updatedAt), group: c.group ?? "shop", ...(c.projectId ? { projectId: c.projectId } : {}), model: c.listedModelId })),
+				groups: [],
+				folders: [{ id: FOLDER, name: "shop" }],
+				projects: [{ id: COMPUTER_PROJECT, name: "shop", y2: false, y2ChatId: "none", folderId: FOLDER }],
+			});
+		case "page": {
+			const settled = chat.items.filter((item) => !item.queued);
+			const end = args.beforeId ? settled.findIndex((item) => item.id === args.beforeId) : settled.length;
+			if (end < 0) return result({ items: [], hasOlderItems: false, restart: true });
+			const first = Math.max(0, end - PAGE);
+			return result({ items: settled.slice(first, end).map((item, index) => ({ position: first + index, rev: 1, item })), hasOlderItems: first > 0, itemsRev: chat.itemsRev, state: stateOf(chat), queued: queuedOf(), model: chat.listedModelId });
+		}
+		case "detail":
+			return result({ item: chat.items.find((item) => item.id === args.itemId) });
+		case "place":
+			return args.newChat?.folderId !== FOLDER ? fails("not-found") : computer.mode === "nostarts" ? fails("starts-off") : result({ chatId: randomUUID() });
+		case "send": {
+			const { v, text: said, modelId, variant: _variant, ...more } = body.payload ?? {};
+			if (v !== 1 || !said || !modelId?.startsWith("local/") || Object.keys(more).length) return refuse(400, "bad-request");
+			if (args.newChat) addChat({ id, deviceId: DEVICE, projectId: COMPUTER_PROJECT, title: said.slice(0, 48), turnStatus: "idle", updatedAt: new Date().toISOString(), items: [] });
+			const to = state.chats.get(id);
+			to.listedModelId = modelId;
+			// As a computer: the message is in its copy a moment after it was taken.
+			if (to.turnStatus === "running") update(to, (c) => c.items.push({ kind: "userMessage", id: body.messageId, text: said, queued: true }));
+			else setTimeout(() => startTurn(to, said, body.messageId), 600);
+			return result({ status: "accepted" });
+		}
+		case "stop":
+			callFunction("stopCodexSessionTurn", { sessionId: id });
+			return result({ stopped: true });
+		case "queued":
+			callFunction(args.act === "remove" ? "removeQueuedSessionMessage" : "releaseQueuedSessionMessage", { sessionId: id, messageId: body.messageId });
+			return result({ done: true, queued: queuedOf() });
+	}
 }
 
 const text = (value) => ({ kind: "text", text: value });
@@ -568,6 +663,10 @@ function callFunction(name, data) {
 		return chat;
 	};
 	switch (name) {
+		case "localDevicesFn":
+			return state.computer
+				? { enabled: true, localFirst: true, localOnly: true, devices: [{ id: DEVICE, name: "MacBook", platform: "darwin", online: state.computer.mode !== "off", running: 0, capabilities: { providers: ["claude-code"] }, remoteStarts: state.computer.mode !== "nostarts", remoteReads: true }] }
+				: { enabled: false, devices: [] };
 		case "listProjectAgentSessions":
 			return [...state.chats.values()].filter((chat) => chat.projectId === data.projectId).map(publicChat);
 		case "deleteProjectAgentSession":
@@ -745,6 +844,7 @@ const server = createServer(async (request, response) => {
 		else seed();
 		state.asleep = url.searchParams.get("machine") === "asleep";
 		state.creation = url.searchParams.get("creation") ?? "yes";
+		if (url.searchParams.has("computer")) seedComputer(url.searchParams.get("computer"));
 		for (const session of sessions) state.sessions.add(session);
 		return send(response, 200, { ok: true });
 	}
@@ -770,6 +870,14 @@ const server = createServer(async (request, response) => {
 		return send(response, 200, "<!doctype html><meta name=viewport content='width=device-width'><h1>Code accepted</h1>", { "content-type": "text/html" });
 	}
 	// The app an agent built, running on its machine.
+	// The person at the computer answers its question, or closes and opens it.
+	if (url.pathname === "/__test/computer") {
+		const { computer } = state;
+		if (url.searchParams.has("mode")) computer.mode = url.searchParams.get("mode");
+		if (url.searchParams.has("allow")) computer.allowed = url.searchParams.get("allow") === "yes" ? true : url.searchParams.get("allow") === "no" ? false : null;
+		if (computer.allowed !== null) for (const done of computer.waiting.splice(0)) done();
+		return send(response, 200, { ok: true });
+	}
 	if (url.pathname === "/__test/app") {
 		state.app.opened += 1;
 		return send(response, 200, "<!doctype html><meta name=viewport content='width=device-width'><h1>Hello from your app</h1>", { "content-type": "text/html" });
@@ -852,6 +960,10 @@ const server = createServer(async (request, response) => {
 		return send(response, 200, toCrossJSON({ result, error: undefined, context: {} }), { "x-tss-serialized": "true" });
 	}
 	if (!session) return send(response, 401, { error: "Sign in required" });
+	if (url.pathname === "/api/local-live/read" || url.pathname === "/api/local-live/computer") {
+		if (request.headers.origin !== origin) return send(response, 403, { error: "origin" });
+		return answerAsComputer(url.pathname, JSON.parse(await readBody(request)), response);
+	}
 	if (url.pathname === "/api/account" && request.method === "DELETE") {
 		const { confirmation } = JSON.parse(await readBody(request));
 		if (confirmation.trim().toLowerCase() !== "test@example.test") return send(response, 400, "Type the confirmation exactly to delete.");

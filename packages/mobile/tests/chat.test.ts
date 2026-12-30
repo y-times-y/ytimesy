@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
 	call: vi.fn(),
 	live: null as null | Record<string, (value?: unknown) => void>,
 	ids: 0,
+	projects: [] as unknown[],
+	askComputer: vi.fn(),
 	stored: new Map<string, unknown>(),
 }));
 vi.mock("@/lib/api", () => {
@@ -15,6 +17,10 @@ vi.mock("@/lib/api", () => {
 	}
 	return { ApiError, call: mocks.call, errorMessage: (error: Error) => error.message };
 });
+vi.mock("@/lib/computer", () => ({
+	askComputer: mocks.askComputer,
+	modelsOf: () => [{ id: "local/claude-code/claude-opus-5-5", label: "Claude Opus 5.5" }],
+}));
 vi.mock("@/lib/haptics", () => ({ haptic: () => undefined }));
 vi.mock("@/lib/live", () => ({
 	followChat: (_chat: unknown, on: never) => {
@@ -31,7 +37,8 @@ vi.mock("expo-crypto", () => ({ randomUUID: () => `message-${++mocks.ids}` }));
 vi.mock("@/stores/app", () => ({
 	noteChat: () => undefined,
 	refresh: async () => undefined,
-	useApp: { getState: () => ({ chats: [] }), subscribe: () => undefined },
+	readComputers: async () => undefined,
+	useApp: { getState: () => ({ chats: [], projects: mocks.projects }), subscribe: () => undefined },
 }));
 
 const { ApiError } = await import("@/lib/api");
@@ -193,5 +200,67 @@ describe("a thread on the phone", () => {
 		const { chat, state } = await opened({ items: [said("first"), said("waiting", "old words")] });
 		await chat.editQueued("waiting", "old words");
 		expect(state().draft).toBe("");
+	});
+});
+
+describe("a thread on the person's computer", () => {
+	const place = { device: { id: "mac", name: "MacBook", online: true, capabilities: null }, folderId: "folder" };
+	const own = { id: "local/claude-code/claude-opus-5-5", label: "Claude Opus 5.5" };
+	async function onComputer() {
+		const id = `computer-${++count}`;
+		mocks.projects = [{ id: "shop", computer: place }];
+		answers = { readChat: () => ({ mode: "full", view: view(id, { models: [own], listedModelId: own.id }) }) };
+		mocks.askComputer.mockReset();
+		mocks.askComputer.mockImplementation(async (_place: unknown, name: string, data: never) => answers[name]?.(data));
+		const chat = chatFor("shop", id);
+		const leave = chat.view();
+		await vi.waitFor(() => expect(chat.store.getState().loading).toBe(false));
+		return { id, chat, leave, state: () => chat.store.getState() };
+	}
+
+	it("asks only the computer, and offers its models", async () => {
+		const { chat, leave, state } = await onComputer();
+		await vi.waitFor(() => expect(state().sections).toHaveLength(1));
+		expect(state().sections[0]).toMatchObject({ caption: "On MacBook", mark: "anthropic" });
+		expect(chat.selectedModel()?.id).toBe(own.id);
+		answers.send = () => view(chat.store.getState().sessionId ?? "", { turnStatus: "running" });
+		await chat.send("go");
+		await chat.detail("computer", "step");
+		expect(mocks.call).not.toHaveBeenCalled();
+		leave();
+	});
+
+	it("keeps its messages when the computer goes off, and says it is reconnecting", async () => {
+		const { chat, leave, state } = await onComputer();
+		answers.readChat = () => {
+			throw new Error("Your computer is off.");
+		};
+		// Its list is gone by then too.
+		mocks.projects = [];
+		chat.recheck();
+		await vi.waitFor(() => expect(state().connected).toBe(false));
+		expect(shown(state())).toEqual(["first"]);
+		expect(mocks.call).not.toHaveBeenCalled();
+		leave();
+	});
+
+	it("a sent message whose read back failed leaves the thread whole", async () => {
+		const { id, chat, leave, state } = await onComputer();
+		answers.send = () => ({ agentSessionId: id, turnStatus: "running", canSend: true });
+		answers.readChat = () => {
+			throw new Error("Slow.");
+		};
+		await chat.send("go");
+		expect(state().items).toHaveLength(2);
+		expect(state().turnStatus).toBe("running");
+		leave();
+	});
+
+	it("a model picked there is not the cloud's next pick", async () => {
+		const { chat, leave } = await onComputer();
+		chat.pickModel(own.id);
+		expect(mocks.stored.has("picked-model")).toBe(false);
+		leave();
+		mocks.projects = [];
 	});
 });

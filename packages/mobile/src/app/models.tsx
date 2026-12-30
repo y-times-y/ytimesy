@@ -218,16 +218,18 @@ export default function ModelsSheet() {
 					</Txt>
 				) : null}
 			</View>
-			<Press
-				onPress={() => router.replace("/plans")}
-				style={styles.connect}
-				testID="connect-plan"
-			>
-				<Icon of={Plus} size={20} tint={color.muted} />
-				<Txt size="row" tone="secondary">
-					Connect a plan
-				</Txt>
-			</Press>
+			{chat.place() ? null : (
+				<Press
+					onPress={() => router.replace("/plans")}
+					style={styles.connect}
+					testID="connect-plan"
+				>
+					<Icon of={Plus} size={20} tint={color.muted} />
+					<Txt size="row" tone="secondary">
+						Connect a plan
+					</Txt>
+				</Press>
+			)}
 		</Sheet>
 	);
 }
