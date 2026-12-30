@@ -60,10 +60,12 @@ export async function boxRoutingFacts(userId: string, sessionId: string) {
 		subagent: boolean;
 		child: boolean;
 		y_squared: boolean;
+		ec2_machine: boolean;
 	}>(
 		`select (s.parent_session_id is not null and s.agent_role is null) as subagent,
 		 (s.parent_session_id is not null) as child,
-		 (s.chat_role is not distinct from 'y2') as y_squared
+		 (s.chat_role is not distinct from 'y2') as y_squared,
+		 (s.machine_provider is not distinct from 'ec2') as ec2_machine
 		 from agent_session s where s.id=$1 and s.user_id=$2`,
 		[sessionId, userId],
 	);
@@ -73,6 +75,7 @@ export async function boxRoutingFacts(userId: string, sessionId: string) {
 		/** Any helper or side chat. */
 		child: row?.child ?? true,
 		ySquared: row?.y_squared ?? false,
+		ec2Machine: row?.ec2_machine ?? false,
 	};
 }
 

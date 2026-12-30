@@ -167,7 +167,11 @@ export function historyFitsBox(bytes: number | undefined, claudeCode = false) {
  * reports go through the edge: turn-box-y-squared-port.ts,
  * turn-box-helper-port.ts).
  */
-export type BoxTurnBlock = "subagent" | "evaluation" | "lead-fusion";
+export type BoxTurnBlock =
+	| "subagent"
+	| "evaluation"
+	| "lead-fusion"
+	| "ec2-machine";
 
 export function boxTurnBlock(facts: {
 	readonly subagent: boolean;
@@ -175,10 +179,17 @@ export function boxTurnBlock(facts: {
 	readonly ySquared?: boolean;
 	/** Harness variant lead=fusion (its sidekick work is not served to a box). */
 	readonly leadFusion?: boolean;
+	/**
+	 * The chat's machine is an EC2 one, which grants a box no identity: the
+	 * box would start the turn, send its first model request, then hand it
+	 * back to be started again (production, week to 2026-12-29: 298 turns).
+	 */
+	readonly ec2Machine?: boolean;
 }): BoxTurnBlock | null {
 	if (facts.subagent) return "subagent";
 	if (facts.evaluation) return "evaluation";
 	if (facts.leadFusion) return "lead-fusion";
+	if (facts.ec2Machine && !facts.ySquared) return "ec2-machine";
 	return null;
 }
 

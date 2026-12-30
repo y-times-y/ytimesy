@@ -87,6 +87,13 @@ describe("boxTurnBlock (what keeps a turn off the boxes)", () => {
 	it("keeps lead mode fusion off the boxes", () => {
 		expect(boxTurnBlock({ ...none, leadFusion: true })).toBe("lead-fusion");
 	});
+	it("never starts a turn on a box when its chat's machine is on EC2", () => {
+		expect(boxTurnBlock({ ...none, ec2Machine: true })).toBe("ec2-machine");
+		// Y² has no machine, whatever its row says.
+		expect(
+			boxTurnBlock({ ...none, ec2Machine: true, ySquared: true }),
+		).toBeNull();
+	});
 	it("lets a Y² chat run on a box", () => {
 		// Y² runs on a box: its tools go through the edge.
 		expect(boxTurnBlock({ ...none, ySquared: true })).toBeNull();
