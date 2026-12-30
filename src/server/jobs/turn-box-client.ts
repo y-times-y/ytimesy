@@ -357,6 +357,8 @@ type ClientOptions = {
 
 /** After a failed or dropped box socket, the next attempt waits this long (register and claim use HTTP meanwhile). */
 const LINK_RETRY_MS = 15_000;
+/** A claim is held for at most 25 s: without an answer by now, the socket's other end is gone. */
+const CLAIM_TIMEOUT_MS = 40_000;
 
 function nonce() {
 	return Array.from(crypto.getRandomValues(new Uint8Array(8)), (value) =>
@@ -393,6 +395,30 @@ export class TurnBoxEdgeClient {
 			options.endpoints ??
 			new EdgeEndpoints(options.originUrls ?? [], options.edgeUrl);
 		this.options = { ...options, endpoints: this.endpoints };
+		this.claimEndpoints = new EdgeEndpoints([], options.edgeUrl);
+	}
+
+	/** Where claims go when the edge names an address of their own (`claimOrigins`). */
+	private readonly claimEndpoints: EdgeEndpoints;
+	private get claimsApart() {
+		return this.claimEndpoints.list().length > 1;
+	}
+	private get linkEndpoints() {
+		return this.claimsApart ? this.claimEndpoints : this.endpoints;
+	}
+	private claimsOnLink = 0;
+
+	/** Leaves the socket for the preferred address; only between claims, as a claim cut short can lose its turn. */
+	private moveLink() {
+		if (!this.link || this.claimsOnLink > 0) return;
+		if (this.linkBase === this.linkEndpoints.preferred()) return;
+		const socket = this.linkSocket;
+		this.link.closed();
+		this.link = null;
+		this.linkSocket = null;
+		this.linkBase = null;
+		this.linkRetryAt = 0;
+		socket?.close();
 	}
 
 	/** The base URL the box's own socket is open on. */
@@ -410,7 +436,8 @@ export class TurnBoxEdgeClient {
 		if (performance.now() < this.linkRetryAt) return Promise.resolve();
 		const factory = this.options.socket ?? runtimeBoxSocket;
 		this.linkOpening = (async () => {
-			for (const base of this.endpoints.candidates()) {
+			const endpoints = this.linkEndpoints;
+			for (const base of endpoints.candidates()) {
 				const socket = await openBoxSocketWithin(
 					factory,
 					new URL(TURN_BOX_PATHS.link, base).href,
@@ -418,10 +445,11 @@ export class TurnBoxEdgeClient {
 					TURN_BOX_SOCKET_OPEN_TIMEOUT_MS,
 				);
 				if (!socket) {
-					this.endpoints.failed(base);
+					endpoints.failed(base);
 					continue;
 				}
-				this.endpoints.succeeded(base);
+				// An address for claims has proved itself once a claim is answered.
+				if (endpoints === this.endpoints) endpoints.succeeded(base);
 				const tunnel = new TunnelClient((text) => socket.send(text));
 				socket.onMessage((data) => {
 					if (isTunnelFrameText(data)) tunnel.handle(data);
@@ -432,8 +460,8 @@ export class TurnBoxEdgeClient {
 						this.link = null;
 						this.linkSocket = null;
 						this.linkBase = null;
+						this.linkRetryAt = performance.now() + 2_000;
 					}
-					this.linkRetryAt = performance.now() + 2_000;
 				});
 				this.link = tunnel;
 				this.linkSocket = socket;
@@ -462,16 +490,36 @@ export class TurnBoxEdgeClient {
 			},
 			body: JSON.stringify(body),
 		};
-		if (TURN_BOX_TUNNEL_LINK_PATHS.has(path)) {
+		const claiming = path === TURN_BOX_PATHS.claim;
+		if (
+			TURN_BOX_TUNNEL_LINK_PATHS.has(path) &&
+			(claiming || !this.claimsApart)
+		) {
+			if (claiming) this.moveLink();
 			await this.connectLink();
 			if (this.link?.canCarry(init)) {
+				const base = this.linkBase;
+				const apart = claiming && this.claimsApart && base;
+				if (claiming) this.claimsOnLink++;
 				try {
-					return await this.link.fetch(href, init);
+					const response = await this.link.fetch(
+						href,
+						claiming
+							? { ...init, signal: AbortSignal.timeout(CLAIM_TIMEOUT_MS) }
+							: init,
+					);
+					if (apart) {
+						if (response.ok) this.claimEndpoints.succeeded(apart);
+						else this.claimEndpoints.failed(apart);
+					}
+					return response;
 				} catch (error) {
+					if (apart) this.claimEndpoints.failed(apart);
 					// A claim cut mid-call is never sent again (it may have taken a
 					// turn); a heartbeat is harmless to repeat over HTTP.
-					if (!(error instanceof TunnelClosed) || path === TURN_BOX_PATHS.claim)
-						throw error;
+					if (!(error instanceof TunnelClosed) || claiming) throw error;
+				} finally {
+					if (claiming) this.claimsOnLink--;
 				}
 			}
 		}
@@ -505,15 +553,10 @@ export class TurnBoxEdgeClient {
 			this.latestVersion = result.data.latestVersion;
 		this.restartApproved = result.data.restartApproved ?? null;
 		// The edge's current origin addresses (absent: this box's own list stays).
-		if (result.data.origins) {
-			this.endpoints.adopt(result.data.origins);
-			// The box's own socket moves to the preferred address when it changed.
-			if (this.linkBase && this.linkBase !== this.endpoints.preferred()) {
-				const socket = this.linkSocket;
-				this.linkRetryAt = 0;
-				socket?.close();
-			}
-		}
+		// The box's own socket follows at its next claim (moveLink).
+		if (result.data.origins) this.endpoints.adopt(result.data.origins);
+		if (result.data.claimOrigins)
+			this.claimEndpoints.adopt(result.data.claimOrigins);
 		return true;
 	}
 

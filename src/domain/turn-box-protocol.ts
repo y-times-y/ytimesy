@@ -327,6 +327,12 @@ export const registerResponse = z.object({
 	 * address or region is fixed in code: this list is the configuration.
 	 */
 	origins: z.array(z.string().url().max(512)).max(4).optional(),
+	/**
+	 * Where this box asks for work, when that is not where its turns' calls go:
+	 * waiting for a turn is most of an idle box's cost on the Worker. Heartbeats
+	 * stay on `origins`, so an empty list here always reaches the box.
+	 */
+	claimOrigins: z.array(z.string().url().max(512)).max(4).optional(),
 	identity: z
 		.string()
 		.max(1024)
