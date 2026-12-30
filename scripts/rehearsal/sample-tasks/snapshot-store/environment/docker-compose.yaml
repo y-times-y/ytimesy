@@ -1,0 +1,4 @@
+services:
+  main:
+    # Loaded into the VM by the rehearsal; there is nothing to pull.
+    pull_policy: never

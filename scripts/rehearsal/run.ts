@@ -22,7 +22,7 @@ const { values } = parseArgs({
 		scenario: { type: "string", default: "all" },
 		"fresh-setup": { type: "boolean", default: false },
 		keep: { type: "boolean", default: false },
-		task: { type: "string", default: "mvcc-lsm-compaction" },
+		task: { type: "string", default: "snapshot-store" },
 		timeout: { type: "string", default: "900" },
 		/** Prefix of this run's VM names and its database: two runs side by side need two. */
 		run: { type: "string", default: "rh" },
@@ -133,6 +133,8 @@ const results = await Promise.all(
 			prepared.snapshot,
 			`${values.run}-${scenario.id}`,
 		);
+		if (scenario.trouble)
+			vms.troubles.set(vm, { kind: scenario.trouble, struck: 0 });
 		const variant = harnessVariantFromFlags([scenario.variant]);
 		const user = await edge.invoke(() =>
 			createRehearsalUser(
