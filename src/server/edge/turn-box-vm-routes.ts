@@ -30,6 +30,10 @@ import {
 	grantClaudeBoxTools,
 	releaseClaudeBoxToolIdentity,
 } from "../services/claude-box-tool-grant";
+import {
+	type WakingNotice,
+	wakingNoticeWatch,
+} from "../services/waking-notice";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 
 /**
@@ -60,6 +64,8 @@ export interface TurnBoxVmOps {
 			readonly pinnedBase?: string;
 			readonly onRunning?: (vm: string) => void;
 			readonly onPhase?: (phase: BoxPreparationPhase) => void;
+			/** The chat already has a machine: `notice` tells viewers while it is slow to be usable. */
+			readonly onExistingMachine?: (notice: WakingNotice) => void;
 		},
 	): Promise<string>;
 	/**
@@ -257,6 +263,23 @@ async function ensure(
 	input: z.infer<typeof vmEnsureRequest>,
 	timing: EnsureTiming,
 ): Promise<Response> {
+	// The whole wait is watched, from the wake to the first command that
+	// answers: a slow machine is slow at each step, not only at starting.
+	const waking = wakingNoticeWatch();
+	try {
+		return await ensureWatched(deps, turn, input, timing, waking);
+	} finally {
+		await waking.settle();
+	}
+}
+
+async function ensureWatched(
+	deps: TurnBoxVmRouteDeps,
+	turn: ApiTurn,
+	input: z.infer<typeof vmEnsureRequest>,
+	timing: EnsureTiming,
+	waking: ReturnType<typeof wakingNoticeWatch>,
+): Promise<Response> {
 	const { vm } = deps;
 	timing.mark("checked");
 	// Runtime secrets: the box's VM token could read them (the identity runs
@@ -325,8 +348,10 @@ async function ensure(
 		vmId = await vm.prepare(turn, {
 			...(input.pinnedBase ? { pinnedBase: input.pinnedBase } : {}),
 			onPhase: timing.mark,
+			onExistingMachine: waking.watch,
 			onRunning: (running) => {
 				timing.mark("running");
+				waking.running();
 				// With runtime secrets the identity waits for the secrets file: a
 				// fresh VM has none yet, so its redaction probe would fail.
 				if (!secrets) early ??= grantFor(running);

@@ -39,7 +39,7 @@ async function vmEdge(
 		noGrant?: boolean;
 		/** Replaces the preparation: told when the VM runs, before its checkout. */
 		prepare?: (
-			hooks: { onRunning?: (vm: string) => void } | undefined,
+			hooks: Parameters<TurnBoxVmOps["prepare"]>[1],
 			events: string[],
 		) => Promise<string>;
 		/** Each turn check takes this long (ms) and is logged as it starts and ends. */
@@ -278,6 +278,65 @@ describe("vm/* endpoints", () => {
 		);
 		expect(response.status).toBe(404);
 		expect(edge.state.minted).toEqual([]);
+	});
+
+	/** A turn whose machine takes `wakeMs` to run and `readyMs` more to be usable. */
+	async function slowMachine(wakeMs: number, readyMs: number | "fails") {
+		const said: string[] = [];
+		let preparing = () => {};
+		const started = new Promise<void>((resolve) => {
+			preparing = resolve;
+		});
+		const edge = await vmEdge({
+			prepare: async (hooks) => {
+				hooks?.onExistingMachine?.({
+					begin: async () => void said.push("begin"),
+					end: async () => void said.push("end"),
+				});
+				const awake = new Promise((resolve) => setTimeout(resolve, wakeMs));
+				preparing();
+				await awake;
+				if (readyMs === "fails") throw new Error("no machine");
+				hooks?.onRunning?.("vm-1");
+				await new Promise((resolve) => setTimeout(resolve, readyMs));
+				return "vm-1";
+			},
+		});
+		const token = await edge.grant();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const response = edge.fetchEdge(TURN_BOX_VM_PATHS.ensure, token);
+		await started;
+		return { said, response };
+	}
+
+	it("says that a chat's machine is waking from the wake itself until the machine is usable", async () => {
+		// Production 2026-12-29: a wake of 40 s and 65 s more until the first
+		// command answered, with nothing on the screen.
+		try {
+			const { said, response } = await slowMachine(40_000, 34_000);
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(said).toEqual([]);
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(said).toEqual(["begin"]);
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(said).toEqual(["begin"]);
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect((await response).status).toBe(200);
+			expect(said).toEqual(["begin", "end"]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("clears the waking message when the machine cannot start", async () => {
+		try {
+			const { said, response } = await slowMachine(3_000, "fails");
+			await vi.advanceTimersByTimeAsync(4_000);
+			expect((await response).status).toBe(503);
+			expect(said).toEqual(["begin", "end"]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("reads the turn's identity alone, never its messages and items (Postgres egress)", async () => {
