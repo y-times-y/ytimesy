@@ -6,3 +6,4 @@ dist
 expo-env.d.ts
 *.log
 e2e/ios/*.xcodeproj
+/src/generated/

@@ -10,6 +10,7 @@ import {
 	Globe,
 	Share as ShareIcon,
 	SquarePen,
+	SquareTerminal,
 } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -238,6 +239,15 @@ function chatMenu(chat: ChatHandle, listed: Chat | undefined) {
 				onPress: () =>
 					router.push({
 						pathname: "/preview",
+						params: { projectId, chatId: sessionId },
+					}),
+			},
+			{
+				title: "Terminal",
+				icon: SquareTerminal,
+				onPress: () =>
+					router.push({
+						pathname: "/terminal",
 						params: { projectId, chatId: sessionId },
 					}),
 			},

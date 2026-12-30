@@ -352,6 +352,27 @@ def preview():
     until(lambda: server()["app"]["opened"] > 0, "app opened", 40)
 
 
+def terminal():
+    """A shell on the thread's machine: typing, deleting, Ctrl and Enter."""
+    ran = lambda: (server().get("terminal") or {}).get("ran", [])
+    open_chat("Fix flaky checkout test")
+    tap("Thread actions")
+    tap("Terminal")
+    until(lambda: server().get("terminal"), "terminal connected", 30)
+    time.sleep(1.5)
+    write("echo hellp")
+    adb("shell", "input", "keyevent", "67")
+    write("o")
+    adb("shell", "input", "keyevent", "66")
+    until(lambda: ran() == ["echo hello"], "the line was run")
+    shot("terminal")
+    tap("Ctrl")
+    write("c")
+    until(lambda: ran() == ["echo hello", "^C"], "Ctrl and C")
+    tap("Control C")
+    until(lambda: ran()[-2:] == ["^C", "^C"], "the ^C key")
+
+
 def older():
     tap("Move routes to the new router")
     see("Route 60 now uses the new router.")
@@ -465,7 +486,7 @@ def delete_account():
     assert server()["deletions"] == 2, server()["deletions"]
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, merge, preview, older, archive, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, merge, preview, terminal, older, archive, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]

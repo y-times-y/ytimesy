@@ -127,6 +127,7 @@ function seed() {
 		/** Codes shown and not used yet, by plan; true once the maker's page was opened. */
 		logins: new Map(),
 		/** The app on every machine: not running until an agent is asked to. */
+		terminal: null,
 		app: { running: false, shareUrl: null, opened: 0 },
 	};
 	addChat({
@@ -672,6 +673,7 @@ const server = createServer(async (request, response) => {
 			plans: [...state.plans],
 			githubConnected: state.githubConnected,
 			app: state.app,
+			terminal: state.terminal,
 			chats: [...state.chats.values()].map((chat) => ({ id: chat.id, title: chat.title, turnStatus: chat.turnStatus, items: chat.items.length, lastSend: chat.lastSend ?? null, listedModelId: chat.listedModelId })),
 		});
 	}
@@ -823,17 +825,53 @@ const server = createServer(async (request, response) => {
 });
 
 const sockets = new WebSocketServer({ noServer: true });
+/** A shell that knows `echo`: it draws what is typed and answers on Enter. */
+function shell(ws, url) {
+	const prompt = "\x1b[32muser@ytimesy\x1b[0m:~/web$ ";
+	const say = (text) => ws.send(Buffer.from(text));
+	let line = "";
+	state.terminal = { size: [Number(url.searchParams.get("cols")), Number(url.searchParams.get("rows"))], ran: state.terminal?.ran ?? [] };
+	say(prompt);
+	ws.on("message", (data, binary) => {
+		const text = String(data);
+		if (!binary && text.startsWith("{")) {
+			const { cols, rows } = JSON.parse(text);
+			state.terminal.size = [cols, rows];
+			return;
+		}
+		for (const key of text) {
+			if (key === "\r") {
+				state.terminal.ran.push(line);
+				say(`\r\n${line.startsWith("echo ") ? `${line.slice(5)}\r\n` : ""}${prompt}`);
+				line = "";
+			} else if (key === "\x7f") {
+				if (line) say("\b \b");
+				line = line.slice(0, -1);
+			} else if (key === "\x03") {
+				state.terminal.ran.push("^C");
+				say(`^C\r\n${prompt}`);
+				line = "";
+			} else if (key >= " ") {
+				line += key;
+				say(key);
+			}
+		}
+	});
+}
+
 server.on("upgrade", (request, socket, head) => {
 	const url = new URL(request.url, `http://${request.headers.host}`);
 	const refuse = (status) => {
 		socket.write(`HTTP/1.1 ${status} Refused\r\n\r\n`);
 		socket.destroy();
 	};
-	if (url.pathname !== "/api/agent/live") return refuse(404);
+	if (url.pathname !== "/api/agent/live" && url.pathname !== "/api/terminal") return refuse(404);
 	if (request.headers.origin !== `http://${request.headers.host}`) return refuse(403);
 	if (!readCookie(request)) return refuse(401);
 	const chat = state.chats.get(url.searchParams.get("sessionId"));
 	if (!chat || chat.projectId !== url.searchParams.get("projectId")) return refuse(404);
+	if (url.pathname === "/api/terminal")
+		return sockets.handleUpgrade(request, socket, head, (ws) => shell(ws, url));
 	sockets.handleUpgrade(request, socket, head, (ws) => {
 		chat.sockets.add(ws);
 		ws.send(JSON.stringify(progressFrame(chat)));
