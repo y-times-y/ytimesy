@@ -1,0 +1,42 @@
+# 100 heavy users at once against the real database code (scripts/loadtest):
+# a local Postgres the size of production's, no secret, no spend. A slower
+# query or a lock that only shows with many people fails here, not on them.
+name: Load (100 users)
+
+on:
+  schedule:
+    - cron: "20 10 * * *"
+  workflow_dispatch:
+    inputs:
+      users:
+        description: How many users
+        type: string
+        default: "100"
+  push:
+    branches: [ci/load-100]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: load-100-users-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: 100 users for 5 minutes
+        env:
+          USERS: ${{ inputs.users || '100' }}
+        run: node --import tsx scripts/loadtest/run.ts --users "$USERS" --cpus 2 --memory 2g --minutes 5

@@ -2,11 +2,11 @@
 // CPU and memory limits, the real migrations applied in order into a scratch
 // database. The URL is always 127.0.0.1; this file never reads DATABASE_URL.
 import { execFile, execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import pg from "pg";
+import { applyMigrations as applyEveryMigration } from "../rehearsal/db";
 import { parseMemory, postgresSettings } from "./settings";
 
 const execFileAsync = promisify(execFile);
@@ -125,27 +125,13 @@ export async function applyMigrations(
 		);
 	await admin.end();
 	const url = adminUrl.replace(/\/[^/]*$/, `/${database}`);
-	const client = new pg.Client({ connectionString: url });
-	await client.connect();
-	const directory = join(root, "supabase/migrations");
-	try {
-		const files = readdirSync(directory)
-			.filter((entry) => /^\d{14}_.+\.sql$/.test(entry))
-			.sort();
-		for (const file of files) {
-			await client.query("begin");
-			try {
-				await client.query(readFileSync(join(directory, file), "utf8"));
-				await client.query("commit");
-			} catch (error) {
-				await client.query("rollback");
-				throw new Error(`${file} failed: ${(error as Error).message}`);
-			}
-		}
-		return { url, migrations: files.length };
-	} finally {
-		await client.end();
-	}
+	return {
+		url,
+		migrations: await applyEveryMigration(
+			url,
+			join(root, "supabase/migrations"),
+		),
+	};
 }
 
 export type ContainerSample = {
