@@ -1,23 +1,22 @@
-/* The first screen of a new account (first-hello.tsx): the app says one thing
-   in the middle, and the message box waits at the bottom, where it stays once
-   the chat starts. */
+/* The first screen of a new account (first-hello.tsx): one question over the
+   message box, and one button that answers it. */
 .first-hello {
 	display: flex;
 	flex-direction: column;
-	gap: 20px;
+	align-items: center;
+	gap: 18px;
 	width: 100%;
-	max-width: 44rem;
-	padding-bottom: 6vh;
+	text-align: center;
 	animation: first-hello-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .first-hello h2 {
 	margin: 0;
 	color: var(--list-text-strong);
-	font-size: 26px;
+	font-size: 28px;
 	font-weight: 500;
-	line-height: 1.32;
-	letter-spacing: -0.018em;
-	text-wrap: pretty;
+	line-height: 36px;
+	letter-spacing: -0.022em;
+	text-wrap: balance;
 	overflow-wrap: anywhere;
 }
 .first-hello-actions,
@@ -25,6 +24,7 @@
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
+	justify-content: center;
 	gap: 8px;
 }
 .first-hello .first-hello-primary,
@@ -96,11 +96,43 @@ html[data-desktop] .first-hello .first-hello-actions > .first-hello-desktop {
 }
 @media (max-width: 600px) {
 	.first-hello h2 {
-		font-size: 22px;
+		font-size: 23px;
+		line-height: 31px;
 	}
 }
 @media (prefers-reduced-motion: reduce) {
 	.first-hello {
 		animation: none;
 	}
+}
+/* A new account's first project: one line under the headline (new-chat-headline.tsx). */
+.first-project-note {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 4px 10px;
+	min-height: 28px;
+	margin: 0;
+	color: var(--list-text-muted);
+	font-size: 13px;
+	line-height: 20px;
+}
+.first-project-note button {
+	height: 28px;
+	padding: 0 11px;
+	border: 0;
+	border-radius: 8px;
+	background: var(--list-text-strong);
+	color: var(--app-canvas, #111);
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+}
+.first-project-note button:hover {
+	opacity: 0.88;
+}
+.first-project-note button:focus-visible {
+	outline: 2px solid var(--list-text-strong);
+	outline-offset: 2px;
 }
