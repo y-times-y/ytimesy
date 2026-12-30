@@ -50,14 +50,15 @@ export function visibleTurnStartSql(row = "i") {
 
 /**
  * Joins `page.first`: the position where the last `turns` turns of the row
- * `s` begin (0 when it holds no more).
+ * `s` begin (0 when it holds no more). `offset 0` keeps each a step of its
+ * own: merged into the query, the start is worked out again wherever it is read.
  */
 export function latestPageJoin(turns: number) {
 	if (!Number.isInteger(turns) || turns < 1) throw new Error("Invalid page.");
 	return `cross join lateral (select case when count(*) < ${turns} then 0 else min(t.position) end as first
 	 from (select i.position from agent_session_item i where i.session_id=s.id and ${visibleTurnStartSql("i")}
-	  order by i.position desc limit ${turns}) t) turn_page
-	 cross join lateral (select ${boundedPageStartSql("s.id", "turn_page.first")} as first) page`;
+	  order by i.position desc limit ${turns}) t offset 0) turn_page
+	 cross join lateral (select ${boundedPageStartSql("s.id", "turn_page.first")} as first offset 0) page`;
 }
 
 /** How much one page may hold at most (the newest item always fits). */
