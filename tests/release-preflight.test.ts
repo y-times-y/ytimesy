@@ -3,11 +3,24 @@ import {
 	changelogHasVersion,
 	ciVerdict,
 	isNewerVersion,
+	journeysProblem,
 	versionFromTag,
 	versionProblems,
 } from "../scripts/release-preflight";
 
 describe("release preflight (scripts/release-preflight.ts)", () => {
+	it("stops on journeys that failed, never waits for ones still running", () => {
+		const run = (status: string, conclusion: string | null) => [
+			{ name: "linux-journeys", status, conclusion },
+			// A hosted Mac that never started: not about the code.
+			{ name: "e2e", status: "completed", conclusion: "failure" },
+		];
+		expect(journeysProblem(run("completed", "failure"))).toMatch(/journeys/);
+		expect(journeysProblem(run("completed", "success"))).toBeNull();
+		expect(journeysProblem(run("in_progress", null))).toBeNull();
+		expect(journeysProblem([])).toBeNull();
+	});
+
 	it("passes only when the CI check finished green on the commit", () => {
 		const run = (status: string, conclusion: string | null) => ({
 			name: "check",
