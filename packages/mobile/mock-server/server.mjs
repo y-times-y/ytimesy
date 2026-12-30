@@ -766,9 +766,12 @@ function callFunction(name, data) {
 		}
 		case "releaseQueuedSessionMessage": {
 			const chat = chatFor();
-			update(chat, (c) => {
-				c.items = c.items.map((item) => (item.id === data.messageId ? { ...item, queued: false } : item));
+			// As production: it still waits, until the running step ends and the agent takes it.
+			const mark = (change) => update(chat, (c) => {
+				c.items = c.items.map((item) => (item.id === data.messageId && item.queued ? { ...item, ...change } : item));
 			});
+			mark({ released: true });
+			setTimeout(() => mark({ queued: false, released: undefined }), 4000);
 			return sessionView(chat);
 		}
 		case "getAgentModelCatalog":

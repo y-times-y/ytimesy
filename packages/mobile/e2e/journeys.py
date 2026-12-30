@@ -439,9 +439,16 @@ def queued():
     compose("and in blue")
     tap("Queue message")
     see("Queued")
-    tap("and in blue")
+    see("Send now")
+    shot("queued")
     tap("Edit")
     gone("Queued")
+    see("and in blue")
+    tap("Queue message")
+    tap("Send now")
+    see("Sending now")
+    shot("sending-now")
+    gone("Sending now")
     see("and in blue")
 
 

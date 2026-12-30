@@ -257,6 +257,9 @@ const SENDERS: Partial<Record<MessageSender, string>> = {
 	app: "ytimesy",
 };
 
+/** Small words, a full-size target; the two never overlap. */
+const QUEUE_SLOP = { top: 12, bottom: 12, left: 8, right: 8 };
+
 function UserMessage({
 	item,
 	chat,
@@ -266,15 +269,20 @@ function UserMessage({
 }) {
 	const sender = item.sentBy ? SENDERS[item.sentBy] : undefined;
 	const waiting = item.queued === true && item.released !== true;
+	const canSendNow = waiting && !item.heldForSetup;
+	// Its files would be lost on the way back to the composer.
+	const canEdit = waiting && !item.attachments?.length;
+	const sendNow = () => void chat.sendQueuedNow(item.id);
+	const edit = () => void chat.editQueued(item.id, item.text);
 	const menu = () =>
 		showMenu({
 			items: [
-				...(waiting
+				...(canSendNow
 					? [
 							{
 								title: "Send now",
 								icon: ArrowUp,
-								onPress: () => void chat.sendQueuedNow(item.id),
+								onPress: sendNow,
 							},
 						]
 					: []),
@@ -283,13 +291,12 @@ function UserMessage({
 					icon: Copy,
 					onPress: () => void Clipboard.setStringAsync(item.text),
 				},
-				// Its files would be lost on the way back to the composer.
-				...(waiting && !item.attachments?.length
+				...(canEdit
 					? [
 							{
 								title: "Edit",
 								icon: Pencil,
-								onPress: () => void chat.editQueued(item.id, item.text),
+								onPress: edit,
 							},
 						]
 					: []),
@@ -339,10 +346,34 @@ function UserMessage({
 				))}
 				{item.text ? <Txt>{item.text}</Txt> : null}
 			</Press>
-			{waiting ? (
-				<Txt size="tiny" tone="muted">
-					{item.heldForSetup ? "Waits for project setup" : "Queued"}
-				</Txt>
+			{item.queued ? (
+				<View style={styles.queue}>
+					<Txt size="small" tone="muted">
+						{item.heldForSetup
+							? "Waits for project setup"
+							: item.released
+								? "Sending now"
+								: "Queued"}
+					</Txt>
+					{canEdit ? (
+						<Press hitSlop={QUEUE_SLOP} onPress={edit} testID="edit-queued">
+							<Txt size="small" tone="secondary" weight="600">
+								Edit
+							</Txt>
+						</Press>
+					) : null}
+					{canSendNow ? (
+						<Press
+							hitSlop={QUEUE_SLOP}
+							onPress={sendNow}
+							testID="send-queued-now"
+						>
+							<Txt size="small" tone="strong" weight="600">
+								Send now
+							</Txt>
+						</Press>
+					) : null}
+				</View>
 			) : null}
 		</View>
 	);
@@ -607,6 +638,12 @@ const styles = StyleSheet.create({
 	},
 	otherBubble: { backgroundColor: color.surface },
 	waiting: { opacity: 0.6 },
+	queue: {
+		alignItems: "center",
+		flexDirection: "row",
+		gap: space.lg,
+		paddingVertical: space.xs,
+	},
 	file: { alignItems: "center", flexDirection: "row", gap: 6 },
 	todo: { flexDirection: "row", gap: space.sm + 2 },
 	todoMark: { paddingTop: 2 },

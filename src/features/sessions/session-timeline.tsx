@@ -1278,7 +1278,7 @@ const QueuedMessage = memo(function QueuedMessage({
 							setDraft(null);
 						}}
 					>
-						Send
+						Send now
 					</button>
 				) : null}
 				{onRemove && item.changeable !== false ? (
