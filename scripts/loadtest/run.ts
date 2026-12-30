@@ -25,6 +25,7 @@ import {
 	DEFAULT_THRESHOLDS,
 	evaluate,
 	formatMs,
+	largest,
 	lsnBytes,
 	markdownTable,
 	mean,
@@ -368,9 +369,9 @@ export async function runCell(
 		.reduce((sum, kind) => sum + ops.summary(kind).errors, 0);
 	const facts: RunFacts = {
 		writeP95Worst: worst,
-		connectionWaitMaxMs: waits.length ? Math.max(...waits) : 0,
+		connectionWaitMaxMs: waits.length ? largest(waits) : 0,
 		cpuShareMean: mean(cpuSamples),
-		memoryShareMax: memorySamples.length ? Math.max(...memorySamples) : 0,
+		memoryShareMax: memorySamples.length ? largest(memorySamples) : 0,
 		oomKilled,
 		errors,
 		generatorSaturated: generatorShare > 0.9 || loopP99 > 500,
@@ -379,9 +380,7 @@ export async function runCell(
 	const pass = passed(checks, facts);
 	const walBytesPerSecond = walRate(walPoints);
 	const walStatsBytes = Number(walEnd.bytes) - Number(walStart.bytes);
-	const connections = connectionSamples.length
-		? Math.max(...connectionSamples)
-		: 0;
+	const connections = connectionSamples.length ? largest(connectionSamples) : 0;
 
 	const opRows = ops.kinds().map((kind) => {
 		const s = ops.summary(kind);

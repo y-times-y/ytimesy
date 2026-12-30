@@ -1,5 +1,12 @@
 // Metric aggregation, thresholds and report formatting: pure, unit-tested.
 
+/** The largest value; a long run has more than one call's arguments can hold. */
+export function largest(values: readonly number[]): number {
+	return values.length
+		? values.reduce((most, value) => Math.max(most, value))
+		: Number.NaN;
+}
+
 /** Percentile `p` (0-100) of the samples, nearest rank; NaN for none. */
 export function percentile(samples: readonly number[], p: number): number {
 	if (!samples.length) return Number.NaN;
@@ -65,7 +72,7 @@ export class Recorder {
 			p50: percentile(values, 50),
 			p95: percentile(values, 95),
 			p99: percentile(values, 99),
-			max: values.length ? Math.max(...values) : Number.NaN,
+			max: largest(values),
 			perSecond: values.length / seconds,
 		};
 	}
