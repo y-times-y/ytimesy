@@ -25,6 +25,7 @@ import {
 	type ReactNode,
 	useCallback,
 	useEffect,
+	useRef,
 	useState,
 } from "react";
 import { createPortal } from "react-dom";
@@ -175,10 +176,13 @@ export function ProjectSettings({
 	onSessionReady,
 	onClose,
 	initialSection,
+	replaceKeyId,
 }: {
 	open: boolean;
 	/** The section to show when the panel opens, e.g. after an OAuth round trip. */
 	initialSection?: SettingsSection;
+	/** Settings > Agents opens on this API key's Replace form. */
+	replaceKeyId?: string;
 	codexUsage?: CodexUsage;
 	projectId?: string;
 	projects: readonly Project[];
@@ -210,6 +214,19 @@ export function ProjectSettings({
 	const section = navItems.some((item) => item.id === pickedSection)
 		? pickedSection
 		: "account";
+	// On a phone the sections are one scrolling row: the open one is in view.
+	const sectionsNav = useRef<HTMLElement>(null);
+	useEffect(() => {
+		const nav = sectionsNav.current;
+		const current = nav?.querySelector<HTMLElement>(
+			`[data-section="${section}"]`,
+		);
+		if (!open || !nav || !current) return;
+		const row = nav.getBoundingClientRect();
+		const tab = current.getBoundingClientRect();
+		if (tab.left < row.left || tab.right > row.right)
+			nav.scrollLeft += tab.left - row.left - (row.width - tab.width) / 2;
+	}, [open, section]);
 	const [settingsProjectId, setSettingsProjectId] = useState<string>();
 	// Each opening starts on the project in view; a project picked in an
 	// earlier opening does not stick.
@@ -318,13 +335,18 @@ export function ProjectSettings({
 					</button>
 				</header>
 				<div className="settings-shell">
-					<nav className="settings-nav" aria-label="Settings sections">
+					<nav
+						ref={sectionsNav}
+						className="settings-nav"
+						aria-label="Settings sections"
+					>
 						{navItems.map((item) => {
 							const Icon = sectionIcon[item.id];
 							return (
 								<button
 									key={item.id}
 									type="button"
+									data-section={item.id}
 									aria-current={section === item.id ? "page" : undefined}
 									onClick={() => setSection(item.id)}
 								>
@@ -432,6 +454,7 @@ export function ProjectSettings({
 											account.data?.agentAccount ?? { status: "disconnected" }
 										}
 										xaiSubscription={account.data?.xaiSubscription}
+										replaceKeyId={replaceKeyId}
 									/>
 								) : null}
 							</div>
@@ -1248,9 +1271,11 @@ function UsageSection({
 function AgentsSection({
 	account,
 	xaiSubscription,
+	replaceKeyId,
 }: {
 	account: UserAgentAccount;
 	xaiSubscription?: XaiSubscriptionView;
+	replaceKeyId?: string;
 }) {
 	const queryClient = useQueryClient();
 	const refreshAccount = () =>
@@ -1322,7 +1347,7 @@ function AgentsSection({
 					...(claudeShown ? { claude: <ClaudeSubscriptionRow /> } : {}),
 				}}
 			/>
-			<ModelConnections />
+			<ModelConnections replaceKeyId={replaceKeyId} />
 			<ModelFailoverSettings />
 		</>
 	);

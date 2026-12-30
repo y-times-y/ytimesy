@@ -5,7 +5,7 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "./model-connections.css";
 import { MenuSelect } from "#/components/ui/menu-select";
 import { customEndpointProblem } from "#/domain/custom-model-endpoint";
@@ -57,11 +57,16 @@ export function modelConnectionRemove(
 	};
 }
 
-/** `startAdding` opens the add form at once (first run's "Add a key"). */
+/**
+ * `startAdding` opens the add form at once (first run's "Add a key");
+ * `replaceKeyId` opens that key's Replace form (a chat whose key was refused).
+ */
 export function ModelConnections({
 	startAdding = false,
+	replaceKeyId,
 }: {
 	startAdding?: boolean;
+	replaceKeyId?: string;
 } = {}) {
 	const queryClient = useQueryClient();
 	const getConnections = useServerFn(getModelConnections);
@@ -118,6 +123,29 @@ export function ModelConnections({
 	const keys = connections.data?.filter((row) => !row.subscription);
 	const [adding, setAdding] = useState(startAdding);
 	const formOpen = adding || Boolean(replacing);
+	function startReplacing(connection: PublicModelConnection) {
+		setAdding(false);
+		setReplacing(connection.id);
+		setChoice(connectionKeyChoice(connection));
+		setLabel(connection.label);
+		setBaseUrl(connection.baseUrl);
+		setApiKey("");
+	}
+	const asked = keys?.find((row) => row.id === replaceKeyId);
+	const openedFor = useRef<string | null>(null);
+	const keyField = useRef<HTMLInputElement>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once, when the asked key is known; closing the form keeps it closed.
+	useEffect(() => {
+		if (!asked || openedFor.current === asked.id) return;
+		openedFor.current = asked.id;
+		startReplacing(asked);
+	}, [asked?.id]);
+	// The form is below the keys: a phone shows it only once scrolled to.
+	useEffect(() => {
+		if (!replacing || replacing !== openedFor.current) return;
+		keyField.current?.scrollIntoView({ block: "center" });
+		keyField.current?.focus({ preventScroll: true });
+	}, [replacing]);
 	// Said while typing, once there is a whole address to judge.
 	const addressProblem =
 		choice === CUSTOM_CHOICE && /^https?:\/\/[^/]{4,}/i.test(baseUrl.trim())
@@ -197,14 +225,7 @@ export function ModelConnections({
 											type="button"
 											className="settings-secondary"
 											disabled={busy}
-											onClick={() => {
-												setAdding(false);
-												setReplacing(connection.id);
-												setChoice(connectionChoice);
-												setLabel(connection.label);
-												setBaseUrl(connection.baseUrl);
-												setApiKey("");
-											}}
+											onClick={() => startReplacing(connection)}
 										>
 											Replace key
 										</button>
@@ -326,6 +347,7 @@ export function ModelConnections({
 					<label className="settings-field settings-field-wide">
 						<span>API key</span>
 						<input
+							ref={keyField}
 							type="password"
 							required
 							minLength={8}
