@@ -10,15 +10,12 @@ import { color, space } from "@/lib/theme";
 import { signOut, useApp } from "@/stores/app";
 
 const LINKS = [
-	{ title: "Usage and everything else", path: "/" },
+	{ title: "Open on the web", path: "/" },
 	{ title: "Privacy", path: "/privacy" },
 	{ title: "Terms", path: "/terms" },
 ] as const;
 
-const SCREENS = [
-	{ title: "AI plans", path: "/plans" },
-	{ title: "Add a project", path: "/add-project" },
-] as const;
+const SCREENS = [{ title: "AI plans", path: "/plans" }] as const;
 
 export default function SettingsSheet() {
 	const account = useApp((state) => state.account);

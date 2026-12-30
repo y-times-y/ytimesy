@@ -36,6 +36,9 @@ export function openTerminal(
 	let socket: WebSocket | null = null;
 	let over = false;
 	let attempt = 0;
+	/** Typed before the shell answered, as while its machine starts. */
+	let early = "";
+	let answered = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const end = (message: string) => {
 		if (over) return;
@@ -73,7 +76,10 @@ export function openTerminal(
 			if (!live) {
 				live = true;
 				attempt = 0;
+				answered = true;
 				on.live();
+				if (early) current.send(early);
+				early = "";
 			}
 			on.output(
 				typeof data === "string"
@@ -82,6 +88,7 @@ export function openTerminal(
 			);
 		};
 		current.onclose = ({ reason, code }) => {
+			answered = false;
 			if (over) return;
 			clearTimeout(timer);
 			const delay = silentReconnectDelayMs({
@@ -98,7 +105,8 @@ export function openTerminal(
 	connect();
 	return {
 		send(data: string) {
-			if (socket?.readyState === WebSocket.OPEN) socket.send(data);
+			if (!answered) early += data;
+			else if (socket?.readyState === WebSocket.OPEN) socket.send(data);
 		},
 		resize(next: TerminalSize) {
 			size = next;

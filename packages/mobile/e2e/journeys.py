@@ -249,9 +249,15 @@ def failed_send():
 def model():
     tap("Fix flaky checkout test")
     tap("Model: GPT-6.1 Sol")
-    see("Reasoning")
-    tap("High")
+    see("Medium")  # The plan calls it "medium".
+    tap("Reasoning: High")
+    see("272K context")
     shot("models")
+    tap("OpenRouter")
+    see("Grok 4.7")
+    gone("Grok 4.7 ·")
+    tap("Claude, Your plan")
+    shot("models-claude")
     tap("Claude Opus 5.5")
     back()
     see("Claude Opus 5.5")
@@ -419,15 +425,15 @@ def setup():
     server("reset?account=new")
     launch("No projects yet")
     shot("setup-empty")
-    tap("Add a project")
+    tap("New project")
     see("You choose which ones.")
     tap("Connect GitHub", last=True)
-    see("New repository", 40)
+    see("Or open a repository", 40)
     assert server()["githubConnected"], "GitHub's answer did not reach the server"
     shot("setup-repositories")
-    tap("New repository")
-    see("Private, on your GitHub.")
+    tap("Project name")
     write("My first app")
+    see("Makes My-first-app, private")
     shot("setup-create")
     tap("Create")
     until(lambda: server()["projects"] == ["test-person/My-first-app"], "repository made")
@@ -456,12 +462,9 @@ def setup():
 def add_project():
     """Another repository from a chat, and what is refused is said."""
     tap("Project: web")
-    tap("Add a project")
+    tap("New project")
     see("Add acme/docs")
     gone("Add acme/api")  # Already a project.
-    tap("Search repositories")
-    write("notes")
-    gone("Add acme/docs")
     shot("add-project")
     tap("Add test-person/notes")
     see("Project: notes")
@@ -477,6 +480,70 @@ def add_project():
     tap("Connect Grok")
     see("WXYZ-1234")
     shot("plans")
+
+
+def files():
+    """A thread's files, from a folder and by name, on a machine that was asleep."""
+    server("reset?machine=asleep")
+    launch("What should we build?")
+    open_sidebar()
+    open_chat("Fix flaky checkout test")
+    tap("Thread actions")
+    tap("Files")
+    tap("src")
+    see("server/routes")
+    shot("files")
+    tap("src/cart.ts")
+    see("export const total", 15)  # The machine starts first.
+    shot("file")
+    tap("File actions")
+    tap("Mention in the thread")
+    see("`src/cart.ts`")
+    tap("Thread actions")
+    tap("Files")
+    tap("Find a file")
+    write("orders")
+    tap("src/server/routes/orders.ts")
+    see("listOrders")
+
+
+def refused_message():
+    """A message the server refuses inside its answer: said, kept, and nothing lost."""
+    server("reset")
+    launch("What should we build?")
+    open_sidebar()
+    open_chat("Fix flaky checkout test")
+    compose("please refuse this")
+    tap("Send")
+    see("A turn is already running.")
+    see("please refuse this")
+    see("Added an assertion on the total")
+
+
+def asleep_changes():
+    """What changed, on a machine that was asleep: it is started, never waited for in silence."""
+    server("reset?machine=asleep")
+    launch("What should we build?")
+    open_sidebar()
+    open_chat("Fix flaky checkout test")
+    tap("Thread actions")
+    tap("Changes")
+    see("checkout.test.ts", 15)
+
+
+def approve_creation():
+    """GitHub has yet to let ytimesy create repositories: asked once, then the project is made."""
+    server("reset?creation=ask")
+    launch("What should we build?")
+    tap("Project: web")
+    tap("New project")
+    tap("Project name")
+    write("Side idea")
+    tap("Create")
+    see("Permission approved", 40)
+    back()
+    until(lambda: "test-person/Side-idea" in server()["projects"], "project made on coming back", 20)
+    see("Project: Side-idea")
 
 
 def settings():
@@ -507,7 +574,7 @@ def delete_account():
     assert server()["deletions"] == 2, server()["deletions"]
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, merge, preview, terminal, older, archive, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, approve_creation, files, asleep_changes, refused_message, merge, preview, terminal, older, archive, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]

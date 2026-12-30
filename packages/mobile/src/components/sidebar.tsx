@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import {
 	ChevronDown,
 	ChevronRight,
+	FolderPlus,
 	GitPullRequest,
 	Search,
 	SquarePen,
@@ -186,6 +187,16 @@ export function Sidebar({
 								<Icon of={GitPullRequest} size={19} tint={color.text} />
 							</View>
 							<Txt size="row">Pull requests</Txt>
+						</Press>
+						<Press
+							onPress={() => router.push("/add-project")}
+							style={styles.link}
+							testID="sidebar-new-project"
+						>
+							<View style={styles.linkIcon}>
+								<Icon of={FolderPlus} size={19} tint={color.text} />
+							</View>
+							<Txt size="row">New project</Txt>
 						</Press>
 						{projects.length > 1 ? (
 							<ScrollView

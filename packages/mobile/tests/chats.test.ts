@@ -31,7 +31,7 @@ describe("chats", () => {
 describe("models", () => {
 	it("puts plans before keys, and a key's models under their maker", () => {
 		const model = (id: string) => ({ id, label: id }) as Parameters<typeof modelSections>[0][number];
-		expect(modelSections([model("gpt-6.1-sol")], [model("api/k/x-ai%2Fgrok-4.7"), model("claude-code/opus")]).map(({ title, caption }) => `${title}, ${caption}`)).toEqual(["OpenAI, ChatGPT plan", "Anthropic, Claude plan", "xAI, Your API key"]);
+		expect(modelSections([model("gpt-6.1-sol")], [model("api/k/x-ai%2Fgrok-4.7"), model("claude-code/opus")]).map(({ title, caption }) => `${title}, ${caption}`)).toEqual(["ChatGPT, Your plan", "Claude, Your plan", "xAI, Your API key"]);
 	});
 	it("knows a model's runtime by its id", () => {
 		expect([harnessOf("gpt-6.1-sol"), harnessOf("claude-code/opus")]).toEqual(["codex", "api"]);
@@ -39,9 +39,13 @@ describe("models", () => {
 	it("lets a model from another source send, but nothing without GitHub", () => {
 		const claude = { id: "claude-code/opus", label: "Opus" } as Parameters<typeof modelSections>[0][number];
 		const sections = modelSections([], [claude]);
-		const asked = { canSend: false, model: claude, sections };
+		const asked = { canSend: false, model: claude, sections, modelsRead: true };
 		expect(sendBlocker({ ...asked, blockers: ["no_model"] })).toBeNull();
 		expect(sendBlocker({ ...asked, blockers: ["no_model", "github"] })).toBe("github");
 		expect(sendBlocker({ ...asked, model: undefined, sections: [], blockers: ["no_model"] })).toBe("no_model");
+		// The server names no reason for a first message without any plan.
+		const nothing = { canSend: false, model: undefined, sections: [], blockers: [] };
+		expect(sendBlocker({ ...nothing, modelsRead: true })).toBe("no_model");
+		expect(sendBlocker({ ...nothing, modelsRead: false })).toBeNull();
 	});
 });

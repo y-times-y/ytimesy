@@ -48,7 +48,7 @@ export default function NewThreadSheet() {
 				>
 					<Icon of={Plus} size={16} tint={color.muted} />
 					<Txt size="row" tone="secondary">
-						Add a project
+						New project
 					</Txt>
 				</Press>
 			</View>

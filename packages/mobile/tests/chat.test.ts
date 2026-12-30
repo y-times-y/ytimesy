@@ -1,0 +1,181 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SessionItem } from "#/domain/session-item";
+
+const mocks = vi.hoisted(() => ({
+	call: vi.fn(),
+	live: null as null | Record<string, (value?: unknown) => void>,
+	ids: 0,
+	stored: new Map<string, unknown>(),
+}));
+vi.mock("@/lib/api", () => {
+	class ApiError extends Error {
+		constructor(readonly kind: string, message: string) {
+			super(message);
+		}
+	}
+	return { ApiError, call: mocks.call, errorMessage: (error: Error) => error.message };
+});
+vi.mock("@/lib/haptics", () => ({ haptic: () => undefined }));
+vi.mock("@/lib/live", () => ({
+	followChat: (_chat: unknown, on: never) => {
+		mocks.live = on;
+		return () => undefined;
+	},
+}));
+vi.mock("@/lib/storage", () => ({
+	readStored: (key: string) => mocks.stored.get(key) ?? null,
+	removeStored: (key: string) => mocks.stored.delete(key),
+	writeStored: (key: string, value: unknown) => mocks.stored.set(key, value),
+}));
+vi.mock("expo-crypto", () => ({ randomUUID: () => `message-${++mocks.ids}` }));
+vi.mock("@/stores/app", () => ({
+	noteChat: () => undefined,
+	refresh: async () => undefined,
+	useApp: { getState: () => ({ chats: [] }), subscribe: () => undefined },
+}));
+
+const { ApiError } = await import("@/lib/api");
+const { chatFor } = await import("@/stores/chat");
+
+const said = (id: string, text = id) => ({ kind: "userMessage", id, text }) as SessionItem;
+const model = { id: "gpt", label: "GPT" };
+const view = (id: string, more = {}) => ({ agentSessionId: id, models: [model], listedModelId: "gpt", canSend: true, turnStatus: "idle", items: [said("first")], ...more });
+/** What the server answers, by function. */
+let answers: Record<string, (data: Record<string, unknown>) => unknown>;
+let count = 0;
+
+async function opened(more = {}) {
+	const id = `thread-${++count}`;
+	answers = {
+		readChat: () => ({ mode: "full", view: view(id, more) }),
+		modelCatalog: ({ provider }) => (provider === "codex" ? [model] : []),
+	};
+	const chat = chatFor("project", id);
+	chat.view();
+	await vi.waitFor(() => expect(chat.store.getState().loading).toBe(false));
+	await vi.waitFor(() => expect(chat.store.getState().modelsRead).toBe(true));
+	return { id, chat, state: () => chat.store.getState() };
+}
+const shown = (state: { items: readonly SessionItem[] }) => state.items.map(({ id }) => id);
+const sent = () => mocks.call.mock.calls.filter(([name]) => name === "send").map(([, data]) => data);
+
+beforeEach(() => {
+	mocks.stored.clear();
+	mocks.call.mockReset();
+	mocks.call.mockImplementation(async (name: string, data: never) => answers[name]?.(data));
+});
+
+describe("a thread on the phone", () => {
+	it("a refusal inside an answer leaves the thread and the draft as they were", async () => {
+		const { chat, state } = await opened();
+		answers.send = () => ({ agentSessionId: null, items: [], connection: { status: "failed", message: "A turn is already running." } });
+		chat.setDraft("more");
+		await chat.sendDraft();
+		expect(shown(state())).toEqual(["first"]);
+		expect(state().draft).toBe("more");
+		expect(state().refused).toBe("A turn is already running.");
+	});
+
+	it("a message whose answer was lost keeps its id when sent again", async () => {
+		const { id, chat, state } = await opened();
+		answers.send = () => {
+			throw new ApiError("offline", "No connection.");
+		};
+		chat.setDraft("once");
+		await chat.sendDraft();
+		answers.send = ({ userMessageId }) => view(id, { items: [said("first"), said(String(userMessageId), "once")] });
+		await chat.sendDraft();
+		const [one, two] = sent();
+		expect(two.userMessageId).toBe(one.userMessageId);
+		// The same words again later are a new message.
+		await chat.send("once");
+		expect(sent()[2].userMessageId).not.toBe(one.userMessageId);
+		expect(state().draft).toBe("");
+	});
+
+	it("a message the server refused is a new one when sent again", async () => {
+		const { chat } = await opened();
+		answers.send = () => {
+			throw new ApiError("server", "Not now.");
+		};
+		await chat.send("again");
+		await chat.send("again");
+		expect(sent()[1].userMessageId).not.toBe(sent()[0].userMessageId);
+	});
+
+	it("a message that arrived after all leaves the composer", async () => {
+		const { chat, state } = await opened();
+		answers.send = () => {
+			throw new ApiError("offline", "No connection.");
+		};
+		chat.setDraft("once");
+		await chat.sendDraft();
+		expect(state().draft).toBe("once");
+		mocks.live?.progress?.({ sessionId: state().sessionId, turnStatus: "running", items: [said("first"), said(sent()[0].userMessageId, "once")], hasOlderItems: false });
+		expect(state().draft).toBe("");
+		expect(state().refused).toBeNull();
+		expect(state().items).toHaveLength(2);
+	});
+
+	it("an empty answer does not blank the thread", async () => {
+		const { chat, state } = await opened();
+		answers.readChat = () => ({ mode: "full", view: { agentSessionId: null, items: [], canSend: false } });
+		chat.recheck();
+		await new Promise((done) => setTimeout(done, 20));
+		expect(shown(state())).toEqual(["first"]);
+	});
+
+	it("a deleted thread says so", async () => {
+		const { chat, state } = await opened();
+		answers.readChat = () => {
+			throw new ApiError("server", "Session is not in this project.");
+		};
+		chat.recheck();
+		await vi.waitFor(() => expect(state().error).toBe("This thread is no longer available."));
+	});
+
+	it("keeps its own model when it is no longer listed", async () => {
+		const { chat } = await opened({ listedModelId: "claude-code/old-model" });
+		expect(chat.selectedModel()).toEqual({ id: "claude-code/old-model", label: "old-model" });
+	});
+
+	it("says it is stopping until the turn has stopped", async () => {
+		const { id, chat, state } = await opened({ turnStatus: "running" });
+		answers.stop = () => view(id, { turnStatus: "running" });
+		await chat.stop();
+		expect(state().stopping).toBe(true);
+		mocks.live?.progress?.({ sessionId: id, turnStatus: "idle", items: [said("first")], hasOlderItems: false });
+		expect(state().stopping).toBe(false);
+	});
+
+	it("keeps why an action failed through the next read", async () => {
+		const { chat, state } = await opened();
+		answers.releaseQueued = () => {
+			throw new Error("That message could not be sent.");
+		};
+		await chat.sendQueuedNow("queued");
+		expect(state().refused).toBe("That message could not be sent.");
+	});
+
+	it("a new thread starts with the model last picked", async () => {
+		const { chat } = await opened();
+		const fable = { id: "claude-code/fable", label: "Fable" };
+		answers.modelCatalog = ({ provider }) => (provider === "codex" ? [model] : [fable]);
+		chat.recheck();
+		await vi.waitFor(() => expect(chat.store.getState().sections).toHaveLength(2));
+		chat.pickModel(fable.id);
+		answers.readChat = () => ({ mode: "full", view: { models: [model], listedModelId: "", canSend: true } });
+		const next = chatFor("another", null);
+		next.view();
+		await vi.waitFor(() => expect(next.store.getState().sections).toHaveLength(2));
+		expect(next.selectedModel()?.id).toBe(fable.id);
+		// A thread already open keeps its own.
+		expect(chatFor("another", "elsewhere").store.getState().modelId).toBeNull();
+	});
+
+	it("says the thread's own machine is waking", async () => {
+		const { id, state } = await opened();
+		mocks.live?.progress?.({ sessionId: id, turnStatus: "running", phase: "workspace", waking: true, items: [], hasOlderItems: false });
+		expect(state().phase).toBe("waking");
+	});
+});

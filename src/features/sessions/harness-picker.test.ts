@@ -2,9 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type ComponentProps, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import icons from "../../domain/model-provider-icons.json";
 import { HarnessPicker } from "./harness-picker";
 import { sessionModelsFromListed } from "./model-capabilities";
-import icons from "./model-provider-icons.json";
 
 /** The picker reads cloud usage with react-query. */
 function picker(props: ComponentProps<typeof HarnessPicker>) {

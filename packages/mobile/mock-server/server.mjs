@@ -34,6 +34,7 @@ const EXPLORER = "src/features/workspace/explorer.fn.ts";
 const PLANS = "src/features/sessions/subscription-accounts.fn.ts";
 const GROK = "src/features/sessions/xai-subscription.fn.ts";
 const PREVIEWS = "src/features/workspace/preview.fn.ts";
+const USAGE = "src/features/workspace/subscription-usage.fn.ts";
 const functions = new Map(
 	[
 		[AGENTS, "listProjectAgentSessions", "GET"],
@@ -52,6 +53,12 @@ const functions = new Map(
 		[SESSIONS, "removeQueuedSessionMessage", "POST"],
 		[SESSIONS, "releaseQueuedSessionMessage", "POST"],
 		[EXPLORER, "readWorkspaceChangesFn", "GET"],
+		[EXPLORER, "listWorkspaceExplorerFn", "GET"],
+		[EXPLORER, "readWorkspacePreviewFn", "GET"],
+		[EXPLORER, "resumeWorkspaceMachineFn", "POST"],
+		[USAGE, "codexSubscriptionUsageFn", "GET"],
+		[USAGE, "claudePlanUsageFn", "GET"],
+		[USAGE, "grokPlanUsageFn", "GET"],
 		[PREVIEWS, "getWorkspacePreviews", "GET"],
 		[PREVIEWS, "openWorkspacePreviewFn", "POST"],
 		[PREVIEWS, "setWorkspacePreviewSharingFn", "POST"],
@@ -67,25 +74,25 @@ const functions = new Map(
 
 const reasoning = {
 	levels: [
-		{ id: "low", label: "Low" },
-		{ id: "medium", label: "Medium" },
-		{ id: "high", label: "High" },
+		{ id: "low", label: "low" },
+		{ id: "medium", label: "medium" },
+		{ id: "high", label: "high" },
 	],
 	defaultLevelId: "medium",
 };
 /** The ChatGPT plan's models: bare ids. */
 const MODELS = [
-	{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol", supportsFastMode: true, speeds: [{ id: "fast", priceMultiple: 2 }], reasoning },
-	{ id: "gpt-6-astra", label: "GPT-6 Astra", reasoning: { levels: [{ id: "high", label: "High" }], defaultLevelId: "high" } },
+	{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol", contextCapacity: 272_000, supportsFastMode: true, speeds: [{ id: "fast", priceMultiple: 2 }], reasoning },
+	{ id: "gpt-6-astra", label: "GPT-6 Astra", reasoning: { levels: [{ id: "high", label: "high" }], defaultLevelId: "high" } },
 ];
 /** The other runtime's: the Claude plan, then models on API keys ("api/<connection>/<model>"). */
 const KEY = "33333333-3333-4333-8333-333333333333";
 const API_MODELS = [
 	{ id: "claude-code/claude-opus-5-5", label: "Claude Opus 5.5" },
 	{ id: "claude-code/claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
-	{ id: `api/${KEY}/${encodeURIComponent("x-ai/grok-4.7")}`, label: "Grok 4.7" },
-	{ id: `api/${KEY}/${encodeURIComponent("google/gemini-3-pro")}`, label: "Gemini 3 Pro" },
-	{ id: `api/${KEY}/${encodeURIComponent("anthropic/claude-haiku-5.5")}`, label: "Claude Haiku 5.5", notice: "Uses your API key" },
+	{ id: `api/${KEY}/${encodeURIComponent("x-ai/grok-4.7")}`, label: "Grok 4.7 · OpenRouter" },
+	{ id: `api/${KEY}/${encodeURIComponent("google/gemini-3-pro")}`, label: "Gemini 3 Pro · OpenRouter" },
+	{ id: `api/${KEY}/${encodeURIComponent("anthropic/claude-haiku-5.5")}`, label: "Claude Haiku 5.5 · OpenRouter", contextCapacity: 400_000 },
 ];
 
 const DIFF = [
@@ -122,6 +129,8 @@ function seed() {
 		merged: new Set(),
 		deletions: 0,
 		githubConnected: true,
+		/** May ytimesy create repositories: "yes", "ask" (the person has yet to approve), or "no". */
+		creation: "yes",
 		githubStates: new Set(),
 		plans: new Set(["codex", "claude"]),
 		/** Codes shown and not used yet, by plan; true once the maker's page was opened. */
@@ -283,6 +292,17 @@ function seedNew() {
 	Object.assign(state, { projects: [], chats: new Map(), githubConnected: false, plans: new Set() });
 }
 
+const text = (value) => ({ kind: "text", text: value });
+/** The checkout on every machine. */
+const FILES = {
+	"README.md": text("# Web\n\nThe shop's front end.\n\n- `pnpm dev` starts it\n- `pnpm test` runs the checks\n"),
+	"package.json": text('{\n  "name": "web",\n  "private": true\n}\n'),
+	"public/logo.png": { kind: "image", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" },
+	"src/server/routes/orders.ts": text(["import { db } from \"../db\";", "", "/** Every order, the newest first. */", "export async function listOrders(limit = 50) {", "\treturn db.order.findMany({ take: limit });", "}", ""].join("\n")),
+	"src/cart.ts": text("export const total = (items: number[]) =>\n\titems.reduce((sum, price) => sum + price, 0);\n"),
+	"tests/checkout.test.ts": text("it(\"charges once\", async () => {});\n"),
+};
+
 const REPOSITORIES = [
 	{ installationId: 1, repositoryId: 1, fullName: "acme/web", defaultBranch: "main", private: true },
 	{ installationId: 1, repositoryId: 2, fullName: "acme/api", defaultBranch: "main", private: true },
@@ -397,7 +417,7 @@ const sessionView = (chat) => ({
 	listedModelId: chat?.listedModelId ?? (state.plans.has("codex") ? MODELS[0].id : ""),
 	blockedListedModelIds: [],
 	canSend: state.githubConnected && state.plans.size > 0,
-	sendBlockers: [...(state.githubConnected ? [] : ["github"]), ...(state.plans.size ? [] : ["no_model"])],
+	sendBlockers: [...(state.githubConnected ? [] : ["github"])],
 	turnStatus: chat?.turnStatus ?? "idle",
 	items: (chat?.items ?? []).slice(-PAGE),
 	hasOlderItems: (chat?.items.length ?? 0) > PAGE,
@@ -584,6 +604,8 @@ function callFunction(name, data) {
 		case "sendCodexSessionTask": {
 			if (typeof data.text !== "string" || typeof data.modelId !== "string") throw new Error("Write a message first.");
 			if (/fail/i.test(data.text)) throw new Error("The model is not available right now.");
+			// As production: some refusals are an empty view that says why.
+			if (/refuse/i.test(data.text)) return { ...sessionView(null), connection: { status: "failed", message: "A turn is already running." } };
 			let chat;
 			if (data.createNew || !data.sessionId) {
 				const id = randomUUID();
@@ -599,13 +621,14 @@ function callFunction(name, data) {
 		}
 		case "stopCodexSessionTurn": {
 			const chat = chatFor();
+			// As production: stopping only asks; the turn ends when its machine has stopped.
 			cancelTurn(chat);
-			update(chat, (c) => {
+			setTimeout(() => update(chat, (c) => {
 				c.items = c.items.map((item) => (item.status === "inProgress" ? { ...item, status: "failed" } : item.streaming ? { ...item, streaming: false } : item));
 				c.items.push({ kind: "notice", id: `stopped-${randomUUID().slice(0, 8)}`, message: "Stopped", stopped: true });
 				c.turnStatus = "idle";
 				c.workingSince = null;
-			});
+			}), 700);
 			return sessionView(chat);
 		}
 		case "getAgentModelCatalog":
@@ -639,8 +662,27 @@ function callFunction(name, data) {
 		case "setWorkspacePreviewSharingFn":
 			state.app.shareUrl = data.shared ? "https://share.example.test" : null;
 			return { shareUrl: state.app.shareUrl };
+		// As production: a sleeping machine answers nothing, and is not woken for it.
 		case "readWorkspaceChangesFn":
-			return [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }];
+			return state.asleep ? null : [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }];
+		case "resumeWorkspaceMachineFn":
+			return new Promise((done) =>
+				setTimeout(() => {
+					state.asleep = false;
+					done({ ready: true });
+				}, 1_500),
+			);
+		case "listWorkspaceExplorerFn":
+			return { root: "/home/user/web", paths: Object.keys(FILES), ...(state.asleep ? { machine: "asleep" } : {}) };
+		case "readWorkspacePreviewFn":
+			if (state.asleep) return { kind: "unavailable", reason: "Workspace is unavailable." };
+			return FILES[data.path] ?? { kind: "unavailable", reason: "Preview unavailable." };
+		case "codexSubscriptionUsageFn":
+			if (!state.plans.has("codex")) return null;
+			return { limits: { rateLimits: { limitId: "codex", primary: { usedPercent: 38, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 7_500 }, secondary: { usedPercent: 91, windowDurationMins: 10_080, resetsAt: Math.floor(Date.now() / 1000) + 260_000 } } } };
+		case "claudePlanUsageFn":
+			if (!state.plans.has("claude")) return null;
+			return { status: "allowed", resetsAt: null, readAt: Date.now(), windows: [{ id: "5h", usedPercent: 12, resetsAt: Date.now() + 9_000_000 }, { id: "7d", usedPercent: 44, resetsAt: Date.now() + 300_000_000 }] };
 		default:
 			return null;
 	}
@@ -660,6 +702,8 @@ const server = createServer(async (request, response) => {
 		const sessions = state?.sessions ?? [];
 		if (url.searchParams.get("account") === "new") seedNew();
 		else seed();
+		state.asleep = url.searchParams.get("machine") === "asleep";
+		state.creation = url.searchParams.get("creation") ?? "yes";
 		for (const session of sessions) state.sessions.add(session);
 		return send(response, 200, { ok: true });
 	}
@@ -688,6 +732,11 @@ const server = createServer(async (request, response) => {
 	if (url.pathname === "/__test/app") {
 		state.app.opened += 1;
 		return send(response, 200, "<!doctype html><meta name=viewport content='width=device-width'><h1>Hello from your app</h1>", { "content-type": "text/html" });
+	}
+	// GitHub's page for a new permission, approved by opening it.
+	if (url.pathname === "/__test/permission") {
+		state.creation = "yes";
+		return send(response, 200, "<!doctype html><meta name=viewport content='width=device-width'><h1>Permission approved</h1>", { "content-type": "text/html" });
 	}
 	// GitHub's page, where the person says yes at once.
 	if (url.pathname === "/__test/github") {
@@ -755,7 +804,7 @@ const server = createServer(async (request, response) => {
 		try {
 			const payload = request.method === "GET" ? url.searchParams.get("payload") : await readBody(request);
 			const { data } = fromJSON(JSON.parse(payload)) ?? {};
-			result = callFunction(fn.name, data ?? {});
+			result = await callFunction(fn.name, data ?? {});
 		} catch (cause) {
 			return thrown(cause instanceof Error ? cause.message : String(cause));
 		}
@@ -788,7 +837,8 @@ const server = createServer(async (request, response) => {
 	}
 	if (url.pathname === "/api/github/repositories") {
 		if (!state.githubConnected) return send(response, 409, "Connect GitHub to choose repositories.");
-		if (request.method === "GET") return send(response, 200, { repositories: REPOSITORIES, installationUrl: `${origin}/__test/approve`, canCreateRepository: true });
+		if (request.method === "GET") return send(response, 200, { repositories: REPOSITORIES, installationUrl: `${origin}/__test/approve`, canCreateRepository: state.creation === "yes", ...(state.creation === "ask" ? { approveCreationUrl: `${origin}/__test/permission` } : {}) });
+		if (state.creation !== "yes") return send(response, 409, { error: "ytimesy's GitHub app cannot create repositories. Create it on GitHub, then add it here." });
 		const { name } = JSON.parse(await readBody(request));
 		if (!/^[A-Za-z0-9_.-]{1,100}$/.test(name)) return send(response, 400, "Repository name is invalid.");
 		return send(response, 200, addProject({ installationId: 2, repositoryId: 1000 + state.projects.length, fullName: `test-person/${name}`, defaultBranch: "main" }));

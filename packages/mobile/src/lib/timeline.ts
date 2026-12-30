@@ -29,6 +29,8 @@ export const isStepRunning = (item: SessionItem) =>
 /** Items that say nothing on a phone. */
 function isSilent(item: SessionItem) {
 	if (item.kind === "unknown") return true;
+	// What the agent does right now: the working line says it.
+	if (item.kind === "reasoning" && item.step) return true;
 	if (item.kind === "agentMessage") return !item.text.trim();
 	if (item.kind !== "notice") return false;
 	return Boolean(

@@ -2,7 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import * as Crypto from "expo-crypto";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
-import { router, useFocusEffect } from "expo-router";
+import { useFocusEffect } from "expo-router";
 import {
 	ArrowUp,
 	Camera,
@@ -24,10 +24,12 @@ import {
 } from "react-native";
 import { useStore } from "zustand";
 import type { SendBlocker } from "#/domain/send-blocked";
-import { sendBlocker } from "@/lib/models";
+import { imagesRefusal } from "@/lib/images";
+import { levelOf, markOf, sendBlocker } from "@/lib/models";
 import { openSheet } from "@/lib/open-sheet";
 import { color, radius, space, type } from "@/lib/theme";
 import type { ChatHandle, PickedImage } from "@/stores/chat";
+import { Mark } from "./marks";
 import { showMenu } from "./menu";
 import { Icon, IconButton, Press, Txt } from "./ui";
 
@@ -125,18 +127,27 @@ export function Composer({
 	const { draft, images, sending, stopping, projectId } = state;
 	const running = state.turnStatus === "running";
 	const model = chat.selectedModel();
-	const level = model?.reasoning?.levels.find(
-		({ id }) => id === (state.levelId ?? model.reasoning?.defaultLevelId),
-	);
+	const level = levelOf(model, state.levelId);
+	const mark = model
+		? (state.sections.find(({ models }) =>
+				models.some(({ id }) => id === model.id),
+			)?.mark ?? markOf(model))
+		: null;
 	const blocked = sendBlocker({ ...state, model });
 	const hasContent = draft.trim().length > 0 || images.length > 0;
 	const ready = hasContent && !sending && !blocked && Boolean(model);
 
 	const attach = async () => {
 		const add = (pick: () => Promise<PickedImage[]>) => () =>
-			pick().then(chat.addImages, (error: Error) =>
-				Alert.alert("Could not attach", error.message),
-			);
+			pick()
+				.then((picked) => {
+					const refused = imagesRefusal([...images, ...picked]);
+					if (refused) throw new Error(refused);
+					chat.addImages(picked);
+				})
+				.catch((error: Error) =>
+					Alert.alert("Could not attach", error.message),
+				);
 		const pasteable = await Clipboard.hasImageAsync().catch(() => false);
 		showMenu({
 			items: [
@@ -235,6 +246,7 @@ export function Composer({
 						style={styles.model}
 						testID="model-button"
 					>
+						{mark ? <Mark of={mark} size={14} tint={color.secondary} /> : null}
 						<Txt
 							numberOfLines={1}
 							size="small"
