@@ -14,11 +14,15 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("#/server/adapters/agent-sessions", () => ({
 	agentSessionForOwner: mocks.session,
+	openPageForOwner: mocks.session,
 	chatHoldingSend: vi.fn(),
 	releasingChatClaimOnFailure: vi.fn(
 		(_user: string, _id: string, _text: string, send: () => unknown) => send(),
 	),
 	titleUntitledAgentSession: mocks.title,
+}));
+vi.mock("#/server/adapters/thread-model", () => ({
+	threadModelSettings: vi.fn(async () => null),
 }));
 vi.mock("#/server/adapters/api-turns", () => ({
 	enqueueApiTurn: mocks.enqueue,
@@ -88,13 +92,29 @@ beforeEach(() => {
 	mocks.title.mockResolvedValue(undefined);
 });
 
-it("answers a send with the committed chat, without reading the chat again", async () => {
+/** Queueing appends the message to the stored chat, as the database does. */
+function storeChat(chat: { items: unknown[] }) {
+	const stored = { ...chat };
+	mocks.session.mockImplementation(async () => ({ ...stored }));
+	mocks.enqueue.mockImplementation(
+		async (turn: { items: unknown[]; appendItems: unknown[] }) => {
+			// Nothing is written over the stored transcript.
+			expect(turn.items).toEqual([]);
+			stored.items = [...stored.items, ...turn.appendItems];
+		},
+	);
+}
+
+it("answers a send with the chat's page as just committed, reading the account once", async () => {
+	storeChat(await mocks.session());
+	mocks.session.mockClear();
 	const view = await sendSubscriptionTask(scope, {
 		text: "hello",
 		modelId: "model",
 		idempotencyKey: "00000000-0000-4000-8000-000000000009",
 	});
-	expect(mocks.session).toHaveBeenCalledOnce();
+	// The page before the send, and the page the send left.
+	expect(mocks.session).toHaveBeenCalledTimes(2);
 	expect(mocks.account).toHaveBeenCalledOnce();
 	expect(view).toMatchObject({
 		agentSessionId: "s",
@@ -110,7 +130,9 @@ it("answers a send with the committed chat, without reading the chat again", asy
 			},
 		],
 	});
-	expect(mocks.enqueue.mock.calls[0][0].items).toEqual(view.items);
+	expect(mocks.enqueue.mock.calls[0][0].appendItems).toEqual([
+		view.items.at(-1),
+	]);
 });
 
 it("titles an untitled chat after a web send's response", async () => {
@@ -138,9 +160,11 @@ it("refuses a chat from another project before queueing anything", async () => {
 
 it("commits a composer draft's new chat branch before queueing its turn", async () => {
 	const opened = { id: "s", projectId: "p", harness: "codex", items: [] };
+	storeChat(opened);
 	mocks.open.mockResolvedValue(opened);
 	mocks.commitBranch.mockImplementation(async () => {
 		expect(mocks.enqueue).not.toHaveBeenCalled();
+		expect(mocks.session).not.toHaveBeenCalled();
 		return { ...opened, workingBranch: "ytimesy/hello-s" };
 	});
 	const view = await sendSubscriptionTask(
@@ -158,10 +182,15 @@ it("commits a composer draft's new chat branch before queueing its turn", async 
 		session: opened,
 	});
 	expect(mocks.enqueue).toHaveBeenCalledOnce();
-	// The chat as opened, then as its branch commit left it: never read again.
-	expect(mocks.session).not.toHaveBeenCalled();
+	// The chat as opened, then as its branch commit left it; only the page
+	// the answer shows is read, once the turn is queued.
+	expect(mocks.session).toHaveBeenCalledOnce();
+	expect(mocks.session.mock.invocationCallOrder[0]).toBeGreaterThan(
+		mocks.enqueue.mock.invocationCallOrder[0],
+	);
 	expect(view).toMatchObject({
 		agentSessionId: "s",
 		selectedBranch: "ytimesy/hello-s",
+		items: [{ kind: "userMessage", text: "hello" }],
 	});
 });

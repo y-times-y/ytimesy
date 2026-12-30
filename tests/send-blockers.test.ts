@@ -17,6 +17,7 @@ vi.mock("#/server/adapters/model-failover-preferences", () => ({
 }));
 vi.mock("#/server/adapters/agent-sessions", () => ({
 	agentSessionForOwner: fake.owner,
+	openPageForOwner: fake.owner,
 	chatHoldingSend: vi.fn(async () => null),
 	releasingChatClaimOnFailure: vi.fn(),
 	titleUntitledAgentSession: vi.fn(async () => undefined),

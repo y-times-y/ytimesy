@@ -26,25 +26,10 @@ src/server/services/command-output-artifacts.test.ts > waits without model polli
 src/server/services/lean-helpers.test.ts > conversation history files writes them to ~/.ytimesy/history/ and cites that path in the compacted summary
 src/server/services/lean-tools.test.ts > files go through one reader, writer and edit engine Glob and Grep search with ripgrep
 src/server/sockets/desktop-session.test.ts > tells the viewer the desktop is still starting instead of the runtime's abort text
-tests/api-send-idempotency.test.ts > answers a send with the committed chat, reading the chat once
-tests/api-send-idempotency.test.ts > does not queue a replayed send twice
-tests/api-send-idempotency.test.ts > lands a resent first message in the chat it already opened
-tests/api-send-idempotency.test.ts > opens a chat for a first message that never landed, committing its branch first
-tests/api-send-idempotency.test.ts > queues the same words sent again as a new message
-tests/api-send-idempotency.test.ts > with the model history to continue, appends the message without reading the transcript
 tests/claude-code-send.test.ts > lists Claude Code beside API keys only when switched on and connected
 tests/model-conversation-turn-loop.test.ts > renews the lease and chat coordination before resuming
 tests/model-conversation-turn-loop.test.ts > resumes a step whose previous attempt was interrupted, then gives up after repeated interruptions
 tests/model-conversation-turn-loop.test.ts > serves cached history and reloads after cache failure (active view: false)
 tests/project-environment.test.ts > does not touch a VM for an unchanged environment and records preflight failures
 tests/rigkit-engine.test.ts > executes the pinned Rigkit engine under Bun and reuses task outputs
-tests/runtime-switch-send.test.ts > adds no envelope when the runtime does not change
-tests/runtime-switch-send.test.ts > sends from the chat it read and its branch commit wrote, reading it once
-tests/runtime-switch-send.test.ts > switching back to a subscription model sends the request, with the envelope only as a fallback
-tests/send-blockers.test.ts > keeps the user's Claude model listed while failover can carry its turns
-tests/send-blockers.test.ts > never asks GitHub for a chat already on its branch
-tests/subscription-send-response.test.ts > answers a send with the committed chat, without reading the chat again
-tests/subscription-send-response.test.ts > commits a composer draft's new chat branch before queueing its turn
-tests/subscription-send-response.test.ts > refuses a chat from another project before queueing anything
-tests/subscription-send-response.test.ts > titles an untitled chat after a web send's response
 tests/y-squared-crew-wake.test.ts > admits the turn a crew wake queues in the same alarm
