@@ -99,16 +99,38 @@ it("a second press starts over: one panel at a time", async () => {
 	expect(log).not.toContain("accessibility: drag");
 });
 
-it("sits inside the Settings window, and on the screen when that hangs over the edge", () => {
-	expect(guidePlace(SETTINGS, AREA)).toEqual({
-		x: 640,
-		y: 572,
-		width: 404,
-		height: 112,
+it("never covers the list or its switches while there is room beside Settings", () => {
+	const wide: Box = { x: 0, y: 30, width: 1800, height: 1000 };
+	const at = (settings: Box, area = wide) => {
+		const { x, y } = guidePlace(settings, area);
+		return { x, y };
+	};
+	// Under it, by its right edge, where the list is.
+	expect(at({ x: 300, y: 100, width: 760, height: 600 })).toEqual({
+		x: 656,
+		y: 712,
 	});
-	const low = guidePlace({ ...SETTINGS, x: 1200, y: 500 }, AREA);
-	expect(low.x + low.width).toBe(1440);
-	expect(low.y + low.height).toBe(830);
+	// No room under it: beside it, right first.
+	expect(at({ x: 300, y: 100, width: 760, height: 900 })).toEqual({
+		x: 1072,
+		y: 888,
+	});
+	expect(at({ x: 900, y: 100, width: 760, height: 900 })).toEqual({
+		x: 484,
+		y: 888,
+	});
+});
+
+it("on a small screen it lies at the bottom left, clear of the switches on the right", () => {
+	const small: Box = { x: 0, y: 24, width: 1024, height: 680 };
+	const settings: Box = { x: 154, y: 53, width: 715, height: 625 };
+	const place = guidePlace(settings, small);
+	expect(place).toEqual({ x: 166, y: 554, width: 404, height: 112 });
+	expect(place.x + place.width).toBeLessThan(settings.x + settings.width - 120);
+	// Settings half off the screen: the panel stays on it.
+	const low = guidePlace({ ...settings, x: -300, y: 400 }, small);
+	expect(low.x).toBeGreaterThanOrEqual(0);
+	expect(low.y + low.height).toBeLessThanOrEqual(704);
 });
 
 it("reads the window's frame, and nothing from anything else", () => {
