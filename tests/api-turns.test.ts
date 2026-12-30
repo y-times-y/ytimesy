@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import {
 	afterAll,
 	beforeAll,
@@ -10,7 +9,6 @@ import {
 	it,
 	vi,
 } from "vitest";
-import { LOCAL_DEVICE_COLUMNS_SQL } from "#/server/adapters/test-local-device-columns";
 import { claudeCodeTurnRevision } from "../src/domain/claude-code-route";
 import { SessionItemId } from "../src/domain/ids";
 import { localRevision } from "../src/domain/local-route";
@@ -52,6 +50,13 @@ import {
 	serverPeerMessageAccepted,
 	stageServerPeerMessage,
 } from "../src/server/adapters/server-peer-inbox";
+import {
+	defaultChatProject,
+	MIGRATED_DATABASE_TIMEOUT,
+	migratedDatabase,
+	seedProject,
+	seedUsers,
+} from "./support/migrated-database";
 
 let db: PGlite;
 const query = async (sql: string, values: unknown[] = []) => {
@@ -109,99 +114,25 @@ vi.mock("../src/server/adapters/database", () => ({
 const sessionId = randomUUID();
 const connectionId = randomUUID();
 const revision = randomUUID();
+const workspaceId = randomUUID();
 beforeAll(async () => {
-	db = new PGlite();
-	await db.exec(`create role anon; create role authenticated;
-	create table agent_account(user_id text,provider text,status text,encrypted_codex_auth text); insert into agent_account values('alice','codex','connected','sealed-fixture');
-	create table workspace(id text primary key,user_id text); insert into workspace values('environment','alice');
-	create table auth_user(id text primary key); insert into auth_user values('alice'),('bob');
-	create table agent_session(id uuid primary key,agent_budget jsonb,agent_fork jsonb,user_id text references auth_user(id),parent_session_id uuid references agent_session(id),harness text constraint agent_session_harness_check check(harness in ('codex','claude','opencode')),turn_status text,listed_model_id text,items jsonb default '[]',task_state text,task_access text,updated_at timestamptz default now());`);
-	await db.exec(
-		await readFile(
-			"supabase/migrations/20260927183000_model_connections.sql",
-			"utf8",
-		),
-	);
-	await db.exec(
-		await readFile("supabase/migrations/20260927203000_api_turns.sql", "utf8"),
-	);
-	await db.exec(
-		await readFile(
-			"supabase/migrations/20261008120000_api_turn_executor.sql",
-			"utf8",
-		),
-	);
-	await db.exec(
-		await readFile(
-			"supabase/migrations/20261014020000_api_turn_settings.sql",
-			"utf8",
-		),
-	);
-	await db.exec(
-		await readFile(
-			"supabase/migrations/20261005160000_agent_pr_repair.sql",
-			"utf8",
-		),
-	);
-	await db.exec(
-		await readFile(
-			"supabase/migrations/20261014060000_model_failover.sql",
-			"utf8",
-		),
-	);
-	await db.exec(
-		await readFile(
-			"supabase/migrations/20261001120000_conversation_delivery.sql",
-			"utf8",
-		),
-	);
-	await db.exec(
-		await readFile(
-			"supabase/migrations/20261026100000_agent_session_item.sql",
-			"utf8",
-		),
-	);
-	for (const file of [
-		"20261105100000_agent_session_items_rev",
-		"20261114120000_conversation_delivery_items_rev",
-		"20261115120000_turn_runner_box",
-		"20261115200000_api_turn_base",
-		"20261117120000_turn_runner_box_revocation",
-	])
-		await db.exec(await readFile(`supabase/migrations/${file}.sql`, "utf8"));
-	await db.exec(
-		await readFile(
-			"supabase/migrations/20261017130000_queued_user_messages.sql",
-			"utf8",
-		),
-	);
-	// Training consent reads the chat's project; this schema builds both minimally.
-	await db.exec(
-		"create table project(id uuid primary key,user_id text,y_enabled boolean not null default false); alter table agent_session add column project_id uuid references project(id); alter table agent_session add column chat_role text; alter table agent_session add column archived_at timestamptz; alter table agent_session add column if not exists machine_provider text",
-	);
-	await db.exec(
-		await readFile(
-			"supabase/migrations/20261019150000_training_consent.sql",
-			"utf8",
-		),
-	);
-	await db.exec(LOCAL_DEVICE_COLUMNS_SQL);
-	// Box routing reads these (boxRoutingFacts, evaluationRunForTask); the rows are not needed, the tables are.
-	await db.exec(
-		"create table if not exists project_secret(project_id uuid, kind text); create table if not exists account_secret(user_id text, kind text); create table if not exists harness_evaluation_run(root_session_id uuid, user_id text)",
+	db = await migratedDatabase();
+	await seedUsers(db, "alice", "bob");
+	await defaultChatProject(db, await seedProject(db, "alice", { workspaceId }));
+	await db.query(
+		"insert into agent_account(user_id,provider,status,encrypted_codex_auth) values('alice','codex','connected','sealed-fixture')",
 	);
 	await db.query(
 		`insert into model_connection(id,user_id,provider,label,base_url,sealed_credential,revision) values($1,'alice','openrouter','Test','https://openrouter.ai/api/v1','fixture',$2)`,
 		[connectionId, revision],
 	);
-	await db.exec(
-		"create table if not exists agent_task_command_receipt(parent_session_id uuid,request_id text,status text,response jsonb,completed_at timestamptz,created_at timestamptz not null default now(),primary key(parent_session_id,request_id))",
-	);
-});
+}, MIGRATED_DATABASE_TIMEOUT);
 beforeEach(async () => {
 	vi.stubEnv("YTIMESY_MODEL_EXECUTION_TARGET", "node");
 	Object.assign(fault, { connects: 0, lostCommit: 0, connected: 0, sql: [] });
-	await db.exec("truncate api_turn,agent_session,api_usage_budget cascade");
+	await db.exec(
+		"truncate api_turn,agent_session,api_usage_budget,claude_subscription cascade",
+	);
 	await db.query(
 		"insert into agent_session(id,user_id,harness,turn_status) values($1,'alice','codex','idle')",
 		[sessionId],
@@ -327,7 +258,7 @@ it("loads and checkpoints only the active visible turn while retaining every arc
 		[...loaded.items, finished],
 	);
 	const stored = await db.query<{ items: unknown[] }>(
-		"select items from agent_session where id=$1",
+		"select agent_session_effective_items(s) as items from agent_session s where id=$1",
 		[sessionId],
 	);
 	expect(stored.rows[0].items).toEqual([...archived, ...active, finished]);
@@ -335,7 +266,7 @@ it("loads and checkpoints only the active visible turn while retaining every arc
 	const prefix = [{ role: "user" as const, content: "saved model prefix" }];
 	const suffix = [{ role: "assistant" as const, content: "new model suffix" }];
 	await db.query(
-		"update api_turn set messages=$2::jsonb,base_turn_id=$3,base_version='fixture-v7',base_count=1 where id=$1",
+		"update api_turn set messages=$2::jsonb,messages_cut=null,base_turn_id=$3,base_version='fixture-v7',base_count=1 where id=$1",
 		[turn.id, JSON.stringify([...prefix, ...suffix]), baseTurnId],
 	);
 	const read = vi.spyOn(db, "query");
@@ -372,10 +303,7 @@ it("loads and checkpoints only the active visible turn while retaining every arc
 });
 
 it("stamps training eligibility when the turn is queued, off by default", async () => {
-	const projectId = randomUUID();
-	await db.query("insert into project(id,user_id) values($1,'alice')", [
-		projectId,
-	]);
+	const { id: projectId } = await seedProject(db, "alice");
 	await db.query("update agent_session set project_id=$1 where id=$2", [
 		projectId,
 		sessionId,
@@ -389,7 +317,9 @@ it("stamps training eligibility when the turn is queued, off by default", async 
 	await submit();
 	expect(await eligible()).toEqual({ training_eligible: false });
 	const reset = () =>
-		db.exec("truncate api_turn; update agent_session set turn_status='idle'");
+		db.exec(
+			"truncate api_turn cascade; update agent_session set turn_status='idle'",
+		);
 	await reset();
 	await db.query(
 		"insert into training_consent(user_id,enabled,policy_version,source) values('alice',true,'v','settings')",
@@ -402,9 +332,7 @@ it("stamps training eligibility when the turn is queued, off by default", async 
 	]);
 	await submit();
 	expect(await eligible()).toEqual({ training_eligible: false });
-	await db.exec(
-		"delete from training_consent; update agent_session set project_id=null; delete from project",
-	);
+	await db.exec("delete from training_consent");
 });
 
 it("assigns one immutable executor when admitting a turn", async () => {
@@ -758,12 +686,12 @@ it("rejects another owner's subscription before queue insertion", async () => {
 	expect((await db.query("select id from api_turn")).rows).toHaveLength(0);
 });
 it("bounds environment diagnosis separately and rolls back account reservations on denial", async () => {
-	await reserveEnvironmentDiagnosisTokens("alice", "environment", 90_000);
+	await reserveEnvironmentDiagnosisTokens("alice", workspaceId, 90_000);
 	await expect(
-		reserveEnvironmentDiagnosisTokens("alice", "environment", 20_000),
+		reserveEnvironmentDiagnosisTokens("alice", workspaceId, 20_000),
 	).rejects.toThrow("safety budget");
 	await expect(
-		reserveEnvironmentDiagnosisTokens("bob", "environment", 1),
+		reserveEnvironmentDiagnosisTokens("bob", workspaceId, 1),
 	).rejects.toThrow("not available");
 	const budgets = await db.query<{ reserved_tokens: number }>(
 		"select reserved_tokens from api_usage_budget where user_id='alice'",
@@ -857,7 +785,7 @@ it("checkpoints usage through reconnect and failed completion without a schema c
 	expect(
 		(
 			await db.query<{ items: unknown }>(
-				"select items from agent_session where id=$1",
+				"select agent_session_effective_items(s) as items from agent_session s where id=$1",
 				[sessionId],
 			)
 		).rows[0].items,
@@ -950,9 +878,6 @@ it("keeps a stopped step's started tool call in the history the next turn contin
 	expect(await finalizeApiTurn(turn, "cancelled", [], inFlight)).toBe(
 		"cancelled",
 	);
-	await db.exec(
-		"create table if not exists agent_task_command_receipt(parent_session_id uuid,request_id text,status text,response jsonb,completed_at timestamptz,created_at timestamptz not null default now(),primary key(parent_session_id,request_id))",
-	);
 	expect(
 		await previousTurnMessages("alice", sessionId, "test-model", revision),
 	).toEqual([
@@ -978,9 +903,6 @@ it("keeps the last checkpoint when a turn settles without in-flight calls", asyn
 	const turn = await claimApiTurn();
 	if (!turn) throw Error("missing turn");
 	await finalizeApiTurn(turn, "failed", []);
-	await db.exec(
-		"create table if not exists agent_task_command_receipt(parent_session_id uuid,request_id text,status text,response jsonb,completed_at timestamptz,created_at timestamptz not null default now(),primary key(parent_session_id,request_id))",
-	);
 	expect(
 		await previousTurnMessages("alice", sessionId, "test-model", revision),
 	).toEqual([{ role: "user", content: "test" }]);
@@ -1085,9 +1007,6 @@ it("moves a running turn to its fallback in one fenced checkpoint and keeps the 
 	});
 	expect(await finishApiTurn(turn, "completed", [])).toBe(true);
 	// No recovery point exists; the previous turn's history is the source.
-	await db.exec(
-		"create table if not exists agent_task_command_receipt(parent_session_id uuid,request_id text,status text,response jsonb,completed_at timestamptz,created_at timestamptz not null default now(),primary key(parent_session_id,request_id))",
-	);
 	// The next message returns to the chosen model with a history it can read.
 	expect(
 		await previousTurnMessages("alice", sessionId, "gpt-6.1-sol", revisionText),
@@ -1206,20 +1125,19 @@ it("queues a send only behind a running turn and shows it until a step takes it"
 });
 
 it("appends a send's message to the stored transcript without the caller reading it", async () => {
+	const { conversationPoint } = await import(
+		"../src/server/adapters/conversation-recovery"
+	);
 	const earlier = [
 		{ kind: "userMessage", id: "u1", text: "first" },
 		{ kind: "agentMessage", id: "a1", text: "done" },
 	];
-	await db.query("update agent_session set items=$2::jsonb where id=$1", [
-		sessionId,
-		JSON.stringify(earlier),
-	]);
 	const sent = { kind: "userMessage", id: "u2", text: "second" };
 	for (const target of ["node", "durable-object"] as const) {
 		vi.stubEnv("YTIMESY_MODEL_EXECUTION_TARGET", target);
-		await db.exec("truncate api_turn cascade");
+		await db.exec("truncate agent_session cascade");
 		await db.query(
-			"update agent_session set items=$2::jsonb,turn_status='idle' where id=$1",
+			"insert into agent_session(id,user_id,harness,items) values($1,'alice','codex',$2::jsonb)",
 			[sessionId, JSON.stringify(earlier)],
 		);
 		await enqueueApiTurn({
@@ -1234,12 +1152,12 @@ it("appends a send's message to the stored transcript without the caller reading
 			appendItems: [sent as never],
 		});
 		const chat = await db.query<{ items: unknown[]; rows: number }>(
-			"select items,(select count(*)::int from agent_session_item where session_id=$1) as rows from agent_session where id=$1",
+			"select agent_session_effective_items(s) as items,(select count(*)::int from agent_session_item where session_id=$1) as rows from agent_session s where id=$1",
 			[sessionId],
 		);
 		expect(chat.rows[0]?.items).toEqual([...earlier, sent]);
-		// Its recovery point holds the transcript before the message, copied
-		// in the database (the send never read it).
+		// Its recovery point stores no transcript: a restore reads the chat's
+		// own items before the message.
 		const point = await db.query<{ result: Record<string, unknown> }>(
 			"select response->'result' as result from agent_task_command_receipt where request_id='conversation-point:u2'",
 		);
@@ -1247,9 +1165,12 @@ it("appends a send's message to the stored transcript without the caller reading
 			type: "conversation-point",
 			userMessageId: "u2",
 			prompt: "second",
-			items: earlier,
 			messages: [],
 		});
+		expect(point.rows[0]?.result).not.toHaveProperty("items");
+		expect((await conversationPoint("alice", sessionId, "u2"))?.items).toEqual(
+			earlier,
+		);
 		await db.exec("truncate agent_task_command_receipt");
 		// The per-item rows (the transcript's index) follow the append.
 		expect(chat.rows[0]?.rows).toBe(3);
@@ -1325,7 +1246,7 @@ it("rebuilds a new turn's transcript from a copy and only the rows written since
 	expect(since?.changed.map((row) => row.position)).toEqual([7, 40]);
 	const stored = (
 		await db.query<{ items: unknown[] }>(
-			"select items from agent_session where id=$1",
+			"select agent_session_effective_items(s) as items from agent_session s where id=$1",
 			[sessionId],
 		)
 	).rows[0]?.items;
@@ -1594,9 +1515,6 @@ it("continues a settled turn's history inside the database and seeds only the me
 	const { turnHistorySince } = await import(
 		"../src/server/adapters/turn-history-seed"
 	);
-	await db.exec(
-		"create table if not exists agent_task_command_receipt(parent_session_id uuid,request_id text,status text,response jsonb,completed_at timestamptz,created_at timestamptz not null default now(),primary key(parent_session_id,request_id))",
-	);
 	await submit();
 	const first = await claimApiTurn();
 	if (!first) throw Error("missing turn");
@@ -1722,9 +1640,6 @@ it("continues a settled turn's history inside the database and seeds only the me
 });
 
 it("plans on the history itself when the last turn left a tool call unanswered", async () => {
-	await db.exec(
-		"create table if not exists agent_task_command_receipt(parent_session_id uuid,request_id text,status text,response jsonb,completed_at timestamptz,created_at timestamptz not null default now(),primary key(parent_session_id,request_id))",
-	);
 	await submit();
 	const turn = await claimApiTurn();
 	if (!turn) throw Error("missing turn");
@@ -1863,17 +1778,11 @@ it("renews a parked Claude Code turn in one statement, asking for a step when an
 });
 
 it("never queues a Claude Code turn for Y², and leaves other routes alone", async () => {
-	await db.exec(
-		"create table if not exists claude_subscription(user_id text, status text); alter table agent_session add column if not exists chat_role text; alter table agent_session add column if not exists archived_at timestamptz; alter table project add column if not exists y_enabled boolean not null default false",
-	);
-	await db.exec("delete from claude_subscription");
-	await db.query("insert into claude_subscription values('alice','connected')");
-	const projectId = randomUUID();
-	const ySquaredId = randomUUID();
 	await db.query(
-		"insert into project(id,user_id,y_enabled) values($1,'alice',true)",
-		[projectId],
+		"insert into claude_subscription(user_id,sealed_token,status) values('alice','sealed-fixture','connected')",
 	);
+	const { id: projectId } = await seedProject(db, "alice");
+	const ySquaredId = randomUUID();
 	await db.query(
 		"insert into agent_session(id,user_id,harness,turn_status,project_id,chat_role) values($1,'alice','codex','idle',$2,'y2')",
 		[ySquaredId, projectId],
@@ -1933,9 +1842,6 @@ it("never queues a Claude Code turn for Y², and leaves other routes alone", asy
 			else process.env[key] = saved[key];
 		}
 	}
-	await db.exec(
-		"update agent_session set project_id=null; delete from project",
-	);
 });
 
 const turnCount = async () =>
@@ -2000,7 +1906,9 @@ it("gives up after two repeats with the connection error and holds no connection
 });
 
 it("a normal Claude Code chat's send makes no Y² query of its own", async () => {
-	await db.query("insert into claude_subscription values('alice','connected')");
+	await db.query(
+		"insert into claude_subscription(user_id,sealed_token,status) values('alice','sealed-fixture','connected')",
+	);
 	await enqueueApiTurn({
 		sessionId,
 		userId: "alice",
@@ -2039,7 +1947,7 @@ describe("a box's turn handed to its chat's object on a large chat", () => {
 	const storedTexts = async () =>
 		(
 			await db.query<{ text: string }>(
-				"select e::text as text from agent_session s, jsonb_array_elements(s.items) with ordinality x(e,o) where s.id=$1 order by o",
+				"select e::text as text from agent_session s, jsonb_array_elements(agent_session_effective_items(s)) with ordinality x(e,o) where s.id=$1 order by o",
 				[sessionId],
 			)
 		).rows.map((row) => row.text);
@@ -2276,9 +2184,9 @@ describe("a side chat on a computer", () => {
 	});
 
 	beforeEach(async () => {
-		// What the local-devices migration adds to the turn's executor values.
-		await db.exec(
-			"alter table api_turn drop constraint if exists api_turn_executor_check; alter table api_turn add constraint api_turn_executor_check check (executor in ('node','durable-object','device'))",
+		await db.query(
+			"insert into local_device(id,user_id,name) values($1,'alice','Laptop') on conflict do nothing",
+			[deviceId],
 		);
 		await db.query(
 			"update agent_session set execution_place='device',device_id=$2,device_folder='/Users/a/app' where id=$1",
