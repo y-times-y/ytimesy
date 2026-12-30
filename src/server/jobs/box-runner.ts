@@ -10,6 +10,7 @@ import { keepCatalogInProcessOnly } from "../services/codex-catalog-home";
 import { registerRemoteCommandReceipts } from "../services/remote-command-receipts";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import type { runApiTurn } from "./api-turn";
+import { boxIsLeaving } from "./box-leaving";
 import { assertTurnBoxHoldsNoSecrets } from "./box-secrets-guard";
 import {
 	edgeTurnDeps,
@@ -118,10 +119,16 @@ export type TurnRunnerBoxOptions = {
 	 * and its service starts it again on the published one (default).
 	 */
 	readonly onUpgradeReady?: () => void;
+	/** Whether AWS is removing this box; read from its metadata on EC2 (default). */
+	readonly isLeaving?: () => Promise<boolean>;
 };
 
 /** How often a box finishing its turns for an upgrade looks whether it is done. */
 const UPGRADE_CHECK_MS = 5_000;
+/** How often a box asks whether its group is letting it go. */
+const LEAVING_CHECK_MS = 10_000;
+/** How often a box logs its load: the group grows and shrinks on it (infra/turn-box/scaling.py). */
+const LOAD_LOG_MS = 60_000;
 
 export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 	const env = options.env ?? process.env;
@@ -167,6 +174,12 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 	 * finished, the box restarts on it. Deploys never cut a running turn.
 	 */
 	let upgrading = false;
+	/**
+	 * The group is removing this box: no new turns, and those running finish.
+	 * It stays up without work rather than exit, because its service would
+	 * start it again and it would claim.
+	 */
+	let leaving = false;
 	let claiming = 0;
 	const dispatcher = new TurnDispatcher({
 		concurrency: capacity,
@@ -174,7 +187,7 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 		// A long poll: the edge holds an empty claim open (TURN_BOX_CLAIM_WAIT_MS),
 		// so an idle box costs one Worker request per wait, not per poll.
 		claim: async () => {
-			if (revoked || upgrading) return null;
+			if (revoked || upgrading || leaving) return null;
 			claiming++;
 			try {
 				const claimed = await client.claim(undefined, TURN_BOX_CLAIM_WAIT_MS);
@@ -278,7 +291,19 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 				},
 			),
 	});
+	const isLeaving =
+		options.isLeaving ??
+		(id.startsWith("i-") ? () => boxIsLeaving() : async () => false);
+	const checkLeaving = async () => {
+		if (leaving || !(await isLeaving()) || leaving) return;
+		leaving = true;
+		console.info("AWS is removing this box; finishing its turns first.", {
+			running,
+		});
+	};
 	const register = async () => {
+		// A box on its way out is no room: its row goes stale and turns go elsewhere.
+		if (leaving) return;
 		try {
 			if (
 				!(await client.register({
@@ -327,12 +352,28 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 				)();
 		}
 	};
+	// Asked before the first claim too: a box that crashed while leaving stays out.
+	await checkLeaving();
 	await register();
 	let upgraded = false;
 	const timers = [
 		setInterval(() => void register(), REGISTER_EVERY_MS),
+		setInterval(() => void checkLeaving(), LEAVING_CHECK_MS),
 		setInterval(() => {
-			if (!upgrading || upgraded || running > 0 || claiming > 0) return;
+			// One line of JSON: a metric filter reads the number.
+			if (!leaving)
+				console.info(
+					JSON.stringify({
+						event: "turn_box.load",
+						busyPercent: Math.round((running / capacity) * 100),
+						running,
+						capacity,
+					}),
+				);
+		}, LOAD_LOG_MS),
+		setInterval(() => {
+			if (!upgrading || leaving || upgraded || running > 0 || claiming > 0)
+				return;
 			upgraded = true;
 			console.info("Box turns finished; restarting on the new program.");
 			(options.onUpgradeReady ?? (() => process.exit(0)))();
