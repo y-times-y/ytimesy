@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { readBoundedRequestBody } from "#/domain/bounded-request-body";
+import { noteConnectStep } from "../adapters/connect-steps";
 import { database } from "../adapters/database";
 import {
 	addCodexAccount,
@@ -190,6 +191,7 @@ export async function startCodexDeviceLogin(
 			}),
 		],
 	);
+	noteConnectStep(userId, "chatgpt", "started");
 	return pendingView(login);
 }
 
@@ -225,6 +227,11 @@ export async function advanceCodexDeviceLogin(
 					[userId],
 				);
 			await client.query("commit");
+			if (
+				login &&
+				(result.status === "connected" || result.status === "failed")
+			)
+				noteConnectStep(userId, "chatgpt", result.status);
 			return result;
 		};
 		if (row?.status === "connected" && row.encrypted_codex_auth && !login)
@@ -365,6 +372,7 @@ export async function advanceCodexDeviceLogin(
 			],
 		);
 		await client.query("commit");
+		noteConnectStep(userId, "chatgpt", "connected");
 		return { status: "connected" };
 	} catch (cause) {
 		await client.query("rollback").catch(() => undefined);

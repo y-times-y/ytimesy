@@ -91,6 +91,7 @@ A run's tests often finish within its invocation; tests that take longer (mvcc-l
 ```
 pnpm rehearsal                       # all scenarios, about 3 minutes once the task VM is prepared
 pnpm rehearsal --scenario fusion     # builder | review | fusion | fusion-explore | fusion-multiturn | fusion-stuck | subagents (comma-separated)
+pnpm rehearsal --scenario machine-slow-wake,machine-refused-start,machine-dies-mid-turn   # a machine in trouble; .github/workflows/cloud-rehearsal.yml runs these on pull requests
 pnpm rehearsal --run rh2             # its own VM names and database, beside another run
 pnpm rehearsal --fresh-setup         # rerun the task setup instead of reusing the prepared VM
 pnpm rehearsal --keep                # leave the rehearsal VMs running for inspection

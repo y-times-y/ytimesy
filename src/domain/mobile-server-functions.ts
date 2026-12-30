@@ -16,6 +16,9 @@ const AGENTS = "src/features/sessions/agent-session.fn.ts";
 const PLANS = "src/features/sessions/subscription-accounts.fn.ts";
 const GROK = "src/features/sessions/xai-subscription.fn.ts";
 const PREVIEWS = "src/features/workspace/preview.fn.ts";
+const PROJECTS = "src/features/projects/project.fn.ts";
+const FILES = "src/features/workspace/explorer.fn.ts";
+const USAGE = "src/features/workspace/subscription-usage.fn.ts";
 const PUSHES = "src/features/sessions/push-approval.fn.ts";
 
 export const SERVER_FUNCTIONS = {
@@ -24,6 +27,17 @@ export const SERVER_FUNCTIONS = {
 		file: AGENTS,
 		name: "deleteProjectAgentSession",
 		method: "POST",
+	},
+	archived: { file: PROJECTS, name: "listArchivedFn", method: "GET" },
+	restoreArchived: {
+		file: PROJECTS,
+		name: "restoreArchivedFn",
+		method: "POST",
+	},
+	computers: {
+		file: "src/features/local-devices/local-devices.fn.ts",
+		name: "localDevicesFn",
+		method: "GET",
 	},
 	readThreadAsk: { file: AGENTS, name: "readThreadAskFn", method: "GET" },
 	answerThread: { file: AGENTS, name: "answerThreadFn", method: "POST" },
@@ -56,6 +70,11 @@ export const SERVER_FUNCTIONS = {
 		method: "GET",
 	},
 	planAccounts: { file: PLANS, name: "getSubscriptionAccounts", method: "GET" },
+	removePlanAccount: {
+		file: PLANS,
+		name: "removeSubscriptionAccountFn",
+		method: "POST",
+	},
 	startChatgpt: { file: SESSIONS, name: "startChatgptSignIn", method: "POST" },
 	pollChatgpt: { file: SESSIONS, name: "pollCodexLogin", method: "POST" },
 	startGrok: { file: GROK, name: "startXaiSignIn", method: "POST" },
@@ -76,11 +95,21 @@ export const SERVER_FUNCTIONS = {
 		name: "setWorkspacePreviewSharingFn",
 		method: "POST",
 	},
-	changes: {
-		file: "src/features/workspace/explorer.fn.ts",
-		name: "readWorkspaceChangesFn",
+	changes: { file: FILES, name: "readWorkspaceChangesFn", method: "GET" },
+	files: { file: FILES, name: "listWorkspaceExplorerFn", method: "GET" },
+	file: { file: FILES, name: "readWorkspacePreviewFn", method: "GET" },
+	wakeMachine: {
+		file: FILES,
+		name: "resumeWorkspaceMachineFn",
+		method: "POST",
+	},
+	chatgptUsage: {
+		file: USAGE,
+		name: "codexSubscriptionUsageFn",
 		method: "GET",
 	},
+	claudeUsage: { file: USAGE, name: "claudePlanUsageFn", method: "GET" },
+	grokUsage: { file: USAGE, name: "grokPlanUsageFn", method: "GET" },
 } as const satisfies Record<string, ServerFunction>;
 
 /** What the server's build hashes into the function's id. */

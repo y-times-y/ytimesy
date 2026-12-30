@@ -6,6 +6,9 @@
     "noEmit": true,
     "types": ["node"],
     "paths": {
+      "#/server/services/codex-workspace-session": [
+        "./types/server-view.ts"
+      ],
       "#/domain/*": [
         "../../src/domain/*"
       ],

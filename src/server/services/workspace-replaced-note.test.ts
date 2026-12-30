@@ -63,6 +63,6 @@ it("does nothing when no machine was replaced", async () => {
 
 it("names what is missing and what to do", () => {
 	const note = workspaceReplacedNote();
-	for (const part of ["last pushed commit", "git status", "restart"])
+	for (const part of ["last saved copy", "git status", "restart"])
 		expect(note).toContain(part);
 });

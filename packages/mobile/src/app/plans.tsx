@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import * as WebBrowser from "expo-web-browser";
-import { Check } from "lucide-react-native";
+import { Check, Ellipsis, Unplug } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
 import { AppState, Platform, StyleSheet, View } from "react-native";
 import type {
@@ -9,8 +9,18 @@ import type {
 } from "#/domain/subscription-accounts";
 import { Field } from "@/components/field";
 import { openLink } from "@/components/markdown";
+import { Mark } from "@/components/marks";
+import { confirm, showMenu } from "@/components/menu";
 import { Sheet } from "@/components/sheet";
-import { Button, Card, ErrorNote, Icon, Txt } from "@/components/ui";
+import {
+	Button,
+	Card,
+	ErrorNote,
+	Icon,
+	IconButton,
+	Txt,
+} from "@/components/ui";
+import { UsageBars } from "@/components/usage-bars";
 import { call, errorMessage } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 import { color, mono, space } from "@/lib/theme";
@@ -29,6 +39,7 @@ type Login =
 const BY_CODE = [
 	{
 		provider: "codex",
+		mark: "openai",
 		title: "ChatGPT",
 		start: "startChatgpt",
 		poll: "pollChatgpt",
@@ -39,6 +50,7 @@ const BY_CODE = [
 	},
 	{
 		provider: "grok",
+		mark: "grok",
 		title: "Grok",
 		start: "startGrok",
 		poll: "pollGrok",
@@ -69,20 +81,53 @@ export default function PlansSheet() {
 		void read();
 	};
 	/** What is known of a plan: its state, or null when there is none. */
-	const stateOf = (provider: SubscriptionProvider) => {
+	const accountOf = (provider: SubscriptionProvider) => {
 		const mine = accounts?.filter((one) => one.provider === provider) ?? [];
-		return (mine.find((one) => one.state !== "expired") ?? mine[0])?.state;
+		return mine.find((one) => one.state !== "expired") ?? mine[0];
+	};
+	const stateOf = (provider: SubscriptionProvider) =>
+		accountOf(provider)?.state;
+	const disconnect = (provider: SubscriptionProvider, title: string) => {
+		const account = accountOf(provider);
+		if (!account) return;
+		confirm({
+			title: `Disconnect ${title}?`,
+			detail: "Threads can no longer run on it.",
+			action: "Disconnect",
+			danger: true,
+			onConfirm: async () => {
+				try {
+					setAccounts(
+						await call<SubscriptionAccount[]>("removePlanAccount", {
+							provider,
+							accountId: account.id,
+						}),
+					);
+					setError(null);
+					recheckChats();
+				} catch (cause) {
+					haptic("failure");
+					setError(errorMessage(cause));
+				}
+			},
+		});
 	};
 	return (
 		<Sheet testID="plans" title="AI plans" typing>
 			<Txt size="label" tone="secondary">
 				Your agents run on a plan you already pay for.
 			</Txt>
-			{error ? <ErrorNote message={error} /> : null}
+			{error ? (
+				<>
+					<ErrorNote message={error} />
+					<Button kind="quiet" onPress={() => void read()} title="Try again" />
+				</>
+			) : null}
 			{BY_CODE.map((plan) => (
 				<CodePlan
 					key={plan.provider}
 					onConnected={connected}
+					onDisconnect={() => disconnect(plan.provider, plan.title)}
 					plan={plan}
 					ready={accounts !== null}
 					state={stateOf(plan.provider)}
@@ -90,6 +135,7 @@ export default function PlansSheet() {
 			))}
 			<ClaudePlan
 				onConnected={connected}
+				onDisconnect={() => disconnect("claude", "Claude")}
 				ready={accounts !== null}
 				state={stateOf("claude")}
 			/>
@@ -98,14 +144,19 @@ export default function PlansSheet() {
 }
 
 function Heading({
+	mark,
 	title,
 	state,
+	onDisconnect,
 }: {
+	mark: string;
 	title: string;
 	state: SubscriptionAccount["state"] | undefined;
+	onDisconnect: () => void;
 }) {
 	return (
 		<View style={styles.heading}>
+			<Mark of={mark} />
 			<Txt size="row" style={styles.grow} tone="strong" weight="600">
 				{title}
 			</Txt>
@@ -121,6 +172,24 @@ function Heading({
 							: "Sign in again"}
 				</Txt>
 			) : null}
+			{state ? (
+				<IconButton
+					icon={Ellipsis}
+					label={`${title} plan actions`}
+					onPress={() =>
+						showMenu({
+							items: [
+								{
+									title: "Disconnect",
+									icon: Unplug,
+									danger: true,
+									onPress: onDisconnect,
+								},
+							],
+						})
+					}
+				/>
+			) : null}
 		</View>
 	);
 }
@@ -130,11 +199,13 @@ function CodePlan({
 	state,
 	ready,
 	onConnected,
+	onDisconnect,
 }: {
 	plan: (typeof BY_CODE)[number];
 	state: SubscriptionAccount["state"] | undefined;
 	ready: boolean;
 	onConnected: () => void;
+	onDisconnect: () => void;
 }) {
 	const [login, setLogin] = useState<Login>({ status: "none" });
 	const [busy, setBusy] = useState(false);
@@ -192,7 +263,15 @@ function CodePlan({
 	const said = error ?? (login.status === "failed" ? login.message : null);
 	return (
 		<Card testID={`plan-${plan.provider}`}>
-			<Heading state={state} title={plan.title} />
+			<Heading
+				mark={plan.mark}
+				onDisconnect={onDisconnect}
+				state={state}
+				title={plan.title}
+			/>
+			{state && state !== "expired" ? (
+				<UsageBars provider={plan.provider} />
+			) : null}
 			{login.status === "pending" ? (
 				<>
 					<Txt
@@ -242,10 +321,12 @@ function ClaudePlan({
 	state,
 	ready,
 	onConnected,
+	onDisconnect,
 }: {
 	state: SubscriptionAccount["state"] | undefined;
 	ready: boolean;
 	onConnected: () => void;
+	onDisconnect: () => void;
 }) {
 	const [token, setToken] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -271,7 +352,13 @@ function ClaudePlan({
 	};
 	return (
 		<Card testID="plan-claude">
-			<Heading state={state} title="Claude" />
+			<Heading
+				mark="anthropic"
+				onDisconnect={onDisconnect}
+				state={state}
+				title="Claude"
+			/>
+			{state && state !== "expired" ? <UsageBars provider="claude" /> : null}
 			{state === "valid" || state === "limited" ? null : token === null ? (
 				<Button
 					disabled={!ready}
@@ -311,7 +398,7 @@ function ClaudePlan({
 }
 
 const styles = StyleSheet.create({
-	heading: { alignItems: "center", flexDirection: "row", gap: space.xs + 2 },
+	heading: { alignItems: "center", flexDirection: "row", gap: space.sm },
 	grow: { flex: 1 },
 	code: {
 		fontFamily: mono,

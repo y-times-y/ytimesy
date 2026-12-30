@@ -6,7 +6,6 @@ import { FileDiff } from "@/components/diff";
 import { CodeBlock, Markdown } from "@/components/markdown";
 import { Sheet } from "@/components/sheet";
 import { Txt } from "@/components/ui";
-import { call } from "@/lib/api";
 import { stepLabel } from "@/lib/timeline";
 import { chatFor } from "@/stores/chat";
 
@@ -17,7 +16,8 @@ export default function StepSheet() {
 		chatId: string;
 		itemId: string;
 	}>();
-	const shown = useStore(chatFor(projectId, chatId || null).store, (state) =>
+	const chat = chatFor(projectId, chatId || null);
+	const shown = useStore(chat.store, (state) =>
 		state.items.find(({ id }) => id === itemId),
 	);
 	const [whole, setWhole] = useState<SessionItem | null>(null);
@@ -27,11 +27,11 @@ export default function StepSheet() {
 	useEffect(() => {
 		// The transcript keeps a long output's ends; the rest is read here.
 		if (!cut) return;
-		call<string | null>("itemDetail", { sessionId: holder, itemId }).then(
+		chat.detail(holder, itemId).then(
 			(text) => text && setWhole(JSON.parse(text) as SessionItem),
 			() => undefined,
 		);
-	}, [cut, holder, itemId]);
+	}, [cut, holder, itemId, chat]);
 	const item = whole ?? shown;
 	if (!item)
 		return (

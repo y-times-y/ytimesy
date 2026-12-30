@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { PGlite } from "@electric-sql/pglite";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { SessionItemId } from "#/domain/ids";
 import { listSidebarAgentSessions, reusableEmptyChat } from "./agent-sessions";
 import {
@@ -25,6 +24,14 @@ const takeNextQueuedUserMessage = async (userId: string, sessionId: string) => {
 	return next;
 };
 
+import {
+	defaultChatProject,
+	MIGRATED_DATABASE_TIMEOUT,
+	migratedDatabase,
+	seedProject,
+	seedUsers,
+} from "../../../tests/support/migrated-database";
+
 const holder = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("./database", () => ({ database: () => holder }));
 vi.mock("./conversation-progress-wake", () => ({
@@ -34,29 +41,26 @@ vi.mock("./conversation-progress-wake", () => ({
 let db: PGlite;
 const project = randomUUID();
 const workspace = randomUUID();
+beforeAll(async () => {
+	db = await migratedDatabase();
+	await seedUsers(db, "alice");
+	await defaultChatProject(
+		db,
+		await seedProject(db, "alice", { id: project, workspaceId: workspace }),
+	);
+}, MIGRATED_DATABASE_TIMEOUT);
 beforeEach(async () => {
-	db = new PGlite();
-	await db.exec(`create role anon; create role authenticated;
-	 create table local_device(id uuid primary key,name text);
-	 create table agent_session(id uuid primary key,user_id text,device_id uuid,project_id uuid,workspace_id uuid,harness text,provider_ref text,parent_session_id uuid,title text,briefing text,items jsonb not null default '[]',listed_model_id text,turn_status text default 'idle',status text default 'ready',task_prompt text,task_state text,task_placement text,task_access text,task_summary text,task_review_state text,task_branch text,selected_branch text,base_branch text,working_branch text,agent_role text,agent_budget jsonb,agent_fork jsonb,agent_steps int not null default 0,machine_provider text not null default 'freestyle',thread_number int,archived_at timestamptz,created_at timestamptz default now(),updated_at timestamptz default now());
-	 create table api_turn(id uuid primary key,session_id uuid,state text,created_at timestamptz default now());
-	 create table agent_peer_inbox(id text primary key,recipient_id uuid,message text,queued_send jsonb,accepted boolean not null default false,created_at timestamptz default now());
-	 create table workspace(id uuid primary key,user_id text,project_id uuid,status text,provider_ref text,template_snapshot_id text);`);
-	for (const file of [
-		"20261026100000_agent_session_item",
-		"20261026110000_agent_session_waiting_on",
-	])
-		await db.exec(readFileSync(`supabase/migrations/${file}.sql`, "utf8"));
+	await db.exec("truncate agent_session cascade");
 	await db.query(
-		"insert into workspace(id,user_id,project_id,status) values($1,'alice',$2,'failed')",
-		[workspace, project],
+		"update workspace set status='failed',template_snapshot_id=null where id=$1",
+		[workspace],
 	);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
 		const result = await db.query(sql, values);
 		return { ...result, rowCount: result.affectedRows || result.rows.length };
 	});
 });
-afterEach(() => db.close());
+afterAll(() => db.close());
 
 async function chat(title: string) {
 	const id = randomUUID();

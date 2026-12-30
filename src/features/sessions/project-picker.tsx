@@ -1,4 +1,4 @@
-import { ChevronDown, Folder, GitBranch, Plus, Search } from "lucide-react";
+import { Check, ChevronDown, Folder } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
 import {
 	Popover,
@@ -111,7 +111,7 @@ export function ProjectPicker({
 				collisionPadding={edges}
 				// Placed by useMenuPlace; it scrolls within the space there.
 				avoidCollisions={false}
-				className="project-picker"
+				className="project-picker project-picker-plain"
 				data-adding={showAdding || undefined}
 				onOpenAutoFocus={(event) => {
 					event.preventDefault();
@@ -128,7 +128,6 @@ export function ProjectPicker({
 				{showAdding ? null : (
 					<>
 						<label className="model-picker-search project-picker-search">
-							<Search size={16} aria-hidden="true" />
 							<input
 								ref={input}
 								type="search"
@@ -160,7 +159,6 @@ export function ProjectPicker({
 								}
 							/>
 						</label>
-						<hr className="project-picker-divider" />
 						<div
 							id={listId}
 							className="project-picker-list"
@@ -192,8 +190,7 @@ export function ProjectPicker({
 							className="project-picker-new"
 							onClick={() => setAddingProject(true)}
 						>
-							<Plus size={16} aria-hidden="true" />
-							New project
+							New project…
 						</button>
 					</>
 				)}
@@ -202,10 +199,13 @@ export function ProjectPicker({
 	);
 }
 
+/** What a folder's row says where a repository's row names its owner, so the two read differently. */
+export const LOCAL_FOLDER_LABEL = "This computer";
+
 /**
- * One project: its name, the owner small beside it for a repository. A
- * repository (kept in the cloud) has the branch icon, a folder on this
- * computer the folder icon, so the two read differently.
+ * One project: its name, and quietly at the end the owner of a repository or
+ * that it is a folder on this computer. The same plain row as every other
+ * menu (menu-select.tsx): words, and a check on the chosen one.
  */
 export function ProjectRow({
 	id,
@@ -241,15 +241,13 @@ export function ProjectRow({
 			onMouseMove={onHover}
 			title={owner ? `${owner}/${name}` : name}
 		>
-			{local ? (
-				<Folder size={16} aria-hidden="true" />
-			) : (
-				<GitBranch size={16} aria-hidden="true" />
-			)}
 			<span className="project-picker-name">
 				<strong>{name}</strong>
-				{owner ? <small>{owner}</small> : null}
+				{local || owner ? (
+					<small>{local ? LOCAL_FOLDER_LABEL : owner}</small>
+				) : null}
 			</span>
+			{selected ? <Check size={12} aria-hidden="true" /> : null}
 		</button>
 	);
 }

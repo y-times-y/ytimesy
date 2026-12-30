@@ -83,6 +83,7 @@ import {
 	SCRUB_MEMORY_CREDENTIAL,
 	selectMemoryMatches,
 	withMemoryParts,
+	withRecalled,
 } from "#/domain/memory-repo";
 import { STEP_TOKEN_TTL_MS } from "#/domain/model-workflow";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
@@ -483,15 +484,10 @@ export async function turnMemory(
 			}
 		},
 		async attach(messages, items, workspace) {
-			const found = await memory.memoryParts(messages, items, workspace);
-			if (!found) return { messages, recall: null };
-			if (!found.parts.length) return { messages, recall: found.recall };
-			const next = [...messages];
-			next[found.at] = withMemoryParts(
-				messages[found.at] as { role: "user"; content: string },
-				[...found.parts],
-			) as ModelMessage;
-			return { messages: next, recall: found.recall };
+			return withRecalled(
+				messages,
+				await memory.memoryParts(messages, items, workspace),
+			);
 		},
 		async memoryParts(messages, items, workspace) {
 			const at = currentRequestIndex(messages, items);

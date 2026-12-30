@@ -1,15 +1,17 @@
 import * as Apple from "expo-apple-authentication";
+import { Mail } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Wordmark } from "@/components/brand";
 import { openLink } from "@/components/markdown";
+import { Mark } from "@/components/marks";
 import { Button, ErrorNote, Txt } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
 import { BASE_URL } from "@/lib/config";
 import { signIn, signInWithApple } from "@/lib/sign-in";
 import { showApp } from "@/lib/splash";
-import { radius, space } from "@/lib/theme";
+import { color, radius, space } from "@/lib/theme";
 import { adoptSession } from "@/stores/app";
 
 const WAYS = [
@@ -72,6 +74,17 @@ export default function SignInScreen() {
 					<Button
 						busy={busy === provider}
 						disabled={busy !== null}
+						icon={
+							provider === "email" ? (
+								<Mail color={color.text} size={19} strokeWidth={1.75} />
+							) : (
+								<Mark
+									of={provider}
+									size={19}
+									tint={kind === "primary" ? color.onPrimary : color.text}
+								/>
+							)
+						}
 						key={provider}
 						kind={kind}
 						onPress={() => start(provider)}

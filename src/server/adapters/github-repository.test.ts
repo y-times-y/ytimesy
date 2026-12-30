@@ -10,6 +10,8 @@ const api = vi.hoisted(() => ({
 	paginate: vi.fn(),
 	addRepo: vi.fn(),
 	user: vi.fn(),
+	app: vi.fn(),
+	repositories: vi.fn(),
 }));
 vi.mock("@octokit/rest", () => ({
 	Octokit: class {
@@ -17,7 +19,9 @@ vi.mock("@octokit/rest", () => ({
 		users = { getAuthenticated: api.user };
 		apps = {
 			listInstallationsForAuthenticatedUser: vi.fn(),
+			listInstallationReposForAuthenticatedUser: api.repositories,
 			addRepoToInstallationForAuthenticatedUser: api.addRepo,
+			getBySlug: api.app,
 		};
 		paginate = api.paginate;
 	},
@@ -41,6 +45,7 @@ const installation = (id: number, login: string, selection = "selected") => ({
 });
 beforeEach(() => {
 	vi.resetAllMocks();
+	api.app.mockRejectedValue({ status: 404 });
 	api.create.mockResolvedValue({
 		data: {
 			id: 7,
@@ -80,6 +85,16 @@ it("reports a failed grant instead of returning an unusable repository", async (
 	expect(await failure.text()).toMatch(/did not grant ytimesy access/);
 });
 
+it("uses the repository when GitHub had already granted the app what it created", async () => {
+	api.paginate.mockImplementation(async (list: unknown) =>
+		list === api.repositories ? [{ id: 7 }] : [installation(2, "alice")],
+	);
+	api.addRepo.mockRejectedValue({ status: 403 });
+	expect(
+		(await createAuthorizedRepository("token", "scratch")).repositoryId,
+	).toBe(7);
+});
+
 it("explains when the app is installed only on other accounts", async () => {
 	api.paginate.mockResolvedValue([installation(1, "acme")]);
 	const failure = (await createAuthorizedRepository("token", "scratch").catch(
@@ -111,4 +126,26 @@ it("claims repository creation only with the Administration permission", async (
 		},
 	]);
 	expect((await githubRepositoryCreation("token")).canCreate).toBe(true);
+});
+
+it("sends the person to approve creation once the app asks for it", async () => {
+	const app = (permissions: object) =>
+		api.app.mockResolvedValue({ data: { permissions } });
+	api.user.mockResolvedValue({ data: { login: "Alice" } });
+	const own = {
+		...installation(2, "alice"),
+		html_url: "https://github.com/settings/installations/2",
+	};
+	api.paginate.mockResolvedValue([own]);
+	app({ contents: "write" });
+	expect((await githubRepositoryCreation("token")).approveUrl).toBeUndefined();
+	app({ contents: "write", administration: "write" });
+	expect((await githubRepositoryCreation("token")).approveUrl).toBe(
+		own.html_url,
+	);
+	// Installed nowhere of their own: installing it is the approval.
+	api.paginate.mockResolvedValue([installation(1, "acme")]);
+	expect((await githubRepositoryCreation("token")).approveUrl).toBe(
+		"https://github.com/apps/ytimesy/installations/new",
+	);
 });

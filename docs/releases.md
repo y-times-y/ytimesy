@@ -19,8 +19,8 @@ rules; the workflows below call it first.
 `.github/workflows/ci.yml` runs on every pull request and every push to main:
 lint of the touched files, types (reported only until main is clean), the test
 suite through a ratchet, and the CLI packed and run. The ratchet
-(`scripts/test-ratchet.ts`) fails on any failing test file that is not listed
-in `tests/known-failing.txt`. Fix a listed file, then delete its line; never
+(`scripts/test-ratchet.ts`) fails on any failing test that is not listed
+in `tests/known-failing.txt`. Fix a listed test, then delete its line; never
 add a line to make a pull request pass.
 
 Make the `check` job a required status check on `main` (Settings > Branches)

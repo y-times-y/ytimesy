@@ -1,3 +1,7 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import { MemoryWorkspaceRuntime } from "../adapters/workspace-runtime";
@@ -5,6 +9,7 @@ import {
 	ChatPublicationSkipped,
 	PartlyPublished,
 	publishCompletedSessionTurn,
+	pushedBranchHasWork,
 	unpublishedTurnRepositories,
 } from "./turn-publication";
 
@@ -597,4 +602,41 @@ it("pushes nothing under a new branch when the chat's checkout could not move on
 	).rejects.toThrow("Could not move the chat's checkout");
 	expect(deps.push).not.toHaveBeenCalled();
 	expect(deps.pull).not.toHaveBeenCalled();
+});
+
+it("a pushed branch has work only with commits of its own (real git)", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "pushed-work-"));
+	const git = (...args: string[]) =>
+		execFileSync(
+			"git",
+			["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+			{ cwd: directory, encoding: "utf8" },
+		);
+	const runtime = {
+		exec: async (_ref: string, argv: string[]) => {
+			const ran = spawnSync("bash", ["-c", argv[2] ?? ""], {
+				encoding: "utf8",
+			});
+			return {
+				exitCode: ran.status ?? 1,
+				stdout: ran.stdout,
+				stderr: ran.stderr,
+			};
+		},
+	};
+	const hasWork = () => pushedBranchHasWork(runtime, "vm", directory);
+	try {
+		git("init", "--quiet");
+		git("commit", "--quiet", "--allow-empty", "-m", "base");
+		git("update-ref", "refs/ytimesy/base", "HEAD");
+		expect(await hasWork()).toBe(false);
+		// Pushed without a change: a chat that only answered.
+		git("update-ref", "refs/ytimesy/published", "HEAD");
+		expect(await hasWork()).toBe(false);
+		git("commit", "--quiet", "--allow-empty", "-m", "work");
+		git("update-ref", "refs/ytimesy/published", "HEAD");
+		expect(await hasWork()).toBe(true);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
 });

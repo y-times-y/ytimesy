@@ -56,6 +56,8 @@ ${CLAUDE_FEED_SENDER_SOURCE}
 ${CLAUDE_WORDS_SENDER_SOURCE}
 const [sdkModule, inputs, cwd] = process.argv.slice(2);
 const { query } = await import(sdkModule);
+// How long this program, the SDK, the tools and Claude Code each took to come up (ms since it started).
+const start = { sdk: Math.round(performance.now()) };
 const read = (name) => readFileSync(inputs + "/" + name, "utf8");
 const settings = JSON.parse(read("options.json"));
 const { mcpServers } = JSON.parse(read("mcp.json"));
@@ -96,6 +98,7 @@ if (settings.boxTools?.module && inboxServer?.url) {
 	// The grant file is never left behind, whether the module read it or not.
 	try { rmSync(inputs + "/" + settings.boxTools.config, { force: true }); } catch {}
 }
+start.tools = Math.round(performance.now());
 const inbox = async () => {
 	if (!inboxServer?.url) return "";
 	try {
@@ -178,7 +181,9 @@ try {
 		else if ((message.type === "assistant" && Date.now() - askedAt > 5000) || message.subtype === "compact_boundary") count(run);
 		if (message.type === "system" && message.subtype === "init" && /^[a-f0-9-]{36}$/i.test(message.session_id ?? ""))
 			writeFileSync(inputs + "/active-session", message.session_id, { mode: 0o600 });
-		await print(message);
+		const first = message.subtype === "init" && !start.init;
+		if (first) start.init = Math.round(performance.now());
+		await print(first ? { ...message, ytimesy_start: start } : message);
 		if (message.type === "result") finished = true;
 	}
 } catch (error) {

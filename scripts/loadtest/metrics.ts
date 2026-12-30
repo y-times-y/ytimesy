@@ -1,5 +1,12 @@
 // Metric aggregation, thresholds and report formatting: pure, unit-tested.
 
+/** The largest value; a long run has more than one call's arguments can hold. */
+export function largest(values: readonly number[]): number {
+	return values.length
+		? values.reduce((most, value) => Math.max(most, value))
+		: Number.NaN;
+}
+
 /** Percentile `p` (0-100) of the samples, nearest rank; NaN for none. */
 export function percentile(samples: readonly number[], p: number): number {
 	if (!samples.length) return Number.NaN;
@@ -65,7 +72,7 @@ export class Recorder {
 			p50: percentile(values, 50),
 			p95: percentile(values, 95),
 			p99: percentile(values, 99),
-			max: values.length ? Math.max(...values) : Number.NaN,
+			max: largest(values),
 			perSecond: values.length / seconds,
 		};
 	}
@@ -88,6 +95,8 @@ export const WRITE_KINDS: ReadonlySet<string> = new Set([
 export type Thresholds = {
 	/** p95 of every write operation, ms. */
 	readonly writeP95Ms: number;
+	/** The last write of an answer: once per answer, after its text is shown. */
+	readonly finalizeP95Ms: number;
 	/** The longest wait for a pooled connection, ms. */
 	readonly connectionWaitMs: number;
 	/** Mean CPU as a share of the container's CPU limit. */
@@ -98,6 +107,7 @@ export type Thresholds = {
 
 export const DEFAULT_THRESHOLDS: Thresholds = {
 	writeP95Ms: 200,
+	finalizeP95Ms: 300,
 	connectionWaitMs: 1_000,
 	cpuShare: 0.7,
 	memoryShare: 0.9,
@@ -105,6 +115,7 @@ export const DEFAULT_THRESHOLDS: Thresholds = {
 
 export type RunFacts = {
 	readonly writeP95Worst: { readonly kind: string; readonly ms: number } | null;
+	readonly finalizeP95Ms: number | null;
 	readonly connectionWaitMaxMs: number;
 	readonly cpuShareMean: number;
 	readonly memoryShareMax: number;
@@ -133,6 +144,15 @@ export function evaluate(facts: RunFacts, limits: Thresholds): Check[] {
 				? `${ms(facts.writeP95Worst.ms)} (${facts.writeP95Worst.kind})`
 				: "no writes",
 			limit: `< ${ms(limits.writeP95Ms)}`,
+		},
+		{
+			name: "last write p95",
+			pass:
+				facts.finalizeP95Ms === null ||
+				facts.finalizeP95Ms < limits.finalizeP95Ms,
+			value:
+				facts.finalizeP95Ms === null ? "no answers" : ms(facts.finalizeP95Ms),
+			limit: `< ${ms(limits.finalizeP95Ms)}`,
 		},
 		{
 			name: "connection wait",

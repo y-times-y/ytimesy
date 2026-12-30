@@ -110,6 +110,8 @@ export function turnTiming(input: {
 			const [first, total, count = 1, longest = total] = seen;
 			spans[name] = [first, total + took, count + 1, Math.max(longest, took)];
 		},
+		/** The sub-phases so far, for a line of another shape. */
+		spans: () => record.spans ?? {},
 		early(taken: boolean, reason: EarlyRequestReason) {
 			if (record.earlyReason) return;
 			record.early = taken;
@@ -151,6 +153,12 @@ export function withTurnTimingMarks<T>(
 /** Marks a phase of the running durable step; a no-op outside one. */
 export function markTurnPhase(phase: string) {
 	activeTiming.getStore()?.mark(phase);
+}
+
+/** Records a sub-phase measured elsewhere (`ms` long, ending now); a no-op outside a step. */
+export function noteTurnSpan(name: string, ms: number) {
+	if (Number.isFinite(ms) && ms >= 0)
+		activeTiming.getStore()?.span?.(name, Date.now() - ms, ms);
 }
 
 /**

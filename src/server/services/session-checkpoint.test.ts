@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
 import { WorkspaceId } from "#/domain/ids";
-import { captureSessionCheckpoint } from "./session-checkpoint";
+import { CheckpointBaseMissing } from "../adapters/checkpoints/guest";
+import {
+	captureSessionCheckpoint,
+	currentSavedWork,
+	restoreSessionWorkspace,
+} from "./session-checkpoint";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 const mocks = vi.hoisted(() => ({
@@ -10,6 +15,8 @@ const mocks = vi.hoisted(() => ({
 	project: vi.fn(),
 	previous: vi.fn(),
 	capture: vi.fn(),
+	restore: vi.fn(),
+	receive: vi.fn(async () => "updated"),
 	download: vi.fn(),
 	upload: vi.fn(),
 	save: vi.fn(),
@@ -25,9 +32,13 @@ vi.mock("../adapters/agent-sessions", () => ({
 	agentSessionItemsFingerprint: mocks.fingerprint,
 }));
 vi.mock("../adapters/projects", () => ({ projectForOwner: mocks.project }));
-vi.mock("../adapters/checkpoints/guest", () => ({
+vi.mock("../adapters/checkpoints/guest", async (original) => ({
+	...(await original<typeof import("../adapters/checkpoints/guest")>()),
 	exportGuestCheckpoint: mocks.capture,
-	restoreGuestCheckpoint: vi.fn(),
+	restoreGuestCheckpoint: mocks.restore,
+}));
+vi.mock("../adapters/github/git-broker", () => ({
+	receiveBrokeredRepository: mocks.receive,
 }));
 vi.mock("../adapters/checkpoints/records", () => ({
 	checkpointForSession: mocks.previous,
@@ -74,7 +85,12 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.session.mockResolvedValue(session);
 	mocks.fingerprint.mockResolvedValue("transcript-fingerprint");
-	mocks.project.mockResolvedValue({ fullName: "owner/repo" });
+	mocks.project.mockResolvedValue({
+		id: "project",
+		fullName: "owner/repo",
+		branch: "main",
+		installationId: 7,
+	});
 	mocks.previous.mockResolvedValue({
 		object_path: "old",
 		executor_id: "vm",
@@ -119,6 +135,8 @@ it("captures an EC2 chat's repository where its host cloned it (/workspace)", as
 		["/workspace"],
 		null,
 		expect.any(String),
+		// Only a Freestyle machine's home folder is looked at.
+		{ baseBranches: { "/workspace": "main" } },
 	);
 	mocks.session.mockResolvedValue(session);
 	mocks.capture.mockClear();
@@ -128,6 +146,7 @@ it("captures an EC2 chat's repository where its host cloned it (/workspace)", as
 		["/home/ubuntu/repo"],
 		null,
 		expect.any(String),
+		{ baseBranches: { "/home/ubuntu/repo": "main" }, home: "/home/ubuntu" },
 	);
 });
 
@@ -311,4 +330,94 @@ it("pauses a woken VM again when the capture fails, and a failed pause changes n
 	).rejects.toThrow("export failed");
 	expect(pauseAgain).toHaveBeenCalledOnce();
 	expect(mocks.recordFailure).toHaveBeenCalledWith("chat", "export", false);
+});
+
+it("stops trying a chat whose EC2 machine no longer exists", async () => {
+	mocks.session.mockResolvedValue({ ...session, machineProvider: "ec2" });
+	const ensureRunning = vi.fn(async () => {
+		throw new Error("EC2 workspace not found (resume): ytimesy-ag-1111");
+	});
+	await captureSessionCheckpoint(
+		{ ...machines, ensureRunning },
+		"owner",
+		"chat",
+	);
+	expect(mocks.released).toHaveBeenCalledWith("owner", "chat");
+	expect(mocks.recordFailure).not.toHaveBeenCalled();
+});
+
+it("brings an image older than the saved work up to date once, then restores", async () => {
+	mocks.download.mockResolvedValue(
+		JSON.stringify({ workspace: '{"repositories":[]}', native: null }),
+	);
+	const exec = vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" }));
+	mocks.restore
+		.mockRejectedValueOnce(new CheckpointBaseMissing())
+		.mockResolvedValueOnce({ complete: true });
+	await expect(
+		restoreSessionWorkspace({ ...machines, exec }, "owner", "chat", "vm-new"),
+	).resolves.toEqual({ complete: true });
+	expect(mocks.receive).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			owner: "owner",
+			name: "repo",
+			branch: "main",
+			installationId: 7,
+			destination: "/home/ubuntu/repo",
+			mode: "update",
+		}),
+	);
+	mocks.restore.mockRejectedValue(new CheckpointBaseMissing());
+	await expect(
+		restoreSessionWorkspace({ ...machines, exec }, "owner", "chat", "vm-new"),
+	).rejects.toThrow("older than the saved work");
+	expect(mocks.receive).toHaveBeenCalledTimes(2);
+});
+
+it("saved work counts as all of the machine's only while it has not been used since", async () => {
+	const saved = (runSeconds: unknown) =>
+		mocks.download.mockResolvedValue(
+			JSON.stringify({
+				workspace: '{"repositories":[]}',
+				native: null,
+				runSeconds,
+			}),
+		);
+	const current = (ran: number | null, vm = "vm") =>
+		currentSavedWork(
+			{
+				...machines,
+				exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+				runSeconds: async () => ran,
+			},
+			"owner",
+			"chat",
+			vm,
+		);
+	saved(1000);
+	mocks.restore.mockResolvedValue({ complete: true });
+	const put = await current(1060);
+	expect(await put?.("vm-new")).toBe(true);
+	mocks.restore.mockResolvedValue({ complete: false });
+	expect(await put?.("vm-new")).toBe(false);
+	// Used after the copy, another machine's copy, or no way to tell.
+	expect(await current(1100)).toBeNull();
+	expect(await current(1060, "another")).toBeNull();
+	expect(await current(null)).toBeNull();
+	saved(undefined);
+	expect(await current(1060)).toBeNull();
+	mocks.previous.mockResolvedValue(null);
+	expect(await current(1060)).toBeNull();
+});
+
+it("notes how long the machine had run when its work was saved", async () => {
+	await captureSessionCheckpoint(
+		{ ...machines, runSeconds: async () => 1234 },
+		"owner",
+		"chat",
+	);
+	expect(JSON.parse(mocks.upload.mock.calls[0]?.[3])).toMatchObject({
+		runSeconds: 1234,
+	});
 });

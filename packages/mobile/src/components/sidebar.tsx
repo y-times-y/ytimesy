@@ -4,7 +4,9 @@ import { router } from "expo-router";
 import {
 	ChevronDown,
 	ChevronRight,
+	FolderPlus,
 	GitPullRequest,
+	Laptop,
 	Search,
 	SquarePen,
 } from "lucide-react-native";
@@ -27,10 +29,15 @@ import { projectColor, sidebarStatusSections } from "#/domain/sidebar-chats";
 import { matchesWords } from "#/domain/sidebar-search";
 import { ChatRow, SuperAgentRow } from "@/components/chat-row";
 import { Empty, Icon, IconButton, Loading, Press, Txt } from "@/components/ui";
-import { type Chat, projectName, sectionOf } from "@/lib/chats";
+import { type Chat, canStartIn, projectName, sectionOf } from "@/lib/chats";
 import { haptic } from "@/lib/haptics";
 import { color, space } from "@/lib/theme";
-import { refresh, useApp } from "@/stores/app";
+import {
+	askComputerAgain,
+	type ComputerNote,
+	refresh,
+	useApp,
+} from "@/stores/app";
 import { newThread, startingProject, useHere } from "@/stores/here";
 
 type Row =
@@ -66,6 +73,45 @@ function homeRows(chats: readonly Chat[], showAll: boolean): Row[] {
 	];
 }
 
+const COMPUTER_SAYS: Record<ComputerNote["state"], string> = {
+	off: "Off, or ytimesy is not open there",
+	asking: "Allow this phone on your computer",
+	denied: "Not allowed. Tap to ask again",
+	failed: "Could not be read. Tap to try again",
+};
+
+/** A computer whose threads are not in the list, and why. */
+function ComputerLine({ note }: { note: ComputerNote }) {
+	return (
+		<Press
+			disabled={note.state === "asking"}
+			onPress={() => {
+				haptic("tap");
+				void askComputerAgain(note.id);
+			}}
+			quietlyDisabled
+			style={styles.link}
+			testID={`computer-${note.state}`}
+		>
+			<View style={styles.linkIcon}>
+				<Icon
+					of={Laptop}
+					size={19}
+					tint={note.state === "asking" ? color.attention : color.muted}
+				/>
+			</View>
+			<View style={styles.shrink}>
+				<Txt numberOfLines={1} size="row" tone="secondary">
+					{note.name}
+				</Txt>
+				<Txt numberOfLines={2} size="small" tone="muted">
+					{note.detail ?? COMPUTER_SAYS[note.state]}
+				</Txt>
+			</View>
+		</Press>
+	);
+}
+
 /** Everything that is not the thread on screen. */
 export function Sidebar({
 	search: field,
@@ -74,7 +120,8 @@ export function Sidebar({
 }) {
 	const insets = useSafeAreaInsets();
 	const { projectId: last, opened } = useHere();
-	const { projects, chats, pulls, loaded, error, account } = useApp();
+	const { projects, chats, pulls, loaded, error, account, computers } =
+		useApp();
 	const [query, setQuery] = useState("");
 	// The search has done its work once a thread opens.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: at each opening
@@ -104,7 +151,14 @@ export function Sidebar({
 		return homeRows(shown, showAll || search !== "");
 	}, [chats, project, search, showAll, byId]);
 
-	const start = startingProject(projects, chats, project ?? last)?.id;
+	const start = startingProject(
+		projects.filter(canStartIn),
+		chats,
+		project ?? last,
+	)?.id;
+	const filters = projects.filter(
+		({ computer }) => !computer || computer.device.online,
+	);
 	return (
 		<View style={[styles.screen, { paddingTop: insets.top }]}>
 			<View style={styles.top}>
@@ -187,13 +241,26 @@ export function Sidebar({
 							</View>
 							<Txt size="row">Pull requests</Txt>
 						</Press>
-						{projects.length > 1 ? (
+						<Press
+							onPress={() => router.push("/add-project")}
+							style={styles.link}
+							testID="sidebar-new-project"
+						>
+							<View style={styles.linkIcon}>
+								<Icon of={FolderPlus} size={19} tint={color.text} />
+							</View>
+							<Txt size="row">New project</Txt>
+						</Press>
+						{computers.map((note) => (
+							<ComputerLine key={note.id} note={note} />
+						))}
+						{filters.length > 1 ? (
 							<ScrollView
 								contentContainerStyle={styles.filters}
 								horizontal
 								showsHorizontalScrollIndicator={false}
 							>
-								{[null, ...projects].map((entry) => {
+								{[null, ...filters].map((entry) => {
 									const selected = project === (entry?.id ?? null);
 									return (
 										<Press

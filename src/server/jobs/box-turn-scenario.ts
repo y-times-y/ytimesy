@@ -135,8 +135,8 @@ export function stopFakeMachines() {
 export async function scenario(input: {
 	model: ModelStep[];
 	stuckSocket?: boolean;
-	/** Called when the n-th (1-based) model request reaches the upstream. */
-	onModel?: (n: number, edge: Awaited<ReturnType<typeof fakeEdge>>) => void;
+	/** Called when the n-th (1-based) model request reaches the upstream; an answer it returns replaces the model's. */
+	onModel?: (n: number, edge: Awaited<ReturnType<typeof fakeEdge>>) => unknown;
 	env?: Record<string, string>;
 	commit?: { notice?: string; publish: boolean } | null;
 	/** A real local shell as the VM: commands run with bash in this directory (its repo/). */
@@ -186,7 +186,8 @@ export async function scenario(input: {
 			modelBodies.push(await target.clone().text());
 		else if (init?.body !== undefined && init.body !== null)
 			modelBodies.push(await new Response(init.body).text());
-		input.onModel?.(modelCalls, edge);
+		const instead = input.onModel?.(modelCalls, edge);
+		if (instead instanceof Response) return instead;
 		const step = input.model[Math.min(modelCalls, input.model.length) - 1];
 		return sse(step as ModelStep);
 	};

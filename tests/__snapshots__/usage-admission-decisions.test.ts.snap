@@ -44,7 +44,7 @@ exports[`admits a running VM that has no admission yet and enrolls its retention
 }
 `;
 
-exports[`buys a new VM's cap before creating it and binds the VM after > round trips 1`] = `12`;
+exports[`buys a new VM's cap before creating it and binds the VM after > round trips 1`] = `14`;
 
 exports[`buys a new VM's cap before creating it and binds the VM after 1`] = `"vm-new"`;
 

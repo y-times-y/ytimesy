@@ -185,6 +185,20 @@
 	color: #d7c4c4;
 }
 
+/* The failure's own buttons, under its sentence; they wrap on a phone. */
+.session-way-on {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding: 2px 10px 10px;
+}
+@media (max-width: 640px) {
+	.session-way-on > button {
+		flex: 1 1 100%;
+		min-height: 40px;
+	}
+}
+
 /* A background command's card: a small muted tag with its live state. */
 .session-background-tag {
 	display: inline-flex;

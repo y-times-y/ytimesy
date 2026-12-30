@@ -7,6 +7,7 @@ import {
 	ChevronDown,
 	Ellipsis,
 	FileDiff,
+	Folder,
 	Globe,
 	Share as ShareIcon,
 	SquarePen,
@@ -30,8 +31,8 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
+import { liveStepLabel, liveStepOf } from "#/domain/live-step";
 import { threadColor } from "#/domain/thread-color";
-import { threadLabel } from "#/domain/thread-label";
 import { startingTurnLabel } from "#/domain/turn-phase";
 import { Bar } from "@/components/bar";
 import { Spinner, YMark } from "@/components/brand";
@@ -49,7 +50,13 @@ import {
 	Press,
 	Txt,
 } from "@/components/ui";
-import { type Chat, elapsed, projectName } from "@/lib/chats";
+import {
+	type Chat,
+	canStartIn,
+	chatLabel,
+	elapsed,
+	projectName,
+} from "@/lib/chats";
 import { chatWebUrl } from "@/lib/links";
 import { openSheet } from "@/lib/open-sheet";
 import { color, space } from "@/lib/theme";
@@ -121,18 +128,23 @@ export function ChatView({
 				actions={
 					sessionId ? (
 						<>
-							<IconButton
-								icon={SquarePen}
-								label="New thread"
-								onPress={() => newThread(projectId)}
-								testID="new-thread"
-							/>
-							<IconButton
-								icon={Ellipsis}
-								label="Thread actions"
-								onPress={() => chatMenu(chat, listed)}
-								testID="chat-menu"
-							/>
+							{!project || canStartIn(project) ? (
+								<IconButton
+									icon={SquarePen}
+									label="New thread"
+									onPress={() => newThread(projectId)}
+									testID="new-thread"
+								/>
+							) : null}
+							{/* Its files, terminal and archive are on the computer. */}
+							{chat.place() ? null : (
+								<IconButton
+									icon={Ellipsis}
+									label="Thread actions"
+									onPress={() => chatMenu(chat, listed)}
+									testID="chat-menu"
+								/>
+							)}
 						</>
 					) : null
 				}
@@ -190,11 +202,13 @@ function Title({
 }) {
 	const agent = chat?.role === "y2";
 	const branch = chat?.workingBranch ?? state.branch;
-	const detail = agent
-		? project
-		: [chat ? threadLabel(project, chat) : project, branch]
-				.filter(Boolean)
-				.join(" · ");
+	const detail = [
+		agent || !chat ? project : chatLabel(project, chat),
+		agent ? null : branch,
+		chat?.deviceId ? chat.computerName : null,
+	]
+		.filter(Boolean)
+		.join(" · ");
 	return (
 		<View accessibilityRole="header" accessible style={styles.title}>
 			<View style={styles.titleLine}>
@@ -231,6 +245,15 @@ function chatMenu(chat: ChatHandle, listed: Chat | undefined) {
 				onPress: () =>
 					router.push({
 						pathname: "/changes",
+						params: { projectId, chatId: sessionId },
+					}),
+			},
+			{
+				title: "Files",
+				icon: Folder,
+				onPress: () =>
+					router.push({
+						pathname: "/files",
 						params: { projectId, chatId: sessionId },
 					}),
 			},
@@ -303,7 +326,8 @@ function Transcript({
 	useEffect(() => {
 		if (sending) toEnd(true);
 	}, [sending]);
-	const { rows, loading, loadingOlder, error } = state;
+	const { rows, loading, loadingOlder } = state;
+	const error = state.refused ?? state.error;
 	const last = rows.at(-1);
 
 	const onScroll = ({
@@ -321,6 +345,11 @@ function Transcript({
 			<View style={styles.alone}>
 				<ErrorNote message={error} />
 			</View>
+		) : state.onComputer ? (
+			<Empty
+				detail="Its messages stay there. Open it in the desktop app."
+				title="This thread is on your computer"
+			/>
 		) : (
 			<Empty icon={<YMark size={36} />} title="What should we build?" />
 		);
@@ -389,26 +418,31 @@ function Transcript({
 
 /** What the turn is doing, when no row already says so; then any failure. */
 function Footer({ state, since }: { state: ChatState; since: string | null }) {
+	const step = liveStepOf(state.items);
 	const last = state.items.findLast(
-		(item) => item.kind !== "userMessage" || !item.queued,
+		(item) =>
+			(item.kind !== "userMessage" || !item.queued) &&
+			!(item.kind === "reasoning" && item.step),
 	);
 	const says =
 		last &&
 		(isStepRunning(last) ||
 			(last.kind === "agentMessage" && last.streaming === true));
 	const busy = (state.turnStatus === "running" || state.sending) && !says;
+	const failure = state.refused ?? state.error;
 	return (
 		<View style={styles.footer}>
 			{busy ? (
 				<View style={styles.working} testID="working-line">
 					<Spinner size={13} />
 					<Txt size="label" tone="secondary">
-						{startingTurnLabel(state.phase)}
+						{/* No clock: the time beside it is the turn's. */}
+						{step ? liveStepLabel(step, null) : startingTurnLabel(state.phase)}
 					</Txt>
 					{since ? <Elapsed since={since} /> : null}
 				</View>
 			) : null}
-			{state.error ? <ErrorNote message={state.error} /> : null}
+			{failure ? <ErrorNote message={failure} /> : null}
 		</View>
 	);
 }

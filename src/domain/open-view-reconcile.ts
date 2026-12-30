@@ -1,3 +1,4 @@
+import { isInternalChildTaskMessage } from "./child-task-activity";
 import {
 	itemsKeepingMessageInFlight,
 	itemsKeepingSends,
@@ -7,6 +8,7 @@ import {
 	sendsStillHeld,
 	sendUnanswered,
 	sessionViewShouldReplaceOpenTurn,
+	turnSettledAfterUser,
 	viewIsBehind,
 } from "./session-item";
 import { progressRevivesStoppedTurn } from "./session-progress";
@@ -240,6 +242,50 @@ export function computerTurnStands(input: {
 		input.said !== "running" &&
 		!input.stopRequested
 	);
+}
+
+/** How long a chat waits for the turn of a message sent behind a finished answer. */
+export const NEXT_MESSAGE_STARTS_MS = 15_000;
+
+/**
+ * Whether an answer that just finished has the person's next message behind
+ * it, whose turn starts in a moment: the chat keeps working (its working line,
+ * Stop, its live connection) instead of looking idle until that turn is heard
+ * of. Only a message known to have waited or just been sent counts, so a turn
+ * that ends without words still ends.
+ */
+export function nextMessageStarts(input: {
+	readonly shown: SessionTurnStatus;
+	readonly said: SessionTurnStatus;
+	readonly current: readonly SessionItem[];
+	readonly next: readonly SessionItem[];
+	readonly sends: readonly SendRecord[];
+	readonly stopRequested: boolean;
+	readonly now?: number;
+}): boolean {
+	if (
+		input.shown !== "running" ||
+		input.said !== "completed" ||
+		input.stopRequested
+	)
+		return false;
+	const last = input.next
+		.filter(
+			(item) =>
+				item.kind === "userMessage" && !isInternalChildTaskMessage(item.text),
+		)
+		.at(-1);
+	if (last?.kind !== "userMessage" || last.heldForSetup) return false;
+	const waited =
+		last.queued ||
+		input.current.some(
+			(item) =>
+				item.kind === "userMessage" && item.id === last.id && item.queued,
+		) ||
+		sendsStillHeld(input.sends, input.now ?? Date.now()).some(
+			(send) => send.id === last.id,
+		);
+	return Boolean(waited) && !turnSettledAfterUser(input.next, last.id);
 }
 
 /**

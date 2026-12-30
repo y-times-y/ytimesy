@@ -17,6 +17,7 @@ import {
 	localFirstEnabledFor,
 	localOnlyEnabledFor,
 } from "#/domain/turn-executor";
+import { captureServerAnalytics } from "./analytics";
 import { callerDeviceId } from "./caller-device";
 import { database } from "./database";
 import { withdrawTrainingForChat } from "./training-consent";
@@ -84,6 +85,16 @@ const UNDEFINED_COLUMN = "42703";
 const missingColumn = (error: unknown) =>
 	(error as { code?: string } | null)?.code === UNDEFINED_COLUMN;
 
+/** That a computer was paired, never its name or key. */
+function noteComputerConnected(userId: string, deviceId: string) {
+	void captureServerAnalytics(
+		userId,
+		"computer_connected",
+		{},
+		{ key: deviceId, timestamp: new Date() },
+	);
+}
+
 /**
  * Pairs a computer; throws LocalDeviceLimit when the account already holds
  * MAX_ACTIVE_DEVICES. With the app's install key, a computer that is already
@@ -124,6 +135,7 @@ export async function createLocalDevice(input: {
 				[id, input.userId, name, platform, version, MAX_ACTIVE_DEVICES, key],
 			);
 			if (!made.rowCount) throw new LocalDeviceLimit();
+			noteComputerConnected(input.userId, id);
 			return id;
 		} catch (error) {
 			if (!missingColumn(error)) throw error;
@@ -137,6 +149,7 @@ export async function createLocalDevice(input: {
 		[id, input.userId, name, platform, version, MAX_ACTIVE_DEVICES],
 	);
 	if (!result.rowCount) throw new LocalDeviceLimit();
+	noteComputerConnected(input.userId, id);
 	return id;
 }
 

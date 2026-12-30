@@ -50,7 +50,7 @@ async function readPreparedDirectory(
  * preparation left on the VM through the scoped guest identity.
  *
  * What the edge's preparation does that this does not report back: the
- * "your workspace was replaced" note (`replacedFrom`), the pinned new-chat
+ * pinned new-chat
  * base for an early first request (`pinnedBase`, null), and the verification
  * baselines' timing. Subagents never run on a box (they are routed away),
  * so there is no shared-parent attach.
@@ -112,11 +112,29 @@ function boxWorkspaceFrom(
 				(await machines.ensureRunning(
 					WorkspaceId(owner.providerRef ?? "pending"),
 				));
-			const vm = await untilAborted(running(), signal);
+			let vm = await untilAborted(running(), signal);
 			signal.throwIfAborted();
 			const scoped = machinesForAgentSession(machines, owner);
-			const cwd = await readPreparedDirectory(scoped, vm, reportCheckoutNote);
-			return { machines: scoped, vm, cwd };
+			const directory = () =>
+				readPreparedDirectory(scoped, vm, reportCheckoutNote);
+			// The machine may be gone since an earlier step: the refused read has
+			// asked the edge for its replacement, which this takes.
+			const cwd = await directory().catch(async (error: unknown) => {
+				signal.throwIfAborted();
+				const current = await untilAborted(running(), signal);
+				if (current === vm) throw error;
+				vm = current;
+				return directory();
+			});
+			return {
+				machines: scoped,
+				vm,
+				cwd,
+				// The edge gave the chat another machine: the agent is told.
+				...(owner.providerRef && vm !== owner.providerRef
+					? { replacedFrom: owner.providerRef }
+					: {}),
+			};
 		};
 		const workspace = () => {
 			signal.throwIfAborted();

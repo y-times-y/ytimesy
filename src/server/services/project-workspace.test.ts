@@ -1,5 +1,6 @@
 import { Effect, Exit } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FETCHED_CHECKOUT_FAILED_MESSAGE } from "#/domain/git-branch-switch";
 import type { WorkspaceId } from "#/domain/ids";
 import type { ProjectCheckout } from "#/domain/project-checkout";
 import { ensureProjectCheckout } from "./project-workspace";
@@ -41,7 +42,9 @@ function machines(current: string, note = "/home/ubuntu/app") {
 	} as unknown as WorkspaceMachines;
 }
 const run = (host: WorkspaceMachines, planned: ProjectCheckout) =>
-	Effect.runPromise(ensureProjectCheckout(host, "vm" as WorkspaceId, planned));
+	Effect.runPromise(
+		ensureProjectCheckout(host, "vm" as WorkspaceId, planned, undefined, 1),
+	);
 
 beforeEach(() => {
 	receive.mockReset();
@@ -298,4 +301,48 @@ it("still fails a pinned revision, or any other switch failure", async () => {
 	await expect(run(machines("fix/other"), checkout)).rejects.toThrow(
 		"GitHub transfer failed",
 	);
+});
+
+describe("two messages preparing the same new machine", () => {
+	const pinned = { ...checkout, pinnedRevision: "d".repeat(40) };
+	it.each([DIRTY_SWITCH, FETCHED_CHECKOUT_FAILED_MESSAGE])(
+		"waits for the other one instead of failing: %s",
+		async (message) => {
+			receive.mockImplementationOnce(() => {
+				throw new Error(message);
+			});
+			await expect(run(machines("main"), pinned)).resolves.toBe(
+				"/home/ubuntu/app",
+			);
+			expect(receive).toHaveBeenCalledTimes(2);
+		},
+	);
+	it("looks again when the other one held the checkout's git settings", async () => {
+		// Both write the author into the same .git/config; git refuses the second.
+		const machine = machines("fix/other") as unknown as {
+			exec: (...args: unknown[]) => Promise<unknown>;
+		};
+		const exec = machine.exec;
+		let refused = 0;
+		machine.exec = async (...args) =>
+			refused++ === 0
+				? { exitCode: 255, stdout: "", stderr: "could not lock config file" }
+				: exec(...args);
+		await expect(run(machine as never, checkout)).resolves.toBe(
+			"/home/ubuntu/app",
+		);
+	});
+	it("does not try again when GitHub refused, or for good", async () => {
+		receive.mockImplementation(() => {
+			throw new Error("GitHub transfer failed.");
+		});
+		await expect(run(machines("main"), pinned)).rejects.toThrow("transfer");
+		expect(receive).toHaveBeenCalledTimes(1);
+		receive.mockReset();
+		receive.mockImplementation(() => {
+			throw new Error(DIRTY_SWITCH);
+		});
+		await expect(run(machines("main"), pinned)).rejects.toThrow("uncommitted");
+		expect(receive).toHaveBeenCalledTimes(5);
+	});
 });

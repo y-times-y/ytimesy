@@ -30,6 +30,11 @@ import {
 	grantClaudeBoxTools,
 	releaseClaudeBoxToolIdentity,
 } from "../services/claude-box-tool-grant";
+import { turnTiming, withTurnTimingMarks } from "../services/turn-timing";
+import {
+	type WakingNotice,
+	wakingNoticeWatch,
+} from "../services/waking-notice";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 
 /**
@@ -60,6 +65,8 @@ export interface TurnBoxVmOps {
 			readonly pinnedBase?: string;
 			readonly onRunning?: (vm: string) => void;
 			readonly onPhase?: (phase: BoxPreparationPhase) => void;
+			/** The chat already has a machine: `notice` tells viewers while it is slow to be usable. */
+			readonly onExistingMachine?: (notice: WakingNotice) => void;
 		},
 	): Promise<string>;
 	/**
@@ -218,12 +225,12 @@ export async function routeTurnBoxVm(
 		if (path === TURN_BOX_VM_PATHS.ensure) {
 			const input = vmEnsureRequest.safeParse(body);
 			if (!input.success) return refuse("bad-request", 400);
-			return await ensure(
-				deps,
-				turn,
-				input.data,
-				ensureTiming(turn, startedAt),
-			);
+			const timing = ensureTiming(turn, startedAt);
+			return await withTurnTimingMarks(
+				() => {},
+				() => ensure(deps, turn, input.data, timing),
+				timing.span,
+			).finally(() => timing.write("failed"));
 		}
 		// pause and op act on the VM the chat holds now, nothing else.
 		const input = (
@@ -256,6 +263,23 @@ async function ensure(
 	turn: ApiTurn,
 	input: z.infer<typeof vmEnsureRequest>,
 	timing: EnsureTiming,
+): Promise<Response> {
+	// The whole wait is watched, from the wake to the first command that
+	// answers: a slow machine is slow at each step, not only at starting.
+	const waking = wakingNoticeWatch();
+	try {
+		return await ensureWatched(deps, turn, input, timing, waking);
+	} finally {
+		await waking.settle();
+	}
+}
+
+async function ensureWatched(
+	deps: TurnBoxVmRouteDeps,
+	turn: ApiTurn,
+	input: z.infer<typeof vmEnsureRequest>,
+	timing: EnsureTiming,
+	waking: ReturnType<typeof wakingNoticeWatch>,
 ): Promise<Response> {
 	const { vm } = deps;
 	timing.mark("checked");
@@ -325,8 +349,10 @@ async function ensure(
 		vmId = await vm.prepare(turn, {
 			...(input.pinnedBase ? { pinnedBase: input.pinnedBase } : {}),
 			onPhase: timing.mark,
+			onExistingMachine: waking.watch,
 			onRunning: (running) => {
 				timing.mark("running");
+				waking.running();
 				// With runtime secrets the identity waits for the secrets file: a
 				// fresh VM has none yet, so its redaction probe would fail.
 				if (!secrets) early ??= grantFor(running);
@@ -361,7 +387,7 @@ async function ensure(
 	// The VM was replaced after it first ran: the grant is for the new one.
 	if (decided.vm !== vmId) decided = await grantFor(vmId);
 	timing.mark("granted");
-	timing.write();
+	timing.write("ready");
 	if ("kept" in decided)
 		return reply(vmEnsureResponse.parse({ vm: vmId, grant: null }));
 	const granted = decided.granted;
@@ -390,11 +416,16 @@ type EnsureTiming = ReturnType<typeof ensureTiming>;
 /**
  * One log line per vm/ensure (`box-vm-ensure`): ms from the request's start
  * to each phase it reached, so the box path's workspace time can be split
- * on a deployed edge. The turn id and phase names only.
+ * on a deployed edge, with the parts inside the preparation (turnSpan) and,
+ * for one that did not get ready, that it failed and when. The turn id,
+ * phase and span names only.
  */
 function ensureTiming(turn: ApiTurn, startedAt: number) {
 	const phases: Record<string, number> = {};
+	const record = turnTiming({ turnId: turn.id, step: 0, startedAt });
+	let written = false;
 	return {
+		span: record.span,
 		mark(
 			phase:
 				| BoxPreparationPhase
@@ -406,8 +437,20 @@ function ensureTiming(turn: ApiTurn, startedAt: number) {
 		) {
 			phases[phase] ??= Date.now() - startedAt;
 		},
-		write() {
-			console.info("box-vm-ensure", JSON.stringify({ turn: turn.id, phases }));
+		/** Once: the first word on how it ended stands. */
+		write(outcome: "ready" | "failed") {
+			if (written) return;
+			written = true;
+			if (outcome === "failed") phases.end = Date.now() - startedAt;
+			console.info(
+				"box-vm-ensure",
+				JSON.stringify({
+					turn: turn.id,
+					...(outcome === "failed" ? { outcome } : {}),
+					phases,
+					spans: record.spans(),
+				}),
+			);
 		},
 	};
 }

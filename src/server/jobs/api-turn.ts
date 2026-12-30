@@ -85,6 +85,7 @@ import { isLocalServer } from "#/domain/local-model-server";
 import { parseLocalRevision } from "#/domain/local-route";
 import { MACHINE_RECOVERING_NOTICE } from "#/domain/machine-health";
 import { withMemoryRecall } from "#/domain/memory-marker";
+import { withRecalled } from "#/domain/memory-repo";
 import { withAttachmentImageTool } from "#/domain/message-attachment";
 import { replyRenderersInstructions } from "#/domain/mod-reply-blocks";
 import { officialProviderEndpoint } from "#/domain/model-connection";
@@ -1692,6 +1693,88 @@ async function runApiTurnAttempt(
 		let codePoint: Promise<void> | undefined;
 		/** Set once the checkout (without ~/memory) is ready. */
 		let checkoutReady = false;
+		// The user's remote MCP servers are called from here; credentials never reach the VM.
+		// Y² has no use for them: none are loaded, so none can be reported as failed.
+		// Connections are live HTTP clients bound to this step's request, so a
+		// step that calls a tool connects again; the tool lists are reused. A
+		// list with OAuth servers is re-read each step because a token refresh
+		// rotates their record.
+		const connecting = timed("turn:mcp", async () =>
+			// On a box the edge lists and calls them (no credential on the box).
+			ports.mcpTools && !noWorkspace
+				? ports.mcpTools(abort.signal)
+				: connectMcpTools(
+						await Promise.all(
+							(noWorkspace
+								? []
+								: await turnMemo(
+										`${turn.id}:mcp-servers`,
+										() =>
+											connectableMcpServers(
+												owner.userId,
+												owner.projectId ?? null,
+											),
+										(servers) =>
+											servers.every((server) => server.auth !== "oauth"),
+									)
+							)
+								// OAuth servers join once the user has signed in.
+								.filter(
+									(server) => server.auth !== "oauth" || server.sealedOAuth,
+								)
+								.map(async (server) => ({
+									key: `${server.id}:${server.url}`,
+									name: server.name,
+									url: server.url,
+									headers: server.headers,
+									authProvider:
+										server.auth === "oauth"
+											? await turnOAuthProvider({
+													userId: owner.userId,
+													serverId: server.id,
+													sealedOAuth: server.sealedOAuth,
+													appUrl:
+														process.env.APP_URL ?? "http://localhost:3000",
+												})
+											: undefined,
+								})),
+						),
+						{
+							signal: abort.signal,
+							// The tool list is fixed for the turn, like plugins; a step
+							// connects only to call a tool.
+							listing: (key, load) =>
+								turnMemo(`${turn.id}:mcp-listing:${key}`, load),
+						},
+					),
+		);
+		// Nothing below but the tool list needs them, so they connect meanwhile.
+		// A turn that ends before that closes them once they are there.
+		connecting.catch(() => {});
+		closeMcp = async () => {
+			void connecting.then((tools) => tools.close()).catch(() => {});
+		};
+		// A first request that will not wait for its workspace needs its memory
+		// early too: looked up now, beside the setup below, it is mostly there
+		// by the time the request is built instead of holding it (or missing it).
+		const earlyRecall = earlyFirstRequestEligible
+			? memoryLoading
+					.then((memory) =>
+						memory
+							? timed("turn:memoryAttach", () =>
+									memory.memoryParts(messages, items, async () => {
+										throw new Error("The checkout is not ready yet.");
+									}),
+								)
+							: null,
+					)
+					.catch((error: unknown) => {
+						console.warn("Memory could not be recalled for the request.", {
+							error: error instanceof Error ? error.name : "unknown",
+						});
+						return null;
+					})
+			: null;
 		// A root builder's repository path lets its next turn (and a new chat in
 		// the same project) build its first request before its VM is ready.
 		const remembersDirectory =
@@ -2031,12 +2114,25 @@ async function runApiTurnAttempt(
 					hookConfigUnknown = "hook-config-no-pinned-base";
 					return null;
 				}
+				const key = `lifecycle-hooks:${reportedDirectory}:${pinned}`;
+				// Kept for the chat's next message: one that is answered before the
+				// machine is there never reads it from the checkout.
+				const keep = (config: unknown) => {
+					if (lifecycleHookConfig.safeParse(config).success)
+						void saveSessionDerivedValue(
+							owner.userId,
+							owner.id,
+							key,
+							config,
+						).catch(() => {});
+					return config;
+				};
 				const journaled = await readProjectDerivedValue(
 					owner.userId,
 					owner.projectId,
-					`lifecycle-hooks:${reportedDirectory}:${pinned}`,
+					key,
 				);
-				if (journaled !== null) return journaled;
+				if (journaled !== null) return keep(journaled);
 				// No chat of the project read that commit's configuration yet
 				// (its base branch moved): the same file at the same commit,
 				// read from GitHub while the VM boots.
@@ -2047,7 +2143,7 @@ async function runApiTurnAttempt(
 					)) ?? null,
 				);
 				if (file === null) hookConfigUnknown = "hook-config-unreadable";
-				return file;
+				return file === null ? null : keep(file);
 			},
 			once: (id, run) =>
 				journaledToolOperation(
@@ -2209,61 +2305,6 @@ async function runApiTurnAttempt(
 			);
 		}
 		failureStage = "connection";
-		// The user's remote MCP servers are called from here; credentials never reach the VM.
-		// Y² has no use for them: none are loaded, so none can be reported as failed.
-		// Connections are live HTTP clients bound to this step's request, so a
-		// step that calls a tool connects again; the tool lists are reused. A
-		// list with OAuth servers is re-read each step because a token refresh
-		// rotates their record.
-		const connecting = timed("turn:mcp", async () =>
-			// On a box the edge lists and calls them (no credential on the box).
-			ports.mcpTools && !noWorkspace
-				? ports.mcpTools(abort.signal)
-				: connectMcpTools(
-						await Promise.all(
-							(noWorkspace
-								? []
-								: await turnMemo(
-										`${turn.id}:mcp-servers`,
-										() =>
-											connectableMcpServers(
-												owner.userId,
-												owner.projectId ?? null,
-											),
-										(servers) =>
-											servers.every((server) => server.auth !== "oauth"),
-									)
-							)
-								// OAuth servers join once the user has signed in.
-								.filter(
-									(server) => server.auth !== "oauth" || server.sealedOAuth,
-								)
-								.map(async (server) => ({
-									key: `${server.id}:${server.url}`,
-									name: server.name,
-									url: server.url,
-									headers: server.headers,
-									authProvider:
-										server.auth === "oauth"
-											? await turnOAuthProvider({
-													userId: owner.userId,
-													serverId: server.id,
-													sealedOAuth: server.sealedOAuth,
-													appUrl:
-														process.env.APP_URL ?? "http://localhost:3000",
-												})
-											: undefined,
-								})),
-						),
-						{
-							signal: abort.signal,
-							// The tool list is fixed for the turn, like plugins; a step
-							// connects only to call a tool.
-							listing: (key, load) =>
-								turnMemo(`${turn.id}:mcp-listing:${key}`, load),
-						},
-					),
-		);
 		// Independent loads run together; connected MCP clients are always
 		// registered for closing, and failures surface in their original order.
 		const [published, connected, loaded] = await Promise.allSettled([
@@ -2831,10 +2872,16 @@ async function runApiTurnAttempt(
 					throw new Error("The checkout is not ready yet.");
 				return checkout();
 			};
+			const goesEarly =
+				!checkoutReady &&
+				promptSubmitKnown &&
+				(await promptSubmitKnown) === false;
 			const attached = await withRecallBudget(
-				timed("turn:memoryAttach", () =>
-					memory.attach(messages, items, memoryCheckout),
-				),
+				earlyRecall && goesEarly
+					? earlyRecall.then((found) => withRecalled(messages, found))
+					: timed("turn:memoryAttach", () =>
+							memory.attach(messages, items, memoryCheckout),
+						),
 				recallBudget,
 				recallSkipped,
 			);
@@ -4875,11 +4922,11 @@ async function runApiTurnAttempt(
 									developmentFailureDetail(error);
 		// The heartbeat or the room usually notices the user's Stop before progress does.
 		// Or saving a step does: its write is refused, and that is no failure.
+		// Or the model request does: the edge refuses it once the turn is stopped.
 		const userCancelled =
 			userStopped(abort.signal.reason) ||
 			userStopped(error) ||
-			(abort.signal.aborted &&
-				(await apiTurnCancelRequested(turn).catch(() => false)));
+			(await apiTurnCancelRequested(turn).catch(() => false));
 		items = userCancelled
 			? withStoppedNotice(items, turn.id)
 			: [

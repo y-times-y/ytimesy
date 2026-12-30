@@ -1980,6 +1980,10 @@ describe("Claude Code runner", () => {
 				.map((line) => JSON.parse(line));
 			expect(lines.some((line) => line.type === "stream_event")).toBe(false);
 			expect(stdout).not.toContain("subagent");
+			// Its own start, measured, in the shape the step reads.
+			expect(stdout).toMatch(
+				/"ytimesy_start":\{"sdk":\d+,"tools":\d+,"init":\d+\}/,
+			);
 			expect(lines.map((line) => line.type)).toEqual([
 				"system",
 				"ytimesy_words",

@@ -32,6 +32,7 @@ vi.mock("../adapters/agent-sessions", () => ({
 const publication = vi.hoisted(() => ({
 	publish: vi.fn(),
 	excluded: vi.fn(async () => false),
+	hasWork: vi.fn(async () => true),
 	pending: vi.fn(
 		async (_runtime: unknown, _vm: string, repos: { fullName: string }[]) =>
 			new Set(repos.map((repo) => repo.fullName)),
@@ -55,6 +56,7 @@ vi.mock("./turn-publication", async (original) => ({
 	publishCompletedSessionTurn: publication.publish,
 	turnPublicationExcluded: publication.excluded,
 	unpublishedTurnRepositories: publication.pending,
+	pushedBranchHasWork: publication.hasWork,
 }));
 
 const session = {
@@ -635,6 +637,18 @@ describe("a turn with nothing new to push", () => {
 		);
 	});
 
+	it("says nothing about a pull request when the chat never changed a file", async () => {
+		lookup.mockResolvedValue({ fullName: "owner/primary", branch: "main" });
+		nothingNew();
+		publication.hasWork.mockResolvedValueOnce(false);
+		const outcome = await commitSessionTurn(
+			chat,
+			items,
+			new MemoryWorkspaceRuntime(),
+		);
+		expect(outcome.publish).toBeUndefined();
+	});
+
 	it("leaves a chat that already shows its pull request alone: no GitHub read", async () => {
 		lookup.mockResolvedValue({ fullName: "owner/primary", branch: "main" });
 		nothingNew();
@@ -654,7 +668,7 @@ describe("a turn with nothing new to push", () => {
 			items,
 			new MemoryWorkspaceRuntime(),
 		);
-		expect(outcome.publish).toBeUndefined();
+		expect(outcome?.publish).toBeUndefined();
 	});
 });
 

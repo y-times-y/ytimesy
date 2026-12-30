@@ -4,7 +4,7 @@ import { StyleSheet, View } from "react-native";
 import { projectColor } from "#/domain/sidebar-chats";
 import { Sheet } from "@/components/sheet";
 import { Icon, Press, Txt } from "@/components/ui";
-import { projectName } from "@/lib/chats";
+import { canStartIn, projectName } from "@/lib/chats";
 import { color, space } from "@/lib/theme";
 import { useApp } from "@/stores/app";
 import { newThread } from "@/stores/here";
@@ -15,7 +15,7 @@ export default function NewThreadSheet() {
 	return (
 		<Sheet title="New thread in">
 			<View>
-				{projects.map((project) => (
+				{projects.filter(canStartIn).map((project) => (
 					<Press
 						key={project.id}
 						onPress={() => {
@@ -36,7 +36,9 @@ export default function NewThreadSheet() {
 								{projectName(project)}
 							</Txt>
 							<Txt numberOfLines={1} size="small" tone="muted">
-								{project.fullName}
+								{project.computer
+									? `On ${project.computer.device.name}`
+									: project.fullName}
 							</Txt>
 						</View>
 					</Press>
@@ -48,7 +50,7 @@ export default function NewThreadSheet() {
 				>
 					<Icon of={Plus} size={16} tint={color.muted} />
 					<Txt size="row" tone="secondary">
-						Add a project
+						New project
 					</Txt>
 				</Press>
 			</View>

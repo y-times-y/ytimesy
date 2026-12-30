@@ -1,5 +1,6 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import { loadSignInScreen } from "../auth/desktop-welcome";
+import { loadFrontPage } from "../landing/load-front-page";
 import { LIVE_MARKDOWN, markdownRenderer } from "../sessions/agent-markdown";
 
 /**
@@ -24,15 +25,22 @@ export async function readyToHydrate(router: AnyRouter): Promise<void> {
 			(value): value is Promise<unknown> => value instanceof Promise,
 		),
 	);
-	// The desktop's signed-out page is the sign-in card, a separate chunk.
-	const signInCard = router.state.matches.some((match) => {
-		const data = match.loaderData as
-			| { desktop?: boolean; signedIn?: boolean }
-			| undefined;
-		return data?.desktop === true && data.signedIn === false;
-	});
+	// The signed-out page is a separate chunk: the desktop's sign-in card, or
+	// the web's front page.
+	const signedOut = router.state.matches
+		.map(
+			(match) =>
+				match.loaderData as
+					| { desktop?: boolean; signedIn?: boolean }
+					| undefined,
+		)
+		.find((data) => data?.signedIn === false && data.desktop !== undefined);
 	await Promise.all([
-		signInCard ? loadSignInScreen() : null,
+		signedOut
+			? signedOut.desktop
+				? loadSignInScreen()
+				: loadFrontPage()
+			: null,
 		...streamed.map(settledForUse),
 		document.querySelector(LIVE_MARKDOWN) ? markdownRenderer() : null,
 	]);

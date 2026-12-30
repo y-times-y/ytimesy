@@ -11,6 +11,7 @@ The official `posthog-js` SDK loads asynchronously after hydration. Analytics ne
 | `app_viewed` | surface category | Workspace, onboarding, auth, or other; no URL |
 | `send_stopped` | reason | Enter or Send went nowhere because something was missing (project, folder, model, GitHub, ...); once per reason and page load, never the text |
 | `prompt_submitted` | runtime, attempts | Composer submitted a request; not evidence the model succeeded |
+| `first_step` | step | Before a first message: typed something, or opened the model picker; once per step and page load, never the text or the model |
 | `inspector_opened` | panel | Files, diff, terminal, or desktop opened |
 
 Internal user IDs identify signed-in users; logout resets identity. Anonymous IDs persist in local storage. Do Not Track is respected. Development events are labeled `environment=development`; filter them out for production analysis.
@@ -31,6 +32,8 @@ The official `posthog-node` SDK is lazy-loaded when configured. Set `POSTHOG_PRO
 | --- | --- | --- |
 | `account_created` | none | Better Auth user-record creation |
 | `project_connected` | repositories | Successful project connection/save |
+| `model_connect` | source, step | Connecting a plan or key: started, connected or failed; never the key, address or account |
+| `computer_connected` | none | A computer paired for the first time |
 | `agent_created` | runtime, role | Persisted agent session |
 | `turn_started` | runtime, role | Persisted transition to running |
 | `turn_finished` | runtime, role, outcome, optional duration_ms | Persisted completion, failure, or cancellation |

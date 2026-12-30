@@ -1,0 +1,51 @@
+# What a person sees while a page loads, in real Chrome on a slowed computer:
+# nothing jumps or is drawn twice (scripts/first-paint) and the first load does
+# not grow past its budget (scripts/bundle-budget.json). No secrets.
+name: Page load
+
+on:
+  pull_request:
+    paths:
+      - "src/features/**"
+      - "src/routes/**"
+      - "src/components/**"
+      - "src/**/*.css"
+      - "scripts/first-paint/**"
+      - "scripts/bundle-budget.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/page-load.yml"
+  schedule:
+    - cron: "10 11 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: page-load-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  page-load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: YTIMESY_TARGET=cloudflare pnpm build
+      - name: The first load stays small
+        run: pnpm check:bundle
+      - name: Nothing jumps
+        if: always()
+        run: pnpm check:first-paint --shots "$RUNNER_TEMP/first-paint"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: first-paint
+          path: ${{ runner.temp }}/first-paint
+          if-no-files-found: ignore

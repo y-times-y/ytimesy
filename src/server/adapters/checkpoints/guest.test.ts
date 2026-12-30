@@ -192,3 +192,223 @@ it("leaves untracked regenerable folders out of the export and keeps every other
 		await rm(temp, { recursive: true, force: true });
 	}
 });
+
+/** GitHub, a machine image cloned from it, and a chat's machine made from that image. */
+async function project(temp: string) {
+	const git = (cwd: string, ...args: string[]) =>
+		exec("git", [
+			"-C",
+			cwd,
+			"-c",
+			"user.name=Test",
+			"-c",
+			"user.email=test@example.invalid",
+			...args,
+		]);
+	const github = join(temp, "github");
+	await mkdir(github);
+	await git(github, "init", "-q", "-b", "main");
+	await writeFile(join(github, ".gitignore"), ".env\nnode_modules\ndata\n");
+	await writeFile(join(github, "file.txt"), "base\n");
+	await git(github, "add", ".");
+	await git(github, "commit", "-qm", "base");
+	const machine = async (name: string) => {
+		const home = join(temp, name);
+		await mkdir(home);
+		await git(temp, "clone", "-q", github, join(home, "repo"));
+		await mkdir(join(home, "repo/node_modules/a"), { recursive: true });
+		await writeFile(join(home, "repo/node_modules/a/index.js"), "installed");
+		await writeFile(join(home, "repo/.env"), "FROM_THE_IMAGE");
+		return { home, repo: join(home, "repo") };
+	};
+	return { git, github, machine };
+}
+
+/** The saved work, moved to another machine's folder; without the whole history when `large`. */
+function movedTo(payload: string, repo: string, large = true) {
+	const data = JSON.parse(payload);
+	data.repositories[0].path = repo;
+	if (large) data.repositories[0].bundle = "";
+	return JSON.stringify(data);
+}
+
+async function inTemp(run: (temp: string) => Promise<void>) {
+	const temp = await mkdtemp(join(tmpdir(), "checkpoint-added-"));
+	try {
+		await run(temp);
+	} finally {
+		await rm(temp, { recursive: true, force: true });
+	}
+}
+
+it("a project too large to copy whole keeps the chat's commits, branches and edits", async () => {
+	await inTemp(async (temp) => {
+		const { git, machine } = await project(temp);
+		const old = await machine("old");
+		await git(old.repo, "update-ref", "refs/ytimesy/base", "HEAD");
+		await git(old.repo, "branch", "other");
+		await git(old.repo, "checkout", "-qb", "feature");
+		await writeFile(join(old.repo, "committed.txt"), "committed");
+		await git(old.repo, "add", ".");
+		await git(old.repo, "commit", "-qm", "work");
+		await writeFile(join(old.repo, "file.txt"), "staged\n");
+		await git(old.repo, "add", "file.txt");
+		await writeFile(join(old.repo, "file.txt"), "unstaged\n");
+		await writeFile(join(old.repo, "new.txt"), "new");
+		const payload = await exportGuestCheckpoint(
+			host,
+			[old.repo],
+			null,
+			join(temp, "e.json"),
+			{ baseBranches: { [old.repo]: "main" }, home: old.home },
+		);
+		expect(payload).not.toContain("FROM_THE_IMAGE");
+		const fresh = await machine("fresh");
+		await writeFile(join(fresh.repo, "stray.txt"), "not the chat's");
+		const restored = await restoreGuestCheckpoint(
+			host,
+			movedTo(payload, fresh.repo),
+			[fresh.repo],
+			null,
+			join(temp, "r.json"),
+			{ home: fresh.home },
+		);
+		expect(restored).toEqual({ complete: true });
+		const read = (name: string) => readFile(join(fresh.repo, name), "utf8");
+		expect(await read("committed.txt")).toBe("committed");
+		expect(await read("file.txt")).toBe("unstaged\n");
+		expect((await git(fresh.repo, "show", ":file.txt")).stdout).toBe(
+			"staged\n",
+		);
+		expect(await read("new.txt")).toBe("new");
+		// What the machine came with stays; what the chat never had goes.
+		expect(await read("node_modules/a/index.js")).toBe("installed");
+		await expect(read("stray.txt")).rejects.toThrow();
+		const refs = async (repo: string) =>
+			(
+				await git(
+					repo,
+					"for-each-ref",
+					"--format=%(refname) %(objectname)",
+					"refs/heads",
+					"refs/ytimesy",
+				)
+			).stdout;
+		expect(await refs(fresh.repo)).toBe(await refs(old.repo));
+		expect(
+			(await git(fresh.repo, "symbolic-ref", "--short", "HEAD")).stdout.trim(),
+		).toBe("feature");
+		expect((await git(fresh.repo, "status", "--porcelain")).stdout).toBe(
+			(await git(old.repo, "status", "--porcelain")).stdout,
+		);
+	});
+});
+
+it("says when the new machine is missing something the copy leaves out", async () => {
+	await inTemp(async (temp) => {
+		const { git, machine } = await project(temp);
+		const cases: [
+			string,
+			(m: { home: string; repo: string }) => Promise<void>,
+		][] = [
+			["env", (m) => writeFile(join(m.repo, ".env"), "CHANGED")],
+			[
+				"database",
+				async (m) => {
+					await mkdir(join(m.repo, "data"));
+					await writeFile(join(m.repo, "data/app.sqlite"), "rows");
+				},
+			],
+			["outside", (m) => writeFile(join(m.home, "notes.md"), "mine")],
+			[
+				"worktree",
+				async (m) => {
+					await git(
+						m.repo,
+						"worktree",
+						"add",
+						"-qb",
+						"helper",
+						join(m.home, ".helper"),
+					);
+				},
+			],
+		];
+		for (const [name, change] of cases) {
+			const old = await machine(`old-${name}`);
+			await change(old);
+			const payload = await exportGuestCheckpoint(
+				host,
+				[old.repo],
+				null,
+				join(temp, "e.json"),
+				{ baseBranches: { [old.repo]: "main" }, home: old.home },
+			);
+			const fresh = await machine(`fresh-${name}`);
+			expect(
+				await restoreGuestCheckpoint(
+					host,
+					movedTo(payload, fresh.repo),
+					[fresh.repo],
+					null,
+					join(temp, "r.json"),
+					{ home: fresh.home },
+				),
+				name,
+			).toEqual({ complete: false });
+		}
+	});
+});
+
+it("an image older than the work says so and is left as it was", async () => {
+	await inTemp(async (temp) => {
+		const { git, github, machine } = await project(temp);
+		const fresh = await machine("fresh");
+		await writeFile(join(github, "file.txt"), "newer\n");
+		await git(github, "commit", "-qam", "newer");
+		const old = await machine("old");
+		await writeFile(join(old.repo, "committed.txt"), "committed");
+		await git(old.repo, "add", ".");
+		await git(old.repo, "commit", "-qm", "work");
+		const payload = await exportGuestCheckpoint(
+			host,
+			[old.repo],
+			null,
+			join(temp, "e.json"),
+			{ baseBranches: { [old.repo]: "main" } },
+		);
+		const before = (await git(fresh.repo, "rev-parse", "HEAD")).stdout;
+		const exitCodes = {
+			...host,
+			exec: async (command: string) => {
+				try {
+					return { ...(await exec("bash", ["-c", command])), exitCode: 0 };
+				} catch (error) {
+					const failed = error as { code: number; stdout: string };
+					return { exitCode: failed.code, stdout: failed.stdout, stderr: "" };
+				}
+			},
+		};
+		await expect(
+			restoreGuestCheckpoint(
+				exitCodes,
+				movedTo(payload, fresh.repo),
+				[fresh.repo],
+				null,
+				join(temp, "r.json"),
+			),
+		).rejects.toThrow("older than the saved work");
+		expect((await git(fresh.repo, "rev-parse", "HEAD")).stdout).toBe(before);
+		// A small project's copy also holds its whole history: that is used.
+		await restoreGuestCheckpoint(
+			exitCodes,
+			movedTo(payload, fresh.repo, false),
+			[fresh.repo],
+			null,
+			join(temp, "r.json"),
+		);
+		expect(await readFile(join(fresh.repo, "file.txt"), "utf8")).toBe(
+			"newer\n",
+		);
+	});
+});

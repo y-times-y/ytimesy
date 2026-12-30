@@ -1,6 +1,6 @@
 import { jsonSchema, type ModelMessage, type ToolSet, tool } from "ai";
 import { isUserRequestMessage } from "#/domain/api-conversation";
-import { attachedMemory, withMemoryParts } from "#/domain/memory-repo";
+import { attachedMemory, withRecalled } from "#/domain/memory-repo";
 import {
 	type PeerInboxRow,
 	planPeerInjection,
@@ -795,15 +795,10 @@ export async function boxTurnMemory(
 		memoryParts: (messages, items, workspace) =>
 			quiet(parts(messages, items, workspace), null),
 		attach: async (messages, items, workspace) => {
-			const found = await quiet(parts(messages, items, workspace), null);
-			if (!found) return { messages, recall: null };
-			if (!found.parts.length) return { messages, recall: found.recall };
-			const next = [...messages];
-			next[found.at] = withMemoryParts(
-				messages[found.at] as { role: "user"; content: string },
-				[...found.parts],
-			) as ModelMessage;
-			return { messages: next, recall: found.recall };
+			return withRecalled(
+				messages,
+				await quiet(parts(messages, items, workspace), null),
+			);
 		},
 		recordSaved: async (items, turnId) => {
 			let user = items.length - 1;

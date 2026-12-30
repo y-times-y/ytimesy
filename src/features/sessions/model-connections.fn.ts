@@ -5,6 +5,7 @@ import { z } from "zod";
 import { modelProvider } from "#/domain/model-connection";
 import { modelConnectionProblem } from "#/domain/model-connection-problem";
 import { browseModels } from "#/server/adapters/browse-models";
+import { noteConnectStep } from "#/server/adapters/connect-steps";
 import {
 	listModelConnections,
 	removeModelConnection,
@@ -47,9 +48,13 @@ export const saveModelConnectionFn = createServerFn({ method: "POST" })
 		const request = getRequest();
 		requireSameOrigin(request);
 		const user = await requireUser(request.headers);
+		const source =
+			data.provider === "compatible" ? "custom_endpoint" : "api_key";
 		try {
 			await Effect.runPromise(connectApiModels(user.id, data));
+			noteConnectStep(user.id, source, "connected");
 		} catch (error) {
+			noteConnectStep(user.id, source, "failed");
 			throw new Error(
 				modelConnectionProblem(error) ??
 					"Could not connect. Check the address and the API key.",

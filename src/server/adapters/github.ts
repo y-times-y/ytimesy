@@ -223,10 +223,19 @@ export async function createAuthorizedRepository(
 				repository_id: created.data.id,
 			});
 		} catch {
-			throw new Response(
-				`Created ${created.data.full_name}, but GitHub did not grant ytimesy access to it. Add it under Manage GitHub access, then add the repository.`,
-				{ status: 409 },
-			);
+			// GitHub grants an app the repositories it creates by itself, and may
+			// then refuse this grant: only a repository it cannot reach is a failure.
+			const reachable = await github
+				.paginate(github.apps.listInstallationReposForAuthenticatedUser, {
+					installation_id: installation.id,
+					per_page: 100,
+				})
+				.catch(() => []);
+			if (!reachable.some((row) => row.id === created.data.id))
+				throw new Response(
+					`Created ${created.data.full_name}, but GitHub did not grant ytimesy access to it. Add it under Manage GitHub access, then add the repository.`,
+					{ status: 409 },
+				);
 		}
 	return {
 		installationId: installation.id,
@@ -246,8 +255,11 @@ export const REPOSITORY_CREATION_DENIED =
  * the Administration permission, which creating a repository with the app's
  * user token needs (POST /user/repos). Without it GitHub answers 403.
  */
-export async function githubRepositoryCreation(token: string) {
+export async function githubRepositoryCreation(
+	token: string,
+): Promise<{ owner: string; canCreate: boolean; approveUrl?: string }> {
 	const github = githubClient(token);
+	const slug = serverConfig().GITHUB_APP_SLUG;
 	const [user, installations] = await Promise.all([
 		github.users.getAuthenticated(),
 		github.paginate(github.apps.listInstallationsForAuthenticatedUser, {
@@ -255,17 +267,28 @@ export async function githubRepositoryCreation(token: string) {
 		}),
 	]);
 	const owner = user.data.login;
-	const installed = installations.some(
+	const own = installations.find(
 		(row) =>
 			!row.suspended_at &&
-			row.app_slug === serverConfig().GITHUB_APP_SLUG &&
+			row.app_slug === slug &&
 			row.permissions.contents === "write" &&
-			row.permissions.administration === "write" &&
 			row.account !== null &&
 			"login" in row.account &&
 			row.account.login.toLowerCase() === owner.toLowerCase(),
 	);
-	return { owner, canCreate: installed };
+	if (own?.permissions.administration === "write")
+		return { owner, canCreate: true };
+	// The app may ask for the permission while this account has not agreed to
+	// it yet: GitHub shows that request on the installation's own page.
+	const app = await github.apps.getBySlug({ app_slug: slug }).catch(() => null);
+	if (app?.data?.permissions.administration !== "write")
+		return { owner, canCreate: false };
+	return {
+		owner,
+		canCreate: false,
+		approveUrl:
+			own?.html_url ?? `https://github.com/apps/${slug}/installations/new`,
+	};
 }
 
 /**

@@ -86,7 +86,8 @@ export async function freshDatabase(root: string, name = "rehearsal") {
 	return url;
 }
 
-async function applyMigrations(url: string, directory: string) {
+/** Every committed migration in order, as scripts/db-migrate.ts applies them; how many. */
+export async function applyMigrations(url: string, directory: string) {
 	const client = new pg.Client({ connectionString: url });
 	await client.connect();
 	try {
@@ -94,9 +95,10 @@ async function applyMigrations(url: string, directory: string) {
 		await client.query(
 			"create table if not exists supabase_migrations.schema_migrations (version text primary key, statements text[], name text)",
 		);
-		for (const file of readdirSync(directory)
+		const files = readdirSync(directory)
 			.filter((entry) => /^\d{14}_.+\.sql$/.test(entry))
-			.sort()) {
+			.sort();
+		for (const file of files) {
 			const sql = readFileSync(join(directory, file), "utf8");
 			// `-- migrate:no-transaction` (CREATE INDEX CONCURRENTLY): statement by statement.
 			const plan = migrationPlan(sql);
@@ -126,6 +128,7 @@ async function applyMigrations(url: string, directory: string) {
 				throw new Error(`${file} failed: ${(error as Error).message}`);
 			}
 		}
+		return files.length;
 	} finally {
 		await client.end();
 	}

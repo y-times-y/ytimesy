@@ -247,6 +247,7 @@ export async function predictFreestyleSkippedFor(
 	userId: string,
 	size?: MachineSizeId,
 	env: PlacementSettings = process.env,
+	exact = false,
 ) {
 	const context = ec2PlacementContext(env);
 	if (!context) return false;
@@ -258,5 +259,6 @@ export async function predictFreestyleSkippedFor(
 		userId,
 		ec2: { ...context.settings, ...ec2WorkspacesAllowedFor(env, userId) },
 		reads: context.reads,
+		exact,
 	});
 }

@@ -15,6 +15,7 @@ import {
 	GUEST_METADATA_BLOCK_SCRIPT,
 	guestMetadataBlockCommand,
 } from "./guest-network-guard";
+import { guestWakePolicyScript } from "./guest-wake-policy";
 
 let dir: string;
 beforeEach(() => {
@@ -62,6 +63,6 @@ it("tries again next turn when systemd did not take it", () => {
 it("goes out with every turn's root block, after it, so a refused block still fails", () => {
 	const sent = /printf %s (\S+) \|/.exec(guestMetadataBlockCommand())?.[1];
 	expect(Buffer.from(sent ?? "", "base64").toString()).toBe(
-		`${GUEST_METADATA_BLOCK_SCRIPT}\n${guestMemoryPolicyScript()}`,
+		`${GUEST_METADATA_BLOCK_SCRIPT}\n${guestMemoryPolicyScript()}\n{\n${guestWakePolicyScript()}\n} </dev/null >/dev/null 2>&1 &`,
 	);
 });

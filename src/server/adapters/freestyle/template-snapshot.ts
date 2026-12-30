@@ -1,5 +1,6 @@
 import type { Vm } from "freestyle";
 import { FreestyleApiError } from "freestyle";
+import { guestWakePolicyScript } from "#/domain/guest-wake-policy";
 import {
 	DESKTOP_WALLPAPER_B64_PATH,
 	desktopWallpaperBase64,
@@ -48,6 +49,14 @@ export async function prepareTemplateSnapshot(
 ): Promise<{ readonly skipped: readonly Step[] }> {
 	const skipped: Step[] = [];
 	await Promise.all([
+		// Every copy wakes with its clock jumped ahead by the snapshot's age.
+		vm
+			.exec({ command: wakePolicyCommand(), timeoutMs: 15_000 })
+			.catch((cause) => {
+				console.warn("Template's wake policy was not set.", {
+					message: messageOf(cause),
+				});
+			}),
 		preparation.storageMiB
 			? growTemplateDisk(vm, preparation.storageMiB).catch((cause) => {
 					skipped.push("storage");
@@ -69,6 +78,11 @@ export async function prepareTemplateSnapshot(
 			: undefined,
 	]);
 	return { skipped };
+}
+
+/** As root from the builder's user (passwordless sudo). */
+function wakePolicyCommand() {
+	return `sudo -n bash -c "$(printf %s ${Buffer.from(guestWakePolicyScript(), "utf8").toString("base64")} | base64 -d)"`;
 }
 
 async function growTemplateDisk(

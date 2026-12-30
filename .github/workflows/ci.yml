@@ -36,6 +36,11 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # What the machines have and the tests call; the runner has neither.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.15
+      - run: sudo apt-get install -y --no-install-recommends ripgrep
       # The benchmark harness's two slow files run in their own job (below).
       - name: Tests (shard ${{ matrix.shard }} of 6)
         run: |
@@ -79,8 +84,6 @@ jobs:
       - if: steps.touched.outputs.run == 'true'
         run: pnpm exec vitest run tests/harbor-v2-trial.test.ts tests/evaluation-coordination.test.ts
   # Lint, types and the packed CLI in one job (one runner slot, one install).
-  # main has type errors today, so the types step reports and does not block.
-  # Make it blocking (drop continue-on-error) once `pnpm typecheck` passes on main.
   static:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -101,9 +104,8 @@ jobs:
       # What `npx ytimesy` would install, built from this commit.
       - name: The packed CLI installs and runs
         run: bash scripts/cli-pack-smoke.sh
-      # Report only: the errors show in the log and as annotations, the job stays green.
-      - name: Types (report only)
-        continue-on-error: true
+      # Fails on a type error tests/known-type-errors.txt does not list.
+      - name: Types
         run: pnpm typecheck
   check:
     needs: [tests, static]
@@ -128,12 +130,17 @@ jobs:
         with:
           pattern: vitest-*
           merge-multiple: true
-      # main also has failing test files (tests/known-failing.txt). The ratchet
-      # fails on any other failing file; fix a listed file, then delete its line.
+      # main also has failing tests (tests/known-failing.txt). The ratchet
+      # fails on any other failing test; fix a listed one, then delete its line.
       - name: Tests
         run: |
           node --import tsx scripts/merge-vitest-reports.ts vitest.json vitest-*.json
           if ! node --import tsx scripts/test-ratchet.ts vitest.json tests/known-failing.txt new-failures.txt; then
             echo "Running the new failures once more to tell a flaky file from a broken one"
-            pnpm exec vitest run $(cat new-failures.txt)
+            pnpm exec vitest run --reporter=default --reporter=json --outputFile.json=vitest-again.json $(cat new-failures.txt) || true
+            node --import tsx scripts/test-ratchet.ts vitest-again.json tests/known-failing.txt
+            # It passed this time: say so on the run's page, so it gets fixed.
+            while read -r file; do
+              echo "::warning file=$file::Failed once, then passed on its own. The reason is in this step's log."
+            done < new-failures.txt
           fi

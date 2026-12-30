@@ -166,6 +166,11 @@ import {
 } from "#/domain/projects";
 import { type PushCardState, pushResultNotice } from "#/domain/push-approval";
 import {
+	CONTINUE_WAIT_MS,
+	continueOnStep,
+	type PlanModel,
+} from "#/domain/rejected-key";
+import {
 	draftWithReturned,
 	type ReturnedMessage,
 	returnedMessages,
@@ -229,6 +234,7 @@ import {
 	Y_SQUARED_CLAUDE_CODE_NOTE,
 } from "#/domain/y-squared";
 import { captureAnalytics } from "#/features/analytics/client";
+import { noteFirstStep } from "#/features/analytics/first-steps";
 import { noteSendStopped } from "#/features/analytics/send-stopped";
 import { startInteraction } from "#/features/analytics/web-vitals";
 import {
@@ -347,6 +353,7 @@ import {
 	pushApprovedChangeFn,
 	settleLocalPushFn,
 } from "./push-approval.fn";
+import { rejectedKeyWayOn, useRejectedKey } from "./rejected-key";
 import { SendBlockStep } from "./send-block-step";
 import { SessionControls } from "./session-controls";
 import {
@@ -387,6 +394,9 @@ const DRAFT_SAVE_DELAY_MS = 300;
 export type ComposerSendResult = "sent" | "unsent" | "unsentElsewhere";
 
 const NO_MENTION_THREADS: readonly MentionThread[] = [];
+
+/** What a chat that stopped is asked when its person presses Continue or Try again. */
+const CONTINUE_TEXT = "Continue where you left off.";
 
 export function SessionLauncher({
 	session,
@@ -468,7 +478,11 @@ export function SessionLauncher({
 	/** The project's setup runs in the background: the empty composer says so. */
 	setupPlaceholder?: string | null;
 	/** Opens Settings at a section: the fix a blocked send points to. */
-	onOpenSettings?: (section: SettingsSection) => void;
+	onOpenSettings?: (
+		section: SettingsSection,
+		/** Opens that API key's Replace form there. */
+		replaceKeyId?: string,
+	) => void;
 	/**
 	 * A sent message waiting for the project's setup: drawn after the
 	 * transcript, with the message itself unless the transcript has it.
@@ -2054,6 +2068,43 @@ export function SessionLauncher({
 		heldEnter.current = null;
 		if (step === "send") sendTextLatest.current(held.text.trim());
 	}, [draft, modelId, draftKey, sendBlocked]);
+	// The person's own key was refused: the failure's row offers a new key, or a
+	// plan. Going on with a plan changes the composer's model first (the next
+	// messages run on it too), then sends once the composer holds it.
+	const rejectedKey = useRejectedKey({
+		items: session.items,
+		chatModelId: modelPlaces.chatIsLocal ? null : session.listedModelId,
+		codexModels: codexCatalog.models,
+		lastUsed: [lastModelByHarness.api, lastModelByHarness.codex],
+		noMachine: branchless,
+	});
+	const [continueOn, setContinueOn] = useState<
+		(PlanModel & { chat: string | null; at: number }) | null
+	>(null);
+	useEffect(() => {
+		if (!continueOn) return;
+		const step = continueOnStep(continueOn, {
+			chat: session.agentSessionId,
+			harnessId,
+			modelId,
+			blocked: sendBlocked,
+			at: Date.now(),
+		});
+		if (step === "wait") {
+			// Never held for good: the buttons come back, and the composer says what blocks it.
+			const timer = setTimeout(() => setContinueOn(null), CONTINUE_WAIT_MS);
+			return () => clearTimeout(timer);
+		}
+		setContinueOn(null);
+		if (step === "send") sendTextLatest.current(CONTINUE_TEXT);
+	}, [continueOn, session.agentSessionId, harnessId, modelId, sendBlocked]);
+	function continueOnPlan(next: PlanModel) {
+		pickHarness.current = next.harnessId;
+		if (harnessId !== next.harnessId) onHarnessIdChange(next.harnessId);
+		chooseModel(next.modelId, next.harnessId);
+		writeComposerChoice({ harnessId: next.harnessId, modelId: next.modelId });
+		setContinueOn({ ...next, chat: session.agentSessionId, at: Date.now() });
+	}
 	function openSendBlockFix(block: ComposerSendBlock) {
 		if (block.action === "model_picker")
 			document.getElementById(MODEL_PICKER_ID)?.click();
@@ -3122,7 +3173,19 @@ export function SessionLauncher({
 					tasks={childTasks}
 					helperLines={helperLines}
 					memoryActions={memoryActions}
-					onContinue={() => sendText("Continue where you left off.")}
+					onContinue={() => sendText(CONTINUE_TEXT)}
+					wayOn={
+						rejectedKey && turnStatus !== "running"
+							? rejectedKeyWayOn(rejectedKey, {
+									disabled: busy || continueOn !== null,
+									onReplace: onOpenSettings
+										? () => onOpenSettings("agents", rejectedKey.connectionId)
+										: undefined,
+									onRetry: () => sendText(CONTINUE_TEXT),
+									onContinue: continueOnPlan,
+								})
+							: null
+					}
 					items={timelineItems}
 					turnStatus={turnStatus}
 					connection={localConnection(localChats, modelPlaces.chatIsLocal)}
@@ -3556,6 +3619,7 @@ export function SessionLauncher({
 							suggestion={suggestion}
 							onAcceptSuggestion={acceptSuggestion}
 							onChange={(value) => {
+								if (value.trim()) noteFirstStep("typed");
 								// Typing dismisses the suggestion for good.
 								if (value && offeredSuggestion)
 									setDismissedSuggestion(suggestionKey);

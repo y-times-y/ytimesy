@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { appGithubHandBack, appGithubState } from "#/domain/github-connection-callback";
 import { redirectSystemPath } from "@/app/+native-intent";
 import type { Project } from "@/lib/chats";
-import { askedState, githubCode, newRepositories, repositoryName } from "@/lib/setup";
+import { askedState, githubCode, madeMeanwhile, newRepositories, newRepositoryUrl, repositoryName } from "@/lib/setup";
 
 const state = appGithubState("s".repeat(43));
 const other = appGithubState("o".repeat(43));
@@ -48,5 +48,12 @@ describe("choosing what to work on", () => {
 		expect(repositoryName(" My new app ")).toBe("My-new-app");
 		expect(repositoryName("  ")).toBeNull();
 		expect(repositoryName("café")).toBeNull();
+	});
+	it("finds the repository just made on GitHub, never one that was there", () => {
+		const made = repository(9, "me/My-App");
+		expect(newRepositoryUrl("my-app")).toBe("https://github.com/new?visibility=private&name=my-app");
+		expect(madeMeanwhile(all, [...all, made], "my-app")).toBe(made);
+		expect(madeMeanwhile(all, all, "web")).toBeNull();
+		expect(madeMeanwhile(all, [...all, repository(10, "me/not-my-app")], "my-app")).toBeNull();
 	});
 });

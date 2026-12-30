@@ -3,9 +3,9 @@ import { isClaudeCodeRoute } from "#/domain/claude-code-route";
 import { isLocalServer } from "#/domain/local-model-server";
 import { parseLocalRouteId } from "#/domain/local-route";
 import { parseModelRouteId } from "#/domain/model-connection";
+import icons from "#/domain/model-provider-icons.json";
 import { ClaudeMark } from "./claude-mark";
 import { GrokMark } from "./grok-mark";
-import icons from "./model-provider-icons.json";
 import { XaiMark } from "./xai-mark";
 
 /**

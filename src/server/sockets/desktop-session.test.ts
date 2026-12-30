@@ -54,7 +54,7 @@ it("tells the viewer the desktop is still starting instead of the runtime's abor
 		new Error("The operation was aborted"),
 	])
 		expect(desktopFailureMessage(cause)).toBe(
-			"The desktop is still starting. Reconnect in a moment.",
+			"The desktop is starting. Reconnect in a moment.",
 		);
 });
 

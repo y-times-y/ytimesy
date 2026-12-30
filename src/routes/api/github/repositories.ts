@@ -28,9 +28,7 @@ export const Route = createFileRoute("/api/github/repositories")({
 					const [repositories, creation] = await Promise.all([
 						listAuthorizedRepositories(token),
 						// The picker's "New repo" is honest about GitHub refusing it.
-						githubRepositoryCreation(token).catch(() => ({
-							canCreate: false,
-						})),
+						githubRepositoryCreation(token).catch(() => null),
 					]);
 					// Once per user per day: the picker reloads this list often.
 					const now = new Date();
@@ -43,7 +41,9 @@ export const Route = createFileRoute("/api/github/repositories")({
 					return {
 						repositories,
 						installationUrl: `https://github.com/apps/${serverConfig().GITHUB_APP_SLUG}/installations/new`,
-						canCreateRepository: creation.canCreate,
+						canCreateRepository: creation?.canCreate ?? false,
+						/** Where the person lets ytimesy create repositories, when that is all it takes. */
+						approveCreationUrl: creation?.approveUrl,
 					};
 				}),
 			POST: ({ request }) =>

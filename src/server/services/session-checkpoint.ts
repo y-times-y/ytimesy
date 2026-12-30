@@ -3,6 +3,7 @@ import { failureCause } from "#/domain/api-turn-failure";
 import {
 	checkpointForProvider,
 	checkpointRepositoryPaths,
+	providerHome,
 } from "#/domain/checkpoint-paths";
 import { WorkspaceId } from "#/domain/ids";
 import {
@@ -19,6 +20,7 @@ import {
 import { otherRunningTurnOnMachine } from "../adapters/api-turns";
 import { markMachineReleased } from "../adapters/archive";
 import {
+	CheckpointBaseMissing,
 	exportGuestCheckpoint,
 	restoreGuestCheckpoint,
 } from "../adapters/checkpoints/guest";
@@ -36,15 +38,19 @@ import {
 	removeCheckpoint,
 	uploadCheckpoint,
 } from "../adapters/checkpoints/storage";
+import { receiveBrokeredRepository } from "../adapters/github/git-broker";
 import { projectForOwner } from "../adapters/projects";
 import { machinesForAgentSession } from "./session-workspace-machines";
 import { pauseVmAtWorkEnd } from "./thinking-pause";
 import type { WorkspaceMachines } from "./workspace-machines";
 
-/** Freestyle says the machine no longer exists. */
+/** The machine's provider says it no longer exists. */
 export function machineGone(error: unknown) {
 	const text = String(failureCause(error) ?? "");
-	return /404/.test(text) && /not found: vm /i.test(text);
+	return (
+		(/404/.test(text) && /not found: vm /i.test(text)) ||
+		/EC2 workspace not found/.test(text)
+	);
 }
 
 function host(machines: WorkspaceMachines, id: string) {
@@ -165,10 +171,23 @@ async function captureSessionCheckpointStages(
 			paths,
 			null,
 			transfer,
+			{
+				baseBranches: Object.fromEntries(
+					repositoriesForProject(project).flatMap((repository, index) => {
+						const path = paths[index];
+						return path ? [[path, repository.branch]] : [];
+					}),
+				),
+				...((session.machineProvider ?? DEFAULT_MACHINE_PROVIDER) ===
+				"freestyle"
+					? { home: providerHome("freestyle") }
+					: {}),
+			},
 		);
 		const workspaceSha256 = createHash("sha256")
 			.update(workspace)
 			.digest("hex");
+		const runSeconds = await selected.runSeconds?.(vm).catch(() => null);
 		// Only legacy checkpoints carry runner state worth retaining, so only they
 		// are downloaded; the workspace comparison uses the stored hash.
 		const native = previous?.runner_id
@@ -200,7 +219,7 @@ async function captureSessionCheckpointStages(
 			return;
 		}
 		progress.stage = "upload";
-		const payload = JSON.stringify({ workspace, native });
+		const payload = JSON.stringify({ workspace, native, runSeconds });
 		// The guest's payload can be 20 MB; only its wrapped copy is needed from here.
 		workspace = null;
 		const path = await uploadCheckpoint(
@@ -259,35 +278,114 @@ export async function restoreSessionWorkspace(
 		project.fullName,
 		target,
 	);
-	await restoreGuestCheckpoint(
-		host(machines, newId),
-		checkpointForProvider(
-			payload.workspace,
-			repositories,
-			project.fullName,
-			target,
-		),
-		paths,
-		null,
-		`/tmp/ytimesy-restore-${randomUUID()}`,
-	);
+	const guest = host(machines, newId);
+	const restore = () =>
+		restoreGuestCheckpoint(
+			guest,
+			checkpointForProvider(
+				payload.workspace,
+				repositories,
+				project.fullName,
+				target,
+			),
+			paths,
+			null,
+			`/tmp/ytimesy-restore-${randomUUID()}`,
+			target === "freestyle" ? { home: providerHome(target) } : {},
+		);
+	const restored = await restore().catch(async (error: unknown) => {
+		if (!(error instanceof CheckpointBaseMissing)) throw error;
+		// The project's image is older than the work: bring its checkouts up to
+		// GitHub's branch once, then try again.
+		for (const [index, repo] of repositories.entries()) {
+			const [owner = "", name = ""] = repo.fullName.split("/");
+			if (repo.installationId === null || repo.installationId === undefined)
+				throw error;
+			await receiveBrokeredRepository(guest, {
+				owner,
+				name,
+				branch: repo.branch,
+				installationId: repo.installationId,
+				userId,
+				projectId: project.id,
+				destination: paths[index] ?? "",
+				mode: "update",
+			});
+		}
+		return restore();
+	});
 	for (const [index, repo] of repositories.entries()) {
 		const result = await machines.exec(
 			WorkspaceId(newId),
-			`git -C ${posixShellQuoted(paths[index] ?? "")} remote add origin ${posixShellQuoted(`https://github.com/${repo.fullName}.git`)}`,
+			originCommand(paths[index] ?? "", repo.fullName),
 			15_000,
 		);
 		if (result.exitCode !== 0)
 			throw new Error("Could not restore the repository remote.");
 	}
+	return restored;
+}
+
+/** The idle time after which a machine pauses, and a little: it ran no longer than that for the copy itself. */
+const RUN_AFTER_COPY_SECONDS = 70;
+
+/**
+ * The chat's saved work, when it is everything on the chat's machine: the copy
+ * is of this machine, which has not been used since (any use, a person typing
+ * in its terminal included, keeps it running past its idle time). Null when it
+ * cannot be told.
+ */
+export async function currentSavedWork(
+	machines: WorkspaceMachines,
+	userId: string,
+	sessionId: string,
+	vm: string,
+): Promise<((newMachine: string) => Promise<boolean>) | null> {
+	const [checkpoint, ran] = await Promise.all([
+		checkpointForSession(userId, sessionId),
+		machines.runSeconds?.(WorkspaceId(vm)) ?? null,
+	]);
+	if (!checkpoint || checkpoint.executor_id !== vm || ran === null) return null;
+	const { runSeconds } = JSON.parse(
+		await downloadCheckpoint(userId, sessionId, checkpoint.object_path),
+	) as { runSeconds?: number | null };
+	if (
+		typeof runSeconds !== "number" ||
+		ran - runSeconds > RUN_AFTER_COPY_SECONDS
+	)
+		return null;
+	return async (newMachine) =>
+		(await restoreSessionWorkspace(machines, userId, sessionId, newMachine))
+			.complete;
+}
+
+/** A checkout the machine came with has its remote; a rebuilt one has none. */
+function originCommand(path: string, fullName: string) {
+	const git = `git -C ${posixShellQuoted(path)} remote`;
+	const url = posixShellQuoted(`https://github.com/${fullName}.git`);
+	return `${git} set-url origin ${url} 2>/dev/null || ${git} add origin ${url}`;
 }
 
 /** A capture that outlives this is given up on (its VM and upload are the wait). */
 export const CHECKPOINT_RUN_LIMIT_MS = 5 * 60_000;
 /** Captures running at once across the whole fleet (each holds a VM awake). */
-export const CHECKPOINT_MAX_ACTIVE_RUNS = 3;
+export const CHECKPOINT_MAX_ACTIVE_RUNS = 6;
 /** Captures one cron tick starts, so a backlog drains over ticks, not in one. */
-export const CHECKPOINT_STARTS_PER_TICK = 2;
+export const CHECKPOINT_STARTS_PER_TICK = 6;
+
+/**
+ * Newest and longest-waiting in turn. The list comes newest first, so while
+ * chats finish faster than they are saved the older ones were never reached.
+ */
+export function checkpointOrder<T>(newestFirst: readonly T[]): T[] {
+	const half = Math.ceil(newestFirst.length / 2);
+	const oldest = newestFirst.slice(half).reverse();
+	return newestFirst
+		.slice(0, half)
+		.flatMap((session, index) =>
+			index < oldest.length ? [session, oldest[index] as T] : [session],
+		);
+}
 /** Sessions one tick looks at while finding that many free ones. */
 const CHECKPOINT_CANDIDATES_PER_TICK = 8;
 

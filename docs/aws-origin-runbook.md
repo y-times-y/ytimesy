@@ -93,6 +93,7 @@ timer, or raise the pointer after the first reports healthy).
 |---|---|---|
 | Bad release | automatic on the instance (health check); or `publish-origin.ts --rollback` | under 2 min |
 | Boxes off the origin | remove `YTIMESY_ORIGIN_URLS` from the edge Worker's env and deploy; boxes use `edge.ytimesy.com` again at their next register. Nothing else changes | one Worker deploy |
+| Boxes waiting for work off the origin | set `YTIMESY_CLAIM_ORIGIN_URLS=off` for the deploy; heartbeats stay on the Worker, so every box hears it within 20 s. A box also goes back by itself when a claim there fails | one deploy |
 | Web off the origin | the app host's DNS back to the Worker (cutover step 5, reversed) | minutes |
 | Whole origin | do both lines above, leave the instance running, then investigate. Do not delete the stack: every resource is protected | |
 

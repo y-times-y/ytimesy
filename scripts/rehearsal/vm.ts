@@ -14,6 +14,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { WorkspaceId } from "../../src/domain/ids";
+import { WorkspaceProvisionError } from "../../src/server/services/errors";
 import type {
 	CommandOutput,
 	WorkspaceMachines,
@@ -30,6 +31,37 @@ RUN usermod -aG docker ubuntu && echo 'ubuntu ALL=(ALL) NOPASSWD:ALL' > /etc/sud
  && printf '#!/bin/sh\\nexit 0\\n' > /usr/local/bin/systemctl \\
  && chmod +x /usr/local/bin/systemctl
 `;
+
+/**
+ * What goes wrong with a scenario's machine, as production has seen it:
+ * - slow-wake: it answers its first start only after SLOW_WAKE_MS;
+ * - refused-start: the provider has no room for it twice, then does;
+ * - dies-mid-turn: it is gone when a command marked DIES_AT arrives, and
+ *   comes back when it is started again.
+ */
+export type MachineTrouble = "slow-wake" | "refused-start" | "dies-mid-turn";
+export const SLOW_WAKE_MS = 25_000;
+export const REFUSED_STARTS = 2;
+export const DIES_AT = "rehearsal-machine-dies-here";
+
+/** Whether a guest command holds `text`, as it is or under base64 (an agent's bash is encoded inside an encoded script). */
+export function carriesText(
+	command: string,
+	text: string,
+	layers = 3,
+): boolean {
+	return (
+		command.includes(text) ||
+		(layers > 0 &&
+			(command.match(/[A-Za-z0-9+/]{24,}={0,2}/g) ?? []).some((word) =>
+				carriesText(
+					Buffer.from(word, "base64").toString("utf8"),
+					text,
+					layers - 1,
+				),
+			))
+	);
+}
 
 type Run = { code: number; stdout: string; stderr: string };
 
@@ -113,6 +145,11 @@ export class RehearsalVms {
 		exitCode: number;
 		ms: number;
 	}[] = [];
+	/** The trouble a machine is in for, and how often it struck. */
+	readonly troubles = new Map<
+		string,
+		{ kind: MachineTrouble; struck: number }
+	>();
 	private forkCount = 0;
 	constructor(readonly prefix: string) {}
 
@@ -256,6 +293,31 @@ if [ -f /tb/workdir ]; then sudo -u ubuntu git -C "$(cat /tb/workdir)" update-in
 		for (const name of this.created) await this.destroy(name);
 	}
 
+	/** The machine's trouble at a start: waits, refuses, or boots it again. */
+	private async startThroughTrouble(vm: string) {
+		const trouble = this.troubles.get(vm);
+		if (trouble?.kind === "slow-wake" && !trouble.struck) {
+			trouble.struck++;
+			await delay(SLOW_WAKE_MS);
+		}
+		if (trouble?.kind === "refused-start" && trouble.struck < REFUSED_STARTS) {
+			trouble.struck++;
+			throw new WorkspaceProvisionError({
+				operation: "create",
+				message: "The workspace could not be started.",
+				detail: "FreestyleApiError 503 INFRASTRUCTURE_OVERLOADED",
+			});
+		}
+		if (trouble?.kind === "dies-mid-turn" && trouble.struck) {
+			await dockerOk(["start", vm]);
+			for (let attempt = 0; attempt < 60; attempt++) {
+				if (!(await docker(["exec", vm, "docker", "info"])).code) break;
+				await delay(500);
+			}
+			await this.restartTaskContainer(vm);
+		}
+	}
+
 	/** WorkspaceMachines over these containers. */
 	machines(): WorkspaceMachines {
 		const exec = async (
@@ -264,6 +326,15 @@ if [ -f /tb/workdir ]; then sudo -u ubuntu git -C "$(cat /tb/workdir)" update-in
 			timeoutMs = 120_000,
 		): Promise<CommandOutput> => {
 			const started = Date.now();
+			const trouble = this.troubles.get(vm);
+			if (
+				trouble?.kind === "dies-mid-turn" &&
+				!trouble.struck &&
+				carriesText(command, DIES_AT)
+			) {
+				trouble.struck++;
+				await dockerOk(["kill", vm]);
+			}
 			const result = await vmExec(
 				[
 					"exec",
@@ -290,6 +361,9 @@ if [ -f /tb/workdir ]; then sudo -u ubuntu git -C "$(cat /tb/workdir)" update-in
 				console.log(
 					`  [exec ${vm}] exit ${result.code}: ${command.slice(0, 300).replaceAll("\n", "; ")} => ${(result.stdout + result.stderr).slice(0, 300).replaceAll("\n", "; ")}`,
 				);
+			// The provider answers for a machine that is down; docker says so.
+			if (trouble && /is not running/.test(result.stderr))
+				throw new Error("Internal server error");
 			this.log.push({
 				vm,
 				command,
@@ -338,6 +412,7 @@ if [ -f /tb/workdir ]; then sudo -u ubuntu git -C "$(cat /tb/workdir)" update-in
 			},
 			destroy: async (vm) => this.destroy(vm),
 			ensureRunning: async (vm) => {
+				await this.startThroughTrouble(vm);
 				const state = await docker(["inspect", "-f", "{{.State.Running}}", vm]);
 				if (state.stdout.trim() !== "true")
 					throw new Error(`Rehearsal VM ${vm} is not running.`);

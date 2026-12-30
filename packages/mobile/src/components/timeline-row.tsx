@@ -23,6 +23,7 @@ import {
 } from "lucide-react-native";
 import { memo, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
+import { pendingPlanId } from "#/domain/agent-plan";
 import { chatEvent } from "#/domain/chat-event";
 import { pushApprovalOutcome } from "#/domain/push-approval";
 import {
@@ -111,7 +112,7 @@ function Item({
 						Plan
 					</Txt>
 					<Markdown text={item.text} />
-					{isLast ? (
+					{pendingPlanId(items) === item.id ? (
 						<Button
 							onPress={() =>
 								chat.send("Approved. Go ahead with the plan.", {
@@ -136,6 +137,8 @@ function Item({
 			const names = requestedSecrets(item)
 				.map(({ name }) => name)
 				.join(", ");
+			if (outcome === "pending" && chat.place())
+				return <Line text={`Add ${names} in ytimesy on your computer.`} />;
 			return outcome === "pending" ? (
 				<SecretsCard
 					answer={chat.send}
@@ -154,6 +157,10 @@ function Item({
 			);
 		}
 		case "pushApproval":
+			if (chat.place())
+				return pushApprovalOutcome(items, item.id).answer === "pending" ? (
+					<Line text="Waiting to push. Answer in ytimesy on your computer." />
+				) : null;
 			return sessionId ? (
 				<PushCardFor chat={chat} item={item} sessionId={sessionId} />
 			) : null;
@@ -171,7 +178,19 @@ function Item({
 				</View>
 			);
 		case "error":
-			return <ErrorNote message={item.message} />;
+			return (
+				<View style={styles.stack}>
+					<ErrorNote message={item.message} />
+					{isLast ? (
+						<Button
+							kind="quiet"
+							onPress={() => chat.send("Continue")}
+							testID="continue-failed"
+							title="Continue"
+						/>
+					) : null}
+				</View>
+			);
 		case "notice":
 			if (item.event) return <Line text={item.event.title} />;
 			return <Notice item={item} projectId={projectId} />;
@@ -185,6 +204,8 @@ function Item({
 		case "handoff":
 			return <Line text={`Continued from “${item.title}”`} />;
 		case "canvas":
+			if (chat.place())
+				return <Line text={`${item.title}: open it on your computer.`} />;
 			return (
 				<OnWeb
 					detail="Open on the web"
@@ -262,6 +283,16 @@ function UserMessage({
 					icon: Copy,
 					onPress: () => void Clipboard.setStringAsync(item.text),
 				},
+				// Its files would be lost on the way back to the composer.
+				...(waiting && !item.attachments?.length
+					? [
+							{
+								title: "Edit",
+								icon: Pencil,
+								onPress: () => void chat.editQueued(item.id, item.text),
+							},
+						]
+					: []),
 				...(waiting
 					? [
 							{

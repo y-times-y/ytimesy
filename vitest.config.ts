@@ -12,6 +12,11 @@ export default defineConfig({
 			"infra/fake-model/**/*.test.ts",
 		],
 		environment: "node",
+		// Only a hang should reach these. The defaults (5 and 10 seconds) also
+		// caught slow moments of a busy CI machine: setting up a test database
+		// or compiling a large module takes that long there.
+		testTimeout: 30_000,
+		hookTimeout: 60_000,
 		// CI shards by time, not by file count (scripts/vitest-shards.ts).
 		sequence: { sequencer: BalancedSequencer },
 	},
