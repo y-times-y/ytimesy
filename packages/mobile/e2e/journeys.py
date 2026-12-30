@@ -450,6 +450,8 @@ def queued():
     tap("Send now")
     shot("sending-now")
     until(lambda: chat("Add dark mode toggle")["waiting"] == 0, "the agent took it")
+    # The working line counts seconds: the screen is read once it has gone.
+    server("finish")
     gone("Sending now")
     in_view("and in blue")
 

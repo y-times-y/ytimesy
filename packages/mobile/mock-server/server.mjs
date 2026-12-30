@@ -866,6 +866,18 @@ const server = createServer(async (request, response) => {
 		});
 	}
 
+	// Every running turn ends.
+	if (url.pathname === "/__test/finish") {
+		for (const chat of state.chats.values()) {
+			if (chat.turnStatus !== "running") continue;
+			cancelTurn(chat);
+			update(chat, (c) => {
+				c.turnStatus = "idle";
+			});
+		}
+		return send(response, 200, { ok: true });
+	}
+
 	// ChatGPT's or xAI's own page, with the code already right.
 	if (url.pathname === "/__test/approve") {
 		const login = state.logins.get(url.searchParams.get("plan"));
