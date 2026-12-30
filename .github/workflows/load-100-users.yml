@@ -12,8 +12,6 @@ on:
         description: How many users
         type: string
         default: "100"
-  push:
-    branches: [ci/load-100]
 
 permissions:
   contents: read
