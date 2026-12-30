@@ -1,5 +1,6 @@
 import { FreestyleApiError } from "freestyle";
 import { describe, expect, it, vi } from "vitest";
+import { guestWakePolicyScript } from "#/domain/guest-wake-policy";
 import { DESKTOP_WALLPAPER_B64_PATH } from "./desktop-wallpaper";
 import {
 	DESKTOP_THROWAWAY_CREDENTIALS,
@@ -10,11 +11,13 @@ import { prepareTemplateSnapshot } from "./template-snapshot";
 function fakeVm(
 	options: {
 		storage?: number;
+		rootFails?: boolean;
 		resize?: () => Promise<unknown>;
 		exec?: (command: string) => { statusCode: number; stderr?: string };
 	} = {},
 ) {
 	const calls: string[] = [];
+	const rootCommands: string[] = [];
 	let storage = options.storage ?? 16384;
 	const vm = {
 		id: "vm-template",
@@ -28,6 +31,11 @@ function fakeVm(
 			return {};
 		}),
 		exec: vi.fn(async ({ command }: { command: string }) => {
+			if (command.startsWith("sudo -n bash -c")) {
+				if (options.rootFails) throw new Error("no sudo");
+				rootCommands.push(command);
+				return { statusCode: 0, stdout: "" };
+			}
 			calls.push(
 				command === DESKTOP_THROWAWAY_CREDENTIALS
 					? "exec throwaway credentials"
@@ -46,6 +54,7 @@ function fakeVm(
 	return {
 		vm: vm as unknown as Parameters<typeof prepareTemplateSnapshot>[0],
 		calls,
+		rootCommands,
 	};
 }
 
@@ -58,6 +67,20 @@ describe("prepareTemplateSnapshot", () => {
 		const sized = fakeVm({ storage: 32768 });
 		await prepareTemplateSnapshot(sized.vm, { storageMiB: 32768 });
 		expect(sized.calls).toEqual([]);
+	});
+
+	it("stops copies from restarting their system services as they wake", async () => {
+		const { vm, rootCommands } = fakeVm();
+		await prepareTemplateSnapshot(vm, {});
+		const script = /printf %s (\S+) \|/.exec(rootCommands[0] ?? "")?.[1];
+		expect(Buffer.from(script ?? "", "base64").toString()).toBe(
+			guestWakePolicyScript(),
+		);
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		await expect(
+			prepareTemplateSnapshot(fakeVm({ rootFails: true }).vm, {}),
+		).resolves.toEqual({ skipped: [] });
+		warn.mockRestore();
 	});
 
 	it("starts the desktop on credentials nobody holds, after the wallpaper", async () => {
