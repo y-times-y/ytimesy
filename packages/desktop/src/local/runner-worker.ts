@@ -674,7 +674,7 @@ const runner = startDeviceRunner({
 	edgeUrl: data.edgeUrl,
 	identity: data.identity,
 	logins: {
-		apiKey: async (provider) => keys[provider] ?? null,
+		held: async (provider) => keys[provider] ?? null,
 		grokPlan: () => parseXaiLogin(keys.xai ?? "") !== null,
 		saveLogin: async (provider, login) => {
 			keys = { ...keys, [provider]: login };

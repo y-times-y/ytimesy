@@ -115,7 +115,7 @@ export type DeviceSecretMemory = ReturnType<typeof deviceSecretMemory>;
 /** The user's model logins on this computer (the desktop's keychain). */
 export type DeviceModelLogins = {
 	/** A provider's key, or a plan's sign-in (its login, as JSON). */
-	apiKey(provider: LocalProvider): Promise<string | null>;
+	held(provider: LocalProvider): Promise<string | null>;
 	/** Whether Grok here is on the person's plan (true) or an xAI key (false). */
 	grokPlan?(): boolean;
 	/** Keeps a plan's refreshed login (the keychain). */
@@ -288,7 +288,7 @@ export async function deviceTurnPorts(
 	const route = parseLocalRevision(session.turn.connection_revision);
 	if (!route)
 		throw new Error("This turn is not a local chat's: it cannot run here.");
-	const held = await input.logins.apiKey(route.provider);
+	const held = await input.logins.held(route.provider);
 	if (!held) throw new LocalLoginMissing(route.provider);
 	const serverLogin = isLocalServer(route.provider)
 		? parseLocalServerLogin(held)
@@ -305,7 +305,7 @@ export async function deviceTurnPorts(
 					...(input.fetch ? { fetch: input.fetch } : {}),
 				})
 			: null;
-	const apiKey = serverLogin ? (serverLogin.key ?? "local") : held;
+	const credential = serverLogin ? (serverLogin.key ?? "local") : held;
 	const connection = (id: string): PublicModelConnection | null => {
 		const provider = parseLocalConnectionId(id);
 		if (provider !== route.provider) return null;
@@ -338,7 +338,7 @@ export async function deviceTurnPorts(
 	const codexAccess =
 		route.provider === "codex"
 			? deviceCodexAccess({
-					login: managedAuth(JSON.parse(apiKey)),
+					login: managedAuth(JSON.parse(credential)),
 					save: async (login) =>
 						input.logins.saveLogin?.("codex", JSON.stringify(login)),
 					userId: session.turn.user_id,
@@ -347,7 +347,7 @@ export async function deviceTurnPorts(
 			: null;
 	// Grok with the user's xAI sign-in (the Grok CLI's login, device-xai.ts):
 	// the key's value is the login, and requests carry its refreshed token.
-	const xaiLogin = route.provider === "xai" ? parseXaiLogin(apiKey) : null;
+	const xaiLogin = route.provider === "xai" ? parseXaiLogin(credential) : null;
 	const xaiFetch = xaiLogin
 		? deviceXaiFetch({
 				login: xaiLogin,
@@ -459,7 +459,7 @@ export async function deviceTurnPorts(
 				serverLogin?.url ??
 				input.modelBaseUrl?.[route.provider] ??
 				localConnection(route.provider).baseUrl,
-			apiKey: xaiLogin?.accessToken ?? apiKey,
+			apiKey: xaiLogin?.accessToken ?? credential,
 			fetch: localModel?.fetch ?? xaiFetch ?? input.fetch ?? globalThis.fetch,
 		},
 		...(codexAccess

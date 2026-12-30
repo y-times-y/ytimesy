@@ -70,7 +70,7 @@ function start(login: () => Promise<string | null>) {
 		edgeUrl: "https://edge.invalid",
 		identity: "ytdi1.not-used",
 		local: hooks,
-		logins: { apiKey: login },
+		logins: { held: login },
 		allowed: () => true,
 		fetch: ((target: RequestInfo | URL) =>
 			String(target instanceof Request ? target.url : target).includes(

@@ -38,7 +38,7 @@ describe("a computer's helper model choices", () => {
 				claudeRelay: () => undefined,
 			} as unknown as TurnBoxTurnSession;
 			const ports = await deviceTurnPorts(session, {
-				logins: { apiKey: async () => "key" },
+				logins: { held: async () => "key" },
 				workspace: (() => {
 					throw new Error("unused");
 				}) as never,
@@ -73,7 +73,7 @@ describe("Grok with the computer's xAI sign-in", () => {
 		}) as unknown as TurnBoxTurnSession;
 	const build = (stored: string, transport: typeof fetch) =>
 		deviceTurnPorts(session(), {
-			logins: { apiKey: async () => stored, saveLogin: async () => {} },
+			logins: { held: async () => stored, saveLogin: async () => {} },
 			workspace: (() => {
 				throw new Error("unused");
 			}) as never,

@@ -256,7 +256,7 @@ function setup(steps: Step[]) {
 				run: (session) => {
 					const turn = runDeviceTurn(session, {
 						local: hooks,
-						logins: { apiKey: async () => KEY },
+						logins: { held: async () => KEY },
 						allowed: (folder) => folder === repo,
 						fetch: fetchAll,
 						env,
@@ -276,7 +276,7 @@ function setup(steps: Step[]) {
 			edgeUrl: "https://edge.invalid",
 			identity: "ytdi1.not-used",
 			local: hooks,
-			logins: { apiKey: async () => KEY },
+			logins: { held: async () => KEY },
 			allowed: (folder) => folder === repo,
 			fetch: fetchAll,
 			env,

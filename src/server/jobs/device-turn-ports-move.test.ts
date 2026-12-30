@@ -32,7 +32,7 @@ const build = (
 		claudeRelay: () => undefined,
 	} as unknown as TurnBoxTurnSession;
 	const ports = deviceTurnPorts(session, {
-		logins: { apiKey: async () => "key" },
+		logins: { held: async () => "key" },
 		workspace: (() => {
 			throw new Error("unused");
 		}) as never,
