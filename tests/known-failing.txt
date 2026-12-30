@@ -7,7 +7,6 @@
 #     the Cursor fixture sessions are not found on Linux (they pass on macOS).
 #   src/server/adapters/turn-cost-invariant.sql.test.ts: a migration runs
 #     DROP INDEX CONCURRENTLY inside the test's transaction.
-#   tests/infrastructure-usage.test.ts: the two referral-reset cases.
 packages/desktop/src/local/agent-sessions.test.ts > listing the sessions on this computer finds a session for every supported agent, with the fields the list shows
 packages/desktop/src/local/agent-sessions.test.ts > listing the sessions on this computer shows folders under the home as ~/ and gives the page only opaque ids
 packages/ytimesy-cli/src/repo-snapshot.test.ts > snapshotRepository commits staged, unstaged, deleted and allowed untracked files without touching the checkout
@@ -33,26 +32,11 @@ tests/api-send-idempotency.test.ts > lands a resent first message in the chat it
 tests/api-send-idempotency.test.ts > opens a chat for a first message that never landed, committing its branch first
 tests/api-send-idempotency.test.ts > queues the same words sent again as a new message
 tests/api-send-idempotency.test.ts > with the model history to continue, appends the message without reading the transcript
-tests/background-command-exits.test.ts > applyBackgroundCommandExits guards is null for a chat that is not the user's
-tests/background-command-exits.test.ts > applyBackgroundCommandExits guards leaves a running turn's timeline alone and reports what it records
-tests/background-command-exits.test.ts > applyBackgroundCommandExits guards reports an idle chat with no open card as closed
-tests/background-command-exits.test.ts > applyBackgroundCommandExits matches withBackgroundCommandExits changes nothing when no exit matches an open card
-tests/background-command-exits.test.ts > applyBackgroundCommandExits matches withBackgroundCommandExits leaves cards that already exited (an exitCode, even null) alone
-tests/background-command-exits.test.ts > applyBackgroundCommandExits matches withBackgroundCommandExits records an announced exit and appends its notice line
-tests/background-command-exits.test.ts > applyBackgroundCommandExits matches withBackgroundCommandExits records an exit nobody announces without a notice
-tests/background-command-exits.test.ts > applyBackgroundCommandExits matches withBackgroundCommandExits reports the chat closed once its last open card exits
-tests/background-command-exits.test.ts > applyBackgroundCommandExits matches withBackgroundCommandExits takes several exits at once, announced and not, in card order, with other cards still open
 tests/claude-code-send.test.ts > lists Claude Code beside API keys only when switched on and connected
-tests/identity-projects.test.ts > personal project ownership keeps two users on the same repository isolated, including branch updates
-tests/infrastructure-usage.test.ts > sizes the shared tools image as the base image, with no source VM to read
-tests/infrastructure-usage.test.ts > spends an earned referral reset once, when a new turn would be held back
-tests/infrastructure-usage.test.ts > spends an earned referral reset when a machine start would be refused
 tests/model-conversation-turn-loop.test.ts > renews the lease and chat coordination before resuming
 tests/model-conversation-turn-loop.test.ts > resumes a step whose previous attempt was interrupted, then gives up after repeated interruptions
 tests/model-conversation-turn-loop.test.ts > serves cached history and reloads after cache failure (active view: false)
 tests/project-environment.test.ts > does not touch a VM for an unchanged environment and records preflight failures
-tests/project-environments.test.ts > backfills existing single-repository projects and keeps branch updates synchronized
-tests/project-environments.test.ts > stores multiple repositories atomically without replacing an existing project
 tests/rigkit-engine.test.ts > executes the pinned Rigkit engine under Bun and reuses task outputs
 tests/runtime-switch-send.test.ts > adds no envelope when the runtime does not change
 tests/runtime-switch-send.test.ts > sends from the chat it read and its branch commit wrote, reading it once
@@ -63,15 +47,4 @@ tests/subscription-send-response.test.ts > answers a send with the committed cha
 tests/subscription-send-response.test.ts > commits a composer draft's new chat branch before queueing its turn
 tests/subscription-send-response.test.ts > refuses a chat from another project before queueing anything
 tests/subscription-send-response.test.ts > titles an untitled chat after a web send's response
-tests/turn-history-version.test.ts > adds usage to an idle chat without touching finished turns
-tests/turn-history-version.test.ts > drops the copy when another writer changed the turn before the step's next write
-tests/turn-history-version.test.ts > follows the turn's own checkpoints and progress writes
-tests/turn-history-version.test.ts > invalidates a running turn's copy when usage is added to its chat's items
-tests/turn-history-version.test.ts > keeps the ended turn's history at the version its last write left, for the turn that continues it
-tests/turn-history-version.test.ts > leaves the chat's copy at the revision of the turn's last write, for the next turn to start from
-tests/workspace-retention.test.ts > protects machines created before the fixed rollout cutover
-tests/workspace-retention.test.ts > self-heals a touch only for the chat's current VM while active
-tests/workspaces.test.ts > does not enqueue a second machine after preparation has started
-tests/workspaces.test.ts > keeps workspace rows owner-scoped and reuses one workspace per project
-tests/workspaces.test.ts > records queue failures without storing secrets
 tests/y-squared-crew-wake.test.ts > admits the turn a crew wake queues in the same alarm

@@ -1,5 +1,5 @@
-import { PGlite } from "@electric-sql/pglite";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { PGlite } from "@electric-sql/pglite";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { SessionItem } from "../src/domain/session-item";
 import {
 	type ApiTurn,
@@ -12,6 +12,13 @@ import { addSessionRequestUsage } from "../src/server/adapters/subagents";
 import { withTurnHistoryMirror } from "../src/server/adapters/turn-history-mirror";
 import { TurnHistoryCache } from "../src/server/edge/turn-history-cache";
 import { durableObjectState } from "./support/durable-object-state";
+import {
+	defaultChatProject,
+	MIGRATED_DATABASE_TIMEOUT,
+	migratedDatabase,
+	seedProject,
+	seedUsers,
+} from "./support/migrated-database";
 
 /**
  * The chat Durable Object's local history copy against the real turn writes
@@ -28,23 +35,23 @@ vi.mock("../src/server/adapters/conversation-progress-wake", () => ({
 
 const SESSION = "00000000-0000-4000-8000-000000000001";
 const TURN = "00000000-0000-4000-8000-0000000000aa";
+const LEASE = "00000000-0000-4000-8000-0000000000bb";
 let db: PGlite;
 let cache: TurnHistoryCache;
+beforeAll(async () => {
+	db = await migratedDatabase();
+	await seedUsers(db, "u");
+	await defaultChatProject(db, await seedProject(db, "u"));
+}, MIGRATED_DATABASE_TIMEOUT);
 beforeEach(async () => {
-	db = new PGlite();
-	await db.exec(`create table agent_session(id uuid primary key,user_id text,items jsonb not null default '[]',items_rev bigint not null default 0,updated_at timestamptz default now());
-	 create table api_turn(id uuid primary key,session_id uuid,user_id text,state text,items jsonb not null default '[]',messages jsonb not null default '[]',
-	 failover jsonb,lease_id text,cancel_requested boolean not null default false,heartbeat_at timestamptz default now(),updated_at timestamptz default now(),
-	 base_turn_id uuid,base_version text,base_count integer,executor text,connection_id uuid,connection_revision text);
-	 create function bump_items_rev() returns trigger language plpgsql as $$ begin new.items_rev := old.items_rev + 1; return new; end $$;
-	 create trigger bump_items_rev before update of items on agent_session for each row execute function bump_items_rev();`);
+	await db.exec("truncate agent_session cascade");
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
 		const result = await db.query(sql, values);
 		return { ...result, rowCount: result.affectedRows || result.rows.length };
 	});
 	cache = new TurnHistoryCache(durableObjectState().ctx.storage.sql as never);
 });
-afterEach(() => db.close());
+afterAll(() => db.close());
 
 const user = (id: string) =>
 	({ kind: "userMessage", id, text: id }) as unknown as SessionItem;
@@ -55,17 +62,18 @@ const messages = [{ role: "user" as const, content: "hi" }];
 /** A running new-shape turn, loaded the way the chat's step loads it. */
 async function running(chat: SessionItem[]) {
 	await db.query(
-		"insert into agent_session(id,user_id,items) values($1,'u',$2::jsonb)",
+		"insert into agent_session(id,user_id,harness,items) values($1,'u','api',$2::jsonb)",
 		[SESSION, JSON.stringify(chat)],
 	);
 	await db.query(
-		`insert into api_turn(id,session_id,user_id,state,items,messages,lease_id)
-		 values($1,$2,'u','running',$3::jsonb,$4::jsonb,'lease')`,
+		`insert into api_turn(id,session_id,user_id,model_id,connection_revision,state,items,messages,lease_id,heartbeat_at)
+		 values($1,$2,'u','fixture','fixture','running',$3::jsonb,$4::jsonb,$5,now())`,
 		[
 			TURN,
 			SESSION,
 			JSON.stringify({ from: chat.at(-1)?.id }),
 			JSON.stringify(messages),
+			LEASE,
 		],
 	);
 	const version = await turnVersion();
@@ -74,7 +82,7 @@ async function running(chat: SessionItem[]) {
 		id: TURN,
 		session_id: SESSION,
 		user_id: "u",
-		lease_id: "lease",
+		lease_id: LEASE,
 		items: chat,
 		items_from: chat.at(-1)?.id,
 	} as unknown as ApiTurn;
@@ -135,7 +143,7 @@ it("invalidates a running turn's copy when usage is added to its chat's items", 
 	expect(await turnVersion()).not.toBe(before);
 	expect(cache.read(TURN, await turnVersion())).toBeNull();
 	const chat = await db.query<{ items: { apiUsage?: unknown }[] }>(
-		"select items from agent_session",
+		"select agent_session_effective_items(s) as items from agent_session s",
 	);
 	expect(chat.rows[0].items[0].apiUsage).toEqual({ inputTokens: 1 });
 });
@@ -169,9 +177,6 @@ it("leaves the chat's copy at the revision of the turn's last write, for the nex
 });
 
 it("keeps the ended turn's history at the version its last write left, for the turn that continues it", async () => {
-	await db.exec(
-		"alter table agent_session add column turn_status text, add column task_state text, add column parent_session_id uuid, add column harness text, add column task_access text; alter table api_turn add column created_at timestamptz default now()",
-	);
 	const turn = await running([user("u1")]);
 	const items = [user("u1"), agent("a1")];
 	await mirrored(() => checkpointApiTurn(turn, messages, items));
