@@ -446,11 +446,12 @@ def queued():
     gone("Queued")
     see("and in blue")
     tap("Queue message")
+    until(lambda: chat("Add dark mode toggle")["waiting"] == 1, "it waits")
     tap("Send now")
-    see("Sending now")
     shot("sending-now")
+    until(lambda: chat("Add dark mode toggle")["waiting"] == 0, "the agent took it")
     gone("Sending now")
-    see("and in blue")
+    in_view("and in blue")
 
 
 def computer():

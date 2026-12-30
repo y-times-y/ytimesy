@@ -1333,6 +1333,9 @@ button.attachment-tile-body[data-state="open"] {
 	color: rgba(255, 255, 255, 0.5);
 	font-size: 12px;
 }
+.queued-tray .session-queued-note > span:last-child {
+	padding-right: 10px;
+}
 .queued-tray .session-queued-note button {
 	display: inline-flex;
 	align-items: center;

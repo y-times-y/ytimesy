@@ -13,7 +13,6 @@ import type { UserMessageItem } from "#/domain/session-item";
 import { waitingWords } from "#/domain/waiting-message";
 import { color, space } from "@/lib/theme";
 import type { ChatHandle } from "@/stores/chat";
-import { Spinner } from "./brand";
 import { showMenu } from "./menu";
 import { Icon, IconButton, Press, Txt } from "./ui";
 
@@ -126,7 +125,6 @@ function Waiting({ chat, item }: { chat: ChatHandle; item: UserMessageItem }) {
 			</Press>
 			{leaving ? (
 				<View style={styles.leaving}>
-					<Spinner size={12} />
 					<Txt size="small" tone="muted">
 						{item.released ? "Sending now" : "Queueing"}
 					</Txt>

@@ -862,7 +862,7 @@ const server = createServer(async (request, response) => {
 			githubConnected: state.githubConnected,
 			app: state.app,
 			terminal: state.terminal,
-			chats: [...state.chats.values()].map((chat) => ({ id: chat.id, title: chat.title, turnStatus: chat.turnStatus, items: chat.items.length, lastSend: chat.lastSend ?? null, listedModelId: chat.listedModelId })),
+			chats: [...state.chats.values()].map((chat) => ({ id: chat.id, title: chat.title, turnStatus: chat.turnStatus, items: chat.items.length, waiting: chat.items.filter((item) => item.queued).length, lastSend: chat.lastSend ?? null, listedModelId: chat.listedModelId })),
 		});
 	}
 

@@ -89,7 +89,11 @@ const QueuedMessage = memo(function QueuedMessage({
 		setDraft(null);
 	};
 	return (
-		<li data-queued="true" data-editing={editing ? "true" : undefined}>
+		<li
+			data-role="user"
+			data-queued="true"
+			data-editing={editing ? "true" : undefined}
+		>
 			{editing ? (
 				<textarea
 					ref={field}
