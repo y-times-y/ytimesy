@@ -7,6 +7,7 @@ import {
 import { TURN_BOX_PATHS } from "../../domain/turn-box-protocol";
 import { TURN_BOX_VM_PATHS } from "../../domain/turn-box-vm-protocol";
 import type { ApiTurn } from "../adapters/api-turns";
+import { turnSpan } from "../services/turn-timing";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { routeTurnBoxEdge, type TurnBoxEdgeOps } from "./turn-box-routes";
 import type { TurnBoxVmOps } from "./turn-box-vm-routes";
@@ -717,6 +718,30 @@ describe("vm/* endpoints", () => {
 		// The early identity was deleted before the new one was minted.
 		expect(edge.state.revoked).toEqual(["identity-1"]);
 		expect(edge.state.identity).toBe("identity-2");
+	});
+
+	it("logs the parts inside the preparation, and that it failed when it did", async () => {
+		const info = vi.spyOn(console, "info").mockImplementation(() => {});
+		const edge = await vmEdge({
+			prepare: async () => {
+				await turnSpan("ws:checkout", async () => {});
+				throw new Error("no machine");
+			},
+		});
+		const answered = await edge.fetchEdge(
+			TURN_BOX_VM_PATHS.ensure,
+			await edge.grant(),
+		);
+		expect(answered.status).toBe(503);
+		const lines = info.mock.calls.filter(([tag]) => tag === "box-vm-ensure");
+		expect(lines).toHaveLength(1);
+		const line = JSON.parse(lines[0][1] as string);
+		expect(line.outcome).toBe("failed");
+		expect(line.phases.end).toEqual(expect.any(Number));
+		expect(line.spans["ws:checkout"]).toEqual([
+			expect.any(Number),
+			expect.any(Number),
+		]);
 	});
 
 	it("logs where a vm/ensure spent its time: phase names and milliseconds only", async () => {

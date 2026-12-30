@@ -110,6 +110,8 @@ export function turnTiming(input: {
 			const [first, total, count = 1, longest = total] = seen;
 			spans[name] = [first, total + took, count + 1, Math.max(longest, took)];
 		},
+		/** The sub-phases so far, for a line of another shape. */
+		spans: () => record.spans ?? {},
 		early(taken: boolean, reason: EarlyRequestReason) {
 			if (record.earlyReason) return;
 			record.early = taken;
