@@ -1295,6 +1295,8 @@ export function WorkspaceHome({
 		return () => clearTimeout(timer);
 	}, []);
 	const [settingsSection, setSettingsSection] = useState<SettingsSection>();
+	/** The API key a chat's refused message asked to replace. */
+	const [replaceKeyId, setReplaceKeyId] = useState<string>();
 	/** A deep link's Customize request (`?settings=mods&customize=…`). */
 	const [customizePrefill, setCustomizePrefill] = useState<{
 		readonly text: string;
@@ -6318,8 +6320,12 @@ export function WorkspaceHome({
 									onSignOut={() => {
 										void signOut();
 									}}
-									onClose={() => setSettingsOpen(false)}
+									onClose={() => {
+										setSettingsOpen(false);
+										setReplaceKeyId(undefined);
+									}}
 									initialSection={settingsSection}
+									replaceKeyId={replaceKeyId}
 								/>
 							</Suspense>
 						) : null}
@@ -6551,7 +6557,8 @@ export function WorkspaceHome({
 												chatKey={activeSessionId ?? "new-session"}
 												onReloadChat={() => refetchOpenSession.current()}
 												onOpenImportedChat={openImportedChat}
-												onOpenSettings={(section) => {
+												onOpenSettings={(section, keyId) => {
+													setReplaceKeyId(keyId);
 													setSettingsSection(section);
 													setSettingsOpen(true);
 												}}

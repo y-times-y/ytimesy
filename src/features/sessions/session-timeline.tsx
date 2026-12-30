@@ -97,6 +97,7 @@ import { secretRequestOutcome } from "#/domain/secret-request";
 import { activityGlyphForToolName } from "#/domain/session-activity";
 import {
 	compactTimelineItems,
+	type ErrorSessionItem,
 	type FileChangeEntry,
 	fileChangesFromSessionItems,
 	isQueuedUserMessage,
@@ -185,6 +186,7 @@ import {
 	type PushApprovalActions,
 	PushApprovalCard,
 } from "./push-approval-card";
+import type { FailureWayOn } from "./rejected-key";
 import {
 	type SecretRequestActions,
 	SecretRequestCard,
@@ -229,6 +231,7 @@ export function SessionTimeline({
 	questionActions,
 	failoverActions,
 	onContinue,
+	wayOn,
 	memoryActions,
 	onRemoveQueued,
 	onEditQueued,
@@ -299,6 +302,8 @@ export function SessionTimeline({
 	failoverActions?: FailoverActions;
 	/** Goes on with a request that was cut off; omitted where nobody can send. */
 	onContinue?: () => void;
+	/** The last failure's own way on: its sentence and buttons (rejected-key.tsx). */
+	wayOn?: FailureWayOn | null;
 	recoveryControls?: (messageId: string) => ReactNode;
 	items: readonly SessionItem[];
 	turnStatus: SessionTurnStatus;
@@ -687,32 +692,34 @@ export function SessionTimeline({
 				<AppChangeDecisions.Provider value={appDecisions}>
 					<AgentMentionContext.Provider value={mentions}>
 						<GoesOn.Provider value={goesOn}>
-							<VirtualTranscript
-								entries={entries}
-								first={
-									olderItems
-										? {
-												kind: "older",
-												height: OLDER_ROW_HEIGHT,
-												content: olderItems.loading ? (
-													<LoaderCircle size={14} aria-label="Loading" />
-												) : null,
-											}
-										: undefined
-								}
-								followEnd={autoScroll}
-								followKey={
-									trailing
-										? "environment-setup"
-										: (queued.at(-1)?.id ?? sentMessageId(presented))
-								}
-								onNearStart={
-									olderItems && !olderItems.loading
-										? olderItems.onLoad
-										: undefined
-								}
-								onAtEnd={onReaderAtEnd}
-							/>
+							<WayOn.Provider value={wayOn ?? null}>
+								<VirtualTranscript
+									entries={entries}
+									first={
+										olderItems
+											? {
+													kind: "older",
+													height: OLDER_ROW_HEIGHT,
+													content: olderItems.loading ? (
+														<LoaderCircle size={14} aria-label="Loading" />
+													) : null,
+												}
+											: undefined
+									}
+									followEnd={autoScroll}
+									followKey={
+										trailing
+											? "environment-setup"
+											: (queued.at(-1)?.id ?? sentMessageId(presented))
+									}
+									onNearStart={
+										olderItems && !olderItems.loading
+											? olderItems.onLoad
+											: undefined
+									}
+									onAtEnd={onReaderAtEnd}
+								/>
+							</WayOn.Provider>
 						</GoesOn.Provider>
 					</AgentMentionContext.Provider>
 				</AppChangeDecisions.Provider>
@@ -811,6 +818,31 @@ function ContinueButton({ itemId }: { itemId: string }) {
 		<Button type="button" size="sm" variant="ghost" onClick={goesOn.run}>
 			Continue
 		</Button>
+	);
+}
+
+const WayOn = createContext<FailureWayOn | null>(null);
+
+function FailureRow({ item }: { item: ErrorSessionItem }) {
+	const offered = useContext(WayOn);
+	const wayOn = offered?.itemId === item.id ? offered : null;
+	return (
+		<div className="session-activity" data-kind="error" role="alert">
+			<p>
+				<ActivityIcon glyph="error" />
+				<span
+					className="session-activity-title"
+					title={visibleErrorDetail(item)}
+				>
+					{wayOn?.message ?? visibleErrorMessage(item)}
+				</span>
+				{item.needs === "claude-code-sign-in" ? (
+					<ClaudeSignedOutActions />
+				) : null}
+				<ContinueButton itemId={item.id} />
+			</p>
+			{wayOn?.actions}
+		</div>
 	);
 }
 
@@ -1897,23 +1929,7 @@ function SessionItemView({
 				</div>
 			);
 		case "error":
-			return (
-				<div className="session-activity" data-kind="error" role="alert">
-					<p>
-						<ActivityIcon glyph="error" />
-						<span
-							className="session-activity-title"
-							title={visibleErrorDetail(item)}
-						>
-							{visibleErrorMessage(item)}
-						</span>
-						{item.needs === "claude-code-sign-in" ? (
-							<ClaudeSignedOutActions />
-						) : null}
-						<ContinueButton itemId={item.id} />
-					</p>
-				</div>
-			);
+			return <FailureRow item={item} />;
 		case "modelSwitch":
 			return (
 				<div

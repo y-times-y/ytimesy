@@ -11,6 +11,7 @@ new-chat-slow-server
 open-every-thread
 place-invariant
 runner-crash-recovers
+rejected-key-way-on
 send-and-come-back
 slow-chat-read-first-draw
 slow-send-answers
