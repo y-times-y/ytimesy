@@ -2112,12 +2112,25 @@ async function runApiTurnAttempt(
 					hookConfigUnknown = "hook-config-no-pinned-base";
 					return null;
 				}
+				const key = `lifecycle-hooks:${reportedDirectory}:${pinned}`;
+				// Kept for the chat's next message: one that is answered before the
+				// machine is there never reads it from the checkout.
+				const keep = (config: unknown) => {
+					if (lifecycleHookConfig.safeParse(config).success)
+						void saveSessionDerivedValue(
+							owner.userId,
+							owner.id,
+							key,
+							config,
+						).catch(() => {});
+					return config;
+				};
 				const journaled = await readProjectDerivedValue(
 					owner.userId,
 					owner.projectId,
-					`lifecycle-hooks:${reportedDirectory}:${pinned}`,
+					key,
 				);
-				if (journaled !== null) return journaled;
+				if (journaled !== null) return keep(journaled);
 				// No chat of the project read that commit's configuration yet
 				// (its base branch moved): the same file at the same commit,
 				// read from GitHub while the VM boots.
@@ -2128,7 +2141,7 @@ async function runApiTurnAttempt(
 					)) ?? null,
 				);
 				if (file === null) hookConfigUnknown = "hook-config-unreadable";
-				return file;
+				return file === null ? null : keep(file);
 			},
 			once: (id, run) =>
 				journaledToolOperation(
