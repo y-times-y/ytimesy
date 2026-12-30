@@ -57,6 +57,27 @@ describe("a background command's end", () => {
 		});
 	});
 
+	it("says stopped, not failed, when somebody ended it", () => {
+		for (const exitCode of [130, 143])
+			expect(wake(exit("pnpm test", { exitCode }))).toMatchObject({
+				title: "Test suite was stopped after 4m",
+				commands: [{ outcome: "stopped", result: `Exit ${exitCode}` }],
+			});
+		// Its time limit, or the system out of memory: not what anyone asked for.
+		expect(
+			wake(exit("pnpm test", { exitCode: 143, stopped: "timeout" })),
+		).toMatchObject({ commands: [{ outcome: "failed" }] });
+		expect(wake(exit("pnpm test", { exitCode: 137 }))).toMatchObject({
+			commands: [{ outcome: "failed" }],
+		});
+	});
+
+	it("never takes a word of a description for a program", () => {
+		expect(wake(exit("your two cmux agents"))?.title).toBe(
+			"Command finished after 4m",
+		);
+	});
+
 	it("never shows script pieces as a name", () => {
 		for (const script of [
 			"R=me/app; for i in $(seq 1 110); do s=$(gh run v…",
