@@ -82,6 +82,8 @@ export type ComputerControllerDeps = {
 	) => Promise<ApprovalChoice>;
 	readonly push: (event: ComputerEvent) => void;
 	readonly openExternal: (url: string) => void;
+	/** The panel over System Settings with the helper to drag in (permission-guide.ts); without it only the pane opens. */
+	readonly guide?: (pane: PermissionPane) => void;
 	/** A driven run (YTIMESY_DEV_COMPUTER_FAKE): computer use is part of this app on any system, with a stand-in helper. */
 	readonly forceAvailable?: boolean;
 	/** Tests: a fake helper start. */
@@ -181,6 +183,17 @@ export function createComputerController(deps: ComputerControllerDeps) {
 		return permissions;
 	}
 
+	/**
+	 * As macOS says it now. A running program keeps its first answer about
+	 * Screen Recording, so a No is asked again of a helper just started.
+	 */
+	async function readPermissionsNow(): Promise<ComputerPermissions | null> {
+		const read = await readPermissions();
+		if (!read || read.screenRecording) return read;
+		await shutdownHelper();
+		return readPermissions();
+	}
+
 	// ---- the audit list: app, tool and time, never what was seen or typed ----
 	const auditPath = path.join(deps.userData, AUDIT_FILE);
 	let entries: ComputerAuditEntry[] = [];
@@ -275,7 +288,7 @@ export function createComputerController(deps: ComputerControllerDeps) {
 		status,
 		/** Asks the helper what macOS allowed it (starts it), then tells the page. */
 		async refreshPermissions(): Promise<ComputerUseStatus> {
-			if (available && deps.getEnabled()) await readPermissions();
+			if (available && deps.getEnabled()) await readPermissionsNow();
 			deps.push({ kind: "status" });
 			return status();
 		},
@@ -291,10 +304,17 @@ export function createComputerController(deps: ComputerControllerDeps) {
 			return status();
 		},
 		permissionLine: () => permissionLine(permissions),
+		/** The person's press: System Settings, with the panel to drag the helper from. */
 		openPermissionPane(pane: PermissionPane) {
-			const url = PANES[pane];
-			if (url) deps.openExternal(url);
+			if (app && deps.guide) deps.guide(pane);
+			else deps.openExternal(PANES[pane]);
 		},
+		/** System Settings alone (the panel itself asks for it). */
+		openPane: (pane: PermissionPane) => deps.openExternal(PANES[pane]),
+		/** For the panel: Accessibility changes under a running helper, Screen Recording needs a new one. */
+		permissionsFor: (pane: PermissionPane) =>
+			pane === "screen" ? readPermissionsNow() : readPermissions(),
+		helperApp: app,
 		audit: (): ComputerAuditEntry[] => [...entries].reverse(),
 		/** The apps the person always allowed, for Settings. */
 		alwaysAllowed: (): readonly AppRef[] => service.alwaysAllowed(),

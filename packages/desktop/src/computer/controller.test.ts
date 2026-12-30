@@ -99,6 +99,7 @@ function controller(options: {
 	idleMs?: number;
 	answer?: "once" | "always";
 	dir?: string;
+	guide?: (pane: "accessibility" | "screen") => void;
 }) {
 	const enabled = options.enabled ?? { value: false };
 	const events: ComputerEvent[] = [];
@@ -116,6 +117,7 @@ function controller(options: {
 		confirm: async () => options.answer ?? "once",
 		push: (event) => events.push(event),
 		openExternal: (url) => opened.push(url),
+		...(options.guide ? { guide: options.guide } : {}),
 		...(options.start ? { start: options.start } : {}),
 		...(options.idleMs ? { idleMs: options.idleMs } : {}),
 	});
@@ -179,6 +181,33 @@ describe("computer controller", () => {
 			"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
 			"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
 		]);
+	});
+
+	it("with the panel, a press opens the panel instead of the pane alone", () => {
+		const guided: string[] = [];
+		const { value, opened } = controller({
+			guide: (pane) => guided.push(pane),
+		});
+		value.openPermissionPane("screen");
+		expect(guided).toEqual(["screen"]);
+		expect(opened).toEqual([]);
+	});
+
+	it("asks a new helper about Screen Recording: a running one keeps macOS's first answer", async () => {
+		const answers = [
+			{ accessibility: true, screen_recording: false },
+			{ accessibility: true, screen_recording: true },
+		];
+		let started = 0;
+		const { value, enabled } = controller({
+			start: (input) => fakeStart(answers[Math.min(started++, 1)]).start(input),
+		});
+		enabled.value = true;
+		expect((await value.refreshPermissions()).permissions).toEqual({
+			accessibility: true,
+			screenRecording: true,
+		});
+		expect(started).toBe(2);
 	});
 
 	it("keeps an audit list on disk with the app, tool and time only, newest first, across restarts", async () => {

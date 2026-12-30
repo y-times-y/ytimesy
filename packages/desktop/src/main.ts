@@ -67,8 +67,15 @@ import {
 	createComputerController,
 } from "./computer/controller.ts";
 import { startDevHelper } from "./computer/dev-helper.ts";
+import {
+	guideWorkArea,
+	isGuideWindow,
+	openGuideWindow,
+	settingsWindow,
+} from "./computer/guide-window.ts";
 import { registerComputerIpc } from "./computer/ipc.ts";
 import { handleWorkerComputerMessage } from "./computer/link.ts";
+import { createPermissionGuide } from "./computer/permission-guide.ts";
 import { confirmComputerUse, confirmHandoff } from "./confirm.ts";
 import { crashPlan } from "./crash-recovery.ts";
 import {
@@ -788,7 +795,7 @@ function hiddenRun() {
 /** The person's windows: the hidden probe window (mods/probe-window.ts) is never one of them. */
 function userWindows() {
 	return BrowserWindow.getAllWindows().filter(
-		(window) => !isProbeWindow(window),
+		(window) => !isProbeWindow(window) && !isGuideWindow(window),
 	);
 }
 
@@ -2038,7 +2045,22 @@ const starting = app.whenReady().then(async () => {
 		packaged: app.isPackaged,
 		env: process.env,
 	});
+	const permissionGuide = createPermissionGuide({
+		open: (size) =>
+			openGuideWindow({
+				size,
+				helperApp: computerUse.helperApp ?? "",
+				onClose: () => permissionGuide.end(),
+			}),
+		settingsWindow,
+		workArea: guideWorkArea,
+		permissions: (pane) => computerUse.permissionsFor(pane),
+		openPane: (pane) => computerUse.openPane(pane),
+		done: () => void computerUse.refreshPermissions(),
+		wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+	});
 	const computerUse = createComputerController({
+		guide: (pane) => void permissionGuide.guide(pane),
 		platform: process.platform,
 		packaged: app.isPackaged,
 		resourcesPath: process.resourcesPath,

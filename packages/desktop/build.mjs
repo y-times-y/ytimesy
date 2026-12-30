@@ -68,6 +68,13 @@ await Promise.all([
 		sourcemap: false,
 	}),
 	build({
+		...common,
+		entryPoints: [here("./src/computer/guide-preload.ts")],
+		outfile: here("./dist/guide-preload.cjs"),
+		external: ["electron"],
+		sourcemap: false,
+	}),
+	build({
 		...node,
 		entryPoints: [here("./src/local/worker.ts")],
 		outfile: here("./dist/local-worker.cjs"),
@@ -99,6 +106,10 @@ await Promise.all([
 copyFileSync(here("./src/offline.html"), here("./dist/offline.html"));
 copyFileSync(here("./src/sign-in-wait.html"), here("./dist/sign-in-wait.html"));
 copyFileSync(here("./src/loading.html"), here("./dist/loading.html"));
+copyFileSync(
+	here("./src/computer/permission-guide.html"),
+	here("./dist/permission-guide.html"),
+);
 // The app icon, from the brand's opaque 512 px mark (public/brand/README.md).
 mkdirSync(here("./.build"), { recursive: true });
 copyFileSync(

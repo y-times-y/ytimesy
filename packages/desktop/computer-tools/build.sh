@@ -18,6 +18,16 @@ cp Info.plist "$app/Contents/Info.plist"
 # The upstream MIT notice travels with the helper (it must be included in copies).
 mkdir -p "$app/Contents/Resources"
 cp LICENSE NOTICE.md "$app/Contents/Resources/"
+# Its row in System Settings has ytimesy's icon, as the tile people drag there does.
+iconset="$out/icon.iconset"
+rm -rf "$iconset"
+mkdir -p "$iconset"
+for size in 16 32 128 256; do
+	/usr/bin/sips -z $size $size ../../../public/brand/github-avatar.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
+	/usr/bin/sips -z $((size * 2)) $((size * 2)) ../../../public/brand/github-avatar.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+/usr/bin/iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns"
+rm -rf "$iconset"
 
 build_one() {
 	goarch="$1"

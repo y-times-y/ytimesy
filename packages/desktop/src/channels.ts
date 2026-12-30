@@ -144,6 +144,10 @@ export const CHANNELS = {
 	/** Pushed to app pages: the page's address, title and who holds it. */
 	browserEvent: "ytimesy:browser-event",
 	// Opt-in computer use on a Mac (computer/controller.ts). App pages only.
+	/** The permission panel over System Settings (computer/guide-window.ts); that window only. */
+	guideDrag: "ytimesy:guide-drag",
+	guideClose: "ytimesy:guide-close",
+	guideSay: "ytimesy:guide-say",
 	computerStatus: "ytimesy:computer-status",
 	computerSetEnabled: "ytimesy:computer-set-enabled",
 	computerRefresh: "ytimesy:computer-refresh",
