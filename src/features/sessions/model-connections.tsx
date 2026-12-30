@@ -8,6 +8,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import "./model-connections.css";
 import { MenuSelect } from "#/components/ui/menu-select";
+import { customEndpointProblem } from "#/domain/custom-model-endpoint";
 import {
 	availableConnectionModels,
 	modelRouteId,
@@ -117,6 +118,11 @@ export function ModelConnections({
 	const keys = connections.data?.filter((row) => !row.subscription);
 	const [adding, setAdding] = useState(startAdding);
 	const formOpen = adding || Boolean(replacing);
+	// Said while typing, once there is a whole address to judge.
+	const addressProblem =
+		choice === CUSTOM_CHOICE && /^https?:\/\/[^/]{4,}/i.test(baseUrl.trim())
+			? customEndpointProblem(baseUrl)
+			: null;
 	function closeForm() {
 		setAdding(false);
 		setReplacing(undefined);
@@ -229,14 +235,14 @@ export function ModelConnections({
 										/>
 										{model?.toolStreamingVerified ? (
 											<span className="settings-badge" data-tone="ok">
-												Tools verified
+												Works
 											</span>
 										) : (
 											<button
 												type="button"
 												className="settings-secondary"
 												disabled={busy || !model}
-												title="Sends one small billable request to your provider"
+												title="Sends one small request that your provider bills"
 												onClick={() =>
 													model &&
 													verify.mutate({
@@ -247,8 +253,8 @@ export function ModelConnections({
 											>
 												{verify.isPending &&
 												verify.variables?.connectionId === connection.id
-													? "Checking…"
-													: "Check tool support"}
+													? "Testing…"
+													: "Test"}
 											</button>
 										)}
 									</div>
@@ -308,7 +314,13 @@ export function ModelConnections({
 								value={baseUrl}
 								placeholder="https://gateway.example.com/v1"
 								onChange={(event) => setBaseUrl(event.target.value)}
+								aria-invalid={Boolean(addressProblem)}
 							/>
+							{addressProblem ? (
+								<span role="alert" className="settings-field-hint">
+									{addressProblem}
+								</span>
+							) : null}
 						</label>
 					) : null}
 					<label className="settings-field settings-field-wide">
@@ -335,7 +347,7 @@ export function ModelConnections({
 						<button
 							type="submit"
 							className="settings-primary"
-							disabled={busy || !apiKey}
+							disabled={busy || !apiKey || Boolean(addressProblem)}
 						>
 							{save.isPending
 								? "Finding models…"

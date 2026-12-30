@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { UnsupportedEdgeModelEndpoint } from "../src/domain/api-turn-failure";
+import { REFUSED_ENDPOINTS } from "../src/domain/custom-model-endpoint-cases";
 import { modelEndpointTransport } from "../src/server/adapters/model-endpoint";
 import {
 	edgeModelEndpointTransport,
@@ -85,15 +86,20 @@ it("normalizes Node-only redirect mode before constructing the edge Request", as
 	}
 });
 
-it("rejects custom endpoints, IP literals and insecure connections before any I/O", () => {
-	for (const base of [
-		"https://gateway.example/v1",
-		"https://127.0.0.1/v1",
-		"https://169.254.169.254/v1",
-		"http://api.openai.com/v1",
-		"https://openrouter.ai.evil.example/api/v1",
-	])
-		expect(() => edgeModelEndpointTransport(base)).toThrow();
+it("rejects private, IP, insecure and our own addresses before any I/O", () => {
+	for (const [base] of [...REFUSED_ENDPOINTS, ["http://api.openai.com/v1"]])
+		expect(() => edgeModelEndpointTransport(base), base).toThrow();
+});
+
+it("calls a person's own public endpoint, and only that one", async () => {
+	const fetch = vi
+		.fn<typeof globalThis.fetch>()
+		.mockResolvedValue(new Response("ok"));
+	const own = edgeModelEndpointTransport("https://gateway.example/v1", fetch);
+	await own.fetch("https://gateway.example/v1/chat/completions");
+	expect(fetch).toHaveBeenCalledTimes(1);
+	await expect(own.fetch("https://other.example/v1/x")).rejects.toThrow();
+	expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it("rejects origin and API-path drift without transmitting credentials", async () => {
@@ -115,7 +121,7 @@ it("rejects origin and API-path drift without transmitting credentials", async (
 it("selects the native factory only within the edge invocation", async () => {
 	await withEdgeModelEndpoints(async () => {
 		await Promise.resolve();
-		expect(() => modelEndpointTransport("https://gateway.example/v1")).toThrow(
+		expect(() => modelEndpointTransport("https://edge.ytimesy.com/v1")).toThrow(
 			UnsupportedEdgeModelEndpoint,
 		);
 		await modelEndpointTransport("https://api.openai.com/v1").close();

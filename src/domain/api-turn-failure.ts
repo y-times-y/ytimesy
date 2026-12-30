@@ -598,7 +598,7 @@ export class SafeApiModelFailure extends Error {
 export class UnsupportedEdgeModelEndpoint extends Error {
 	constructor() {
 		super(
-			"Your own model endpoint doesn't work in cloud chats yet. Pick another model, or add an OpenRouter key.",
+			"Cloud chats can't call this model endpoint's address. Change it in Settings > Agents, or pick another model.",
 		);
 		this.name = "UnsupportedEdgeModelEndpoint";
 	}

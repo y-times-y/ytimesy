@@ -17,9 +17,9 @@ it("lets a flagged load user reach the load-test fake model origin, and nobody e
 	const transport = open(`${FAKE}/v1`, "ytimesy-load-007");
 	await transport.fetch(`${FAKE}/v1/messages`, { method: "POST" });
 	expect(fetch).toHaveBeenCalledOnce();
-	// Another origin, even for a load user.
+	// Another of our Workers, even for a load user.
 	expect(() =>
-		open("https://other.example.workers.dev/v1", "ytimesy-load-007"),
+		open("https://ytimesy-other.example.workers.dev/v1", "ytimesy-load-007"),
 	).toThrow(UnsupportedEdgeModelEndpoint);
 	// A real user, or no user, at the matching origin.
 	expect(() => open(`${FAKE}/v1`, "user-123")).toThrow(

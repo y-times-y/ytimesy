@@ -288,7 +288,7 @@ it.each([
 	},
 );
 
-it("says a person's own endpoint does not work in the cloud, not that their key is wrong", () => {
+it("says the endpoint's address is the problem, not that the person's key is wrong", () => {
 	// As the box got it from the edge (turn 6c6568cb, 2026-12-29).
 	const refused = new APICallError({
 		message: MODEL_ENDPOINT_REFUSED,
@@ -299,7 +299,7 @@ it("says a person's own endpoint does not work in the cloud, not that their key 
 	});
 	const message = apiTurnFailureMessage("model", refused);
 	expect(message).toBe(new UnsupportedEdgeModelEndpoint().message);
-	expect(message).toContain("Your own model endpoint");
+	expect(message).toContain("address");
 	expect(message).not.toMatch(/API key|Cloudflare/);
 });
 

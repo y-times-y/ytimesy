@@ -4,6 +4,7 @@ import {
 	CodexReconnectRequired,
 	XaiSubscriptionUnavailable,
 } from "./api-turn-failure";
+import { REFUSED_ENDPOINTS } from "./custom-model-endpoint-cases";
 import { modelConnectionInput } from "./model-connection";
 import {
 	CUSTOM_CHOICE,
@@ -162,6 +163,52 @@ describe("turn box model proxy", () => {
 			"https://openrouter.ai",
 		]);
 	});
+
+	it("calls a person's own endpoint: their saved address, their key, model calls only", async () => {
+		const mine = {
+			provider: "compatible" as const,
+			baseUrl: "https://gateway.example.com/v1",
+		};
+		const { run, upstream } = await setup(ok(mine));
+		expect((await run()).status).toBe(200);
+		const [url, init] = upstream.mock.calls[0] as [string, RequestInit];
+		expect(url).toBe("https://gateway.example.com/v1/chat/completions");
+		const sent = new Headers(init.headers);
+		expect(sent.get("authorization")).toBe("Bearer sk-real-key");
+		expect(sent.get("cookie")).toBeNull();
+		expect(init.redirect).toBe("manual");
+		// Nothing but a model call reaches it.
+		for (const path of ["models", "admin/keys", "chat/completions/x"]) {
+			const other = await setup(ok(mine), path);
+			expect((await other.run()).status, path).toBe(403);
+			expect(other.upstream).not.toHaveBeenCalled();
+		}
+	});
+
+	it("does not follow a person's endpoint anywhere else", async () => {
+		const { run, upstream } = await setup(
+			ok({ provider: "compatible", baseUrl: "https://gateway.example.com/v1" }),
+		);
+		upstream.mockResolvedValue(
+			new Response(null, {
+				status: 307,
+				headers: { location: "https://edge.ytimesy.com/" },
+			}),
+		);
+		expect((await run()).status).toBe(502);
+		expect(upstream).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(REFUSED_ENDPOINTS)(
+		"never calls %s, even when it is what was saved",
+		async (baseUrl) => {
+			const { run, upstream } = await setup(
+				ok({ provider: "compatible", baseUrl }),
+			);
+			expect((await run()).status).toBe(403);
+			expect(upstream).not.toHaveBeenCalled();
+		},
+	);
 
 	it("reaches one extra origin only when the authorization carries exactly that permitted origin", async () => {
 		const fake = "https://fake.example.workers.dev";
