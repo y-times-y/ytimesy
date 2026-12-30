@@ -441,6 +441,7 @@ def queued():
     see("Queued")
     see("Send now")
     shot("queued")
+    tap("Queued message actions")
     tap("Edit")
     gone("Queued")
     see("and in blue")

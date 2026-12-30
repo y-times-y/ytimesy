@@ -460,6 +460,8 @@ function createChat(projectId: string, openedId: string | null) {
 			text,
 			sending: true,
 			sentBy: "person",
+			// Where it will wait, so it does not land in the thread and jump.
+			...(get().turnStatus === "running" ? { queued: true } : {}),
 		};
 		set({ sending: true, error: null, refused: null });
 		showItems(get().items, get().hasOlderItems);

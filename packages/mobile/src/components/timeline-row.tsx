@@ -1,7 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import {
-	ArrowUp,
 	ArrowUpRight,
 	Check,
 	ChevronDown,
@@ -18,7 +17,6 @@ import {
 	type LucideIcon,
 	Pencil,
 	Terminal,
-	Trash2,
 	Wrench,
 } from "lucide-react-native";
 import { memo, useMemo, useState } from "react";
@@ -55,6 +53,7 @@ import { Counts } from "./diff";
 import { Markdown, openLink } from "./markdown";
 import { showMenu } from "./menu";
 import { Button, Card, ErrorNote, Icon, Press, Txt } from "./ui";
+import { waitingMenu } from "./waiting";
 
 export const TimelineRowView = memo(function TimelineRowView({
 	row,
@@ -257,9 +256,6 @@ const SENDERS: Partial<Record<MessageSender, string>> = {
 	app: "ytimesy",
 };
 
-/** Small words, a full-size target; the two never overlap. */
-const QUEUE_SLOP = { top: 12, bottom: 12, left: 8, right: 8 };
-
 function UserMessage({
 	item,
 	chat,
@@ -268,50 +264,20 @@ function UserMessage({
 	chat: ChatHandle;
 }) {
 	const sender = item.sentBy ? SENDERS[item.sentBy] : undefined;
-	const waiting = item.queued === true && item.released !== true;
-	const canSendNow = waiting && !item.heldForSetup;
-	// Its files would be lost on the way back to the composer.
-	const canEdit = waiting && !item.attachments?.length;
-	const sendNow = () => void chat.sendQueuedNow(item.id);
-	const edit = () => void chat.editQueued(item.id, item.text);
+	// The others behind a turn wait on the message box, not here.
+	const waiting = item.queued === true && item.heldForSetup === true;
 	const menu = () =>
-		showMenu({
-			items: [
-				...(canSendNow
-					? [
-							{
-								title: "Send now",
-								icon: ArrowUp,
-								onPress: sendNow,
-							},
-						]
-					: []),
-				{
-					title: "Copy",
-					icon: Copy,
-					onPress: () => void Clipboard.setStringAsync(item.text),
-				},
-				...(canEdit
-					? [
-							{
-								title: "Edit",
-								icon: Pencil,
-								onPress: edit,
-							},
-						]
-					: []),
-				...(waiting
-					? [
-							{
-								title: "Remove",
-								icon: Trash2,
-								danger: true,
-								onPress: () => void chat.removeQueued(item.id),
-							},
-						]
-					: []),
-			],
-		});
+		waiting
+			? waitingMenu(chat, item)
+			: showMenu({
+					items: [
+						{
+							title: "Copy",
+							icon: Copy,
+							onPress: () => void Clipboard.setStringAsync(item.text),
+						},
+					],
+				});
 	return (
 		<View style={[styles.user, sender ? styles.fromOther : null]}>
 			{sender ? (
@@ -346,34 +312,10 @@ function UserMessage({
 				))}
 				{item.text ? <Txt>{item.text}</Txt> : null}
 			</Press>
-			{item.queued ? (
-				<View style={styles.queue}>
-					<Txt size="small" tone="muted">
-						{item.heldForSetup
-							? "Waits for project setup"
-							: item.released
-								? "Sending now"
-								: "Queued"}
-					</Txt>
-					{canEdit ? (
-						<Press hitSlop={QUEUE_SLOP} onPress={edit} testID="edit-queued">
-							<Txt size="small" tone="secondary" weight="600">
-								Edit
-							</Txt>
-						</Press>
-					) : null}
-					{canSendNow ? (
-						<Press
-							hitSlop={QUEUE_SLOP}
-							onPress={sendNow}
-							testID="send-queued-now"
-						>
-							<Txt size="small" tone="strong" weight="600">
-								Send now
-							</Txt>
-						</Press>
-					) : null}
-				</View>
+			{waiting ? (
+				<Txt size="tiny" tone="muted">
+					Waits for project setup
+				</Txt>
 			) : null}
 		</View>
 	);
@@ -638,12 +580,6 @@ const styles = StyleSheet.create({
 	},
 	otherBubble: { backgroundColor: color.surface },
 	waiting: { opacity: 0.6 },
-	queue: {
-		alignItems: "center",
-		flexDirection: "row",
-		gap: space.lg,
-		paddingVertical: space.xs,
-	},
 	file: { alignItems: "center", flexDirection: "row", gap: 6 },
 	todo: { flexDirection: "row", gap: space.sm + 2 },
 	todoMark: { paddingTop: 2 },

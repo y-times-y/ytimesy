@@ -197,6 +197,19 @@ describe("a thread on the phone", () => {
 		await sent;
 	});
 
+	it("a message behind a running turn waits on the message box, not in the thread", async () => {
+		const { chat, state } = await opened({ turnStatus: "running" });
+		let answer = () => {};
+		answers.send = () => new Promise((_done, fail) => (answer = () => fail(new Error("Refused"))));
+		chat.setDraft("and in blue");
+		const sent = chat.sendDraft();
+		await vi.waitFor(() => expect(state().items).toHaveLength(2));
+		expect(state().items[1]).toMatchObject({ text: "and in blue", queued: true, sending: true });
+		expect(state().rows).toHaveLength(1);
+		answer();
+		await sent;
+	});
+
 	it("a refused Send now can be tapped again", async () => {
 		const { chat, state } = await opened({ items: [{ ...said("waiting", "and in blue"), queued: true }] });
 		answers.releaseQueued = () => {
