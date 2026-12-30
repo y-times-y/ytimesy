@@ -36,7 +36,10 @@ export function postgresSettings(memoryBytes: number, maxConnections: number) {
 		`shared_buffers=${mb(memoryBytes / 4)}MB`,
 		`effective_cache_size=${mb((memoryBytes * 3) / 4)}MB`,
 		`maintenance_work_mem=${Math.min(256, mb(memoryBytes / 16))}MB`,
-		"work_mem=4MB",
+		"work_mem=5MB",
+		// Off in production too (read 2026-12-29). On, the image compiled the
+		// query that opens a chat every time: 280 ms instead of 10.
+		"jit=off",
 		"track_io_timing=on",
 		"log_autovacuum_min_duration=0",
 		"shared_preload_libraries=pg_stat_statements",
