@@ -9,13 +9,13 @@ import {
 	deferredApiTurnWorkspace,
 	planNewChat,
 } from "../services/api-turn-workspace";
-import { LIFECYCLE_CONFIG_PATH } from "../services/harness-lifecycle-hooks";
-import { loadTenantProjectCheckout } from "../services/project-workspace";
 import type { BoxToolIdentityStore } from "../services/claude-box-tool-grant";
+import { LIFECYCLE_CONFIG_PATH } from "../services/harness-lifecycle-hooks";
 import {
 	loadAgentProjectSecrets,
 	writeAgentProjectSecrets,
 } from "../services/project-secrets";
+import { loadTenantProjectCheckout } from "../services/project-workspace";
 import { machinesForAgentSession } from "../services/session-workspace-machines";
 import { attemptThinkingPause } from "../services/thinking-pause";
 import {
@@ -130,6 +130,13 @@ export function createTurnBoxVmOps(
 			if (!owner) throw new Error("Task no longer exists.");
 			const machines = machinesForAgentSession(accountMachines(), owner);
 			const onRunning = hooks?.onRunning;
+			// A sleeping machine that takes a moment to be usable: viewers see
+			// "Waking this chat's machine" meanwhile (one small UPDATE, only then).
+			if (owner.providerRef)
+				hooks?.onExistingMachine?.({
+					begin: () => scope(() => markAgentSessionWaking(owner.id)),
+					end: () => scope(() => clearAgentSessionWaking(owner.id)),
+				});
 			const ready = await scope(() =>
 				deferredApiTurnWorkspace(
 					machines,
@@ -141,12 +148,6 @@ export function createTurnBoxVmOps(
 						pinNewChatBase: true,
 						knownPinnedBase: hooks?.pinnedBase ?? null,
 						onRunning: onRunning ? (vm) => onRunning(vm) : undefined,
-						// A sleeping machine that takes a moment to wake: viewers see
-						// "Preparing your workspace" meanwhile (one small UPDATE, only then).
-						wakingNotice: {
-							begin: () => scope(() => markAgentSessionWaking(owner.id)),
-							end: () => scope(() => clearAgentSessionWaking(owner.id)),
-						},
 						onPhase: (phase) => {
 							if (phase !== "workspaceRunning") hooks?.onPhase?.(phase);
 						},

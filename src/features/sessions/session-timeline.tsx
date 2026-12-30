@@ -565,13 +565,18 @@ export function SessionTimeline({
 	const lastItem = presented.at(-1);
 	const awaitingFirstActivity = !lastItem || startsTurn(lastItem);
 	const step = turnStatus === "running" ? liveStepOf(items) : null;
-	if (step || showTurnWorking(presented, turnStatus))
+	// A slow machine holds up whatever the agent asked for: say so, also under
+	// a command that is still waiting for it.
+	const waking = turnStatus === "running" && turnPhase === "waking";
+	if (step || waking || showTurnWorking(presented, turnStatus))
 		add({
 			key: "working",
 			kind: "working",
 			estimate: 30,
 			content: connection ? (
 				<p className="session-working">{LOCAL_CONNECTION_LABEL[connection]}</p>
+			) : waking ? (
+				<StartingTurn phase={turnPhase} />
 			) : step && !compactingContext(items) ? (
 				<LiveStepLine
 					step={step}

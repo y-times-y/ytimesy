@@ -5,15 +5,7 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import {
-	ChevronLeft,
-	ExternalLink,
-	Folder,
-	Layers,
-	Plus,
-	RefreshCw,
-	Search,
-} from "lucide-react";
+import { ChevronLeft, ExternalLink, RefreshCw } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
 	addedProjectBranch,
@@ -172,7 +164,7 @@ export function AddProjectPanel({
 						aria-label="Back to projects"
 						onClick={onBack}
 					>
-						<ChevronLeft size={16} aria-hidden="true" />
+						<ChevronLeft size={14} aria-hidden="true" />
 					</button>
 				) : null}
 				<h2>New project</h2>
@@ -188,7 +180,6 @@ export function AddProjectPanel({
 				) : null}
 				{connected && !creating ? (
 					<button type="button" onClick={() => setCreating(true)}>
-						<Plus size={16} />
 						New repo
 					</button>
 				) : null}
@@ -201,7 +192,6 @@ export function AddProjectPanel({
 							installOpened.current = true;
 						}}
 					>
-						<ExternalLink size={16} />
 						Add from GitHub
 					</a>
 				) : unreachable ? (
@@ -210,7 +200,6 @@ export function AddProjectPanel({
 						disabled={repositories.isFetching}
 						onClick={() => void repositories.refetch()}
 					>
-						<RefreshCw size={16} />
 						{repositories.isFetching ? "Retrying…" : "Retry"}
 					</button>
 				) : (
@@ -219,13 +208,11 @@ export function AddProjectPanel({
 						disabled={connection.isPending}
 						onClick={() => connection.mutate()}
 					>
-						<ExternalLink size={16} />
 						{connection.isPending ? "Opening GitHub…" : "Connect GitHub"}
 					</button>
 				)}
 				{connected ? (
 					<button type="button" onClick={() => setMulti(true)}>
-						<Layers size={16} />
 						Multi-repo
 					</button>
 				) : null}
@@ -267,7 +254,6 @@ export function AddProjectPanel({
 				</form>
 			) : null}
 			<label className="model-picker-search project-picker-search">
-				<Search size={16} aria-hidden="true" />
 				<input
 					type="search"
 					placeholder="Search repositories"
@@ -287,7 +273,7 @@ export function AddProjectPanel({
 					onClick={() => void repositories.refetch()}
 				>
 					<RefreshCw
-						size={14}
+						size={12}
 						data-spinning={repositories.isFetching || undefined}
 					/>
 				</button>
@@ -323,7 +309,6 @@ export function AddProjectPanel({
 								title={repository.fullName}
 								onClick={() => save.mutate(repository)}
 							>
-								<Folder size={16} aria-hidden="true" />
 								<span className="project-picker-name">
 									<strong>
 										{slash > 0

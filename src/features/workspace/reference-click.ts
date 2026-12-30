@@ -12,6 +12,8 @@ export type PanelReference = {
 	readonly number: number;
 	/** Its page on GitHub. */
 	readonly url: string;
+	/** The project its repository belongs to, when it is not the open one's. */
+	readonly projectId?: string;
 	/** Another chat whose branch is this pull request's head. */
 	readonly ownerChat?: { readonly id: string; readonly title: string };
 };
@@ -34,10 +36,11 @@ export function referenceClick(input: {
 	readonly owner: string;
 	readonly repo: string;
 	readonly number: number;
-	/** The project's connected repository the reference names. */
+	/** The repository the reference names (reference-repository.ts). */
 	readonly repository: {
 		readonly installationId?: number | null;
 		readonly repositoryId?: number | null;
+		readonly projectId?: string;
 	};
 	/** A chat fills the page (not the Pull requests, Issues or Memory page). */
 	readonly chatShowing: boolean;
@@ -51,7 +54,8 @@ export function referenceClick(input: {
 	readonly ownerChat?: { readonly id: string; readonly title: string };
 }): ReferenceClick {
 	if (!input.chatShowing) return { action: "work-page" };
-	const { installationId, repositoryId } = input.repository;
+	const { installationId, repositoryId, projectId } = input.repository;
+	const inProject = projectId ? { projectId } : {};
 	if (!installationId || !repositoryId) return { action: "github" };
 	const url = `https://github.com/${input.owner}/${input.repo}/${
 		input.kind === "issue" ? "issues" : "pull"
@@ -66,6 +70,7 @@ export function referenceClick(input: {
 				repositoryId,
 				number: input.number,
 				url,
+				...inProject,
 			},
 		};
 	const own =
@@ -83,6 +88,7 @@ export function referenceClick(input: {
 			repositoryId,
 			number: input.number,
 			url,
+			...inProject,
 			...(input.ownerChat
 				? {
 						ownerChat: {
