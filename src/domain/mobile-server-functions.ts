@@ -16,6 +16,7 @@ const AGENTS = "src/features/sessions/agent-session.fn.ts";
 const PLANS = "src/features/sessions/subscription-accounts.fn.ts";
 const GROK = "src/features/sessions/xai-subscription.fn.ts";
 const PREVIEWS = "src/features/workspace/preview.fn.ts";
+const PROJECTS = "src/features/projects/project.fn.ts";
 const FILES = "src/features/workspace/explorer.fn.ts";
 const USAGE = "src/features/workspace/subscription-usage.fn.ts";
 const PUSHES = "src/features/sessions/push-approval.fn.ts";
@@ -25,6 +26,12 @@ export const SERVER_FUNCTIONS = {
 	archiveChat: {
 		file: AGENTS,
 		name: "deleteProjectAgentSession",
+		method: "POST",
+	},
+	archived: { file: PROJECTS, name: "listArchivedFn", method: "GET" },
+	restoreArchived: {
+		file: PROJECTS,
+		name: "restoreArchivedFn",
 		method: "POST",
 	},
 	readThreadAsk: { file: AGENTS, name: "readThreadAskFn", method: "GET" },
@@ -58,6 +65,11 @@ export const SERVER_FUNCTIONS = {
 		method: "GET",
 	},
 	planAccounts: { file: PLANS, name: "getSubscriptionAccounts", method: "GET" },
+	removePlanAccount: {
+		file: PLANS,
+		name: "removeSubscriptionAccountFn",
+		method: "POST",
+	},
 	startChatgpt: { file: SESSIONS, name: "startChatgptSignIn", method: "POST" },
 	pollChatgpt: { file: SESSIONS, name: "pollCodexLogin", method: "POST" },
 	startGrok: { file: GROK, name: "startXaiSignIn", method: "POST" },
