@@ -1,18 +1,4 @@
 # Tests that fail on main in CI (Linux): the same ones in all eight runs read on 2026-12-29.
 # scripts/test-ratchet.ts fails CI on any other failing test. Fix a test, then delete its line;
 # never add a line to make a pull request pass.
-#
-# Added 2026-12-11 (failing on main when CI was switched on, not looked into yet):
-#   packages/desktop/src/local/agent-sessions.test.ts, src/local-sessions/import-items.test.ts:
-#     the Cursor fixture sessions are not found on Linux (they pass on macOS).
-packages/desktop/src/local/agent-sessions.test.ts > listing the sessions on this computer finds a session for every supported agent, with the fields the list shows
-packages/desktop/src/local/agent-sessions.test.ts > listing the sessions on this computer shows folders under the home as ~/ and gives the page only opaque ids
-packages/ytimesy-cli/src/repo-snapshot.test.ts > snapshotRepository commits staged, unstaged, deleted and allowed untracked files without touching the checkout
-src/domain/subagent-reader.test.ts > reader Linux user runs a command as the reader inside its own network namespace, the command intact
 src/features/landing/preview/preview-drift.test.tsx > the generated preview is what the product's components render today
-src/local-sessions/import-items.test.ts > every agent's session becomes the cards the timeline renders cursor-agent: marked as imported, user message first, a command card, nothing left running
-src/local-sessions/import-items.test.ts > every agent's session becomes the cards the timeline renders cursor: marked as imported, user message first, a command card, nothing left running
-src/server/services/command-output-artifacts.test.ts > waits without model polling and retrieves complete background output beyond the initial page
-src/server/services/lean-helpers.test.ts > conversation history files writes them to ~/.ytimesy/history/ and cites that path in the compacted summary
-src/server/services/lean-tools.test.ts > files go through one reader, writer and edit engine Glob and Grep search with ripgrep
-tests/rigkit-engine.test.ts > executes the pinned Rigkit engine under Bun and reuses task outputs

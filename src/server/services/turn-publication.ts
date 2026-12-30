@@ -575,6 +575,32 @@ async function branchLacksOpenPullRequest(input: {
 	}
 }
 
+/**
+ * Whether the branch this chat pushed holds any commit of its own: read on the
+ * machine, before anything is said to be opened. A chat that only answered has
+ * none. What cannot be read is left to publication.
+ */
+export async function pushedBranchHasWork(
+	runtime: TurnGitRuntime,
+	providerRef: string,
+	directory: string,
+) {
+	const git = `git -C ${posixShellQuoted(directory)}`;
+	const result = await runtime
+		.exec(
+			providerRef,
+			[
+				"bash",
+				"-lc",
+				`if ${git} rev-parse -q --verify ${PUBLISHED_REF} >/dev/null; then ${git} rev-list --count refs/ytimesy/base..${PUBLISHED_REF}; else echo 0; fi`,
+			],
+			{},
+			15_000,
+		)
+		.catch(() => null);
+	return result?.exitCode !== 0 || result.stdout.trim() !== "0";
+}
+
 /** Commits since the chat's base, or 0 when this exact revision was already pushed. */
 function unpublishedCommitCountCommand(directory: string, revision: string) {
 	const git = `git -C ${posixShellQuoted(directory)}`;
