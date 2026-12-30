@@ -801,7 +801,7 @@ if (values.ui) {
 			await page.keyboard.press("Escape");
 		}
 		// Send a message, to reach the model card if a send can be blocked.
-		const box = page.getByPlaceholder("What would you like to work on?");
+		const box = page.getByPlaceholder("Describe a task");
 		if (await box.count()) {
 			await box.fill("fix the login bug");
 			await box.press("Enter");
@@ -822,7 +822,7 @@ if (values.ui) {
 		dismissPrivacy: true,
 		act: async (page) => {
 			await page.keyboard.press("Control+Shift+O");
-			await page.getByPlaceholder("What would you like to work on?").waitFor();
+			await page.getByPlaceholder("Describe a task").waitFor();
 			const where = page.locator("[data-kind=where-it-runs]");
 			await where.waitFor({ timeout: 15_000 });
 			await where.getByRole("button").first().click();
@@ -883,12 +883,12 @@ if (values.browser) {
 		await page.getByText("Short chat").first().waitFor();
 		await page.keyboard.press("Meta+Shift+O");
 		await page
-			.getByPlaceholder("What would you like to work on?")
+			.getByPlaceholder("Describe a task")
 			.waitFor({ timeout: 10_000 })
 			.catch(() =>
 				page.locator(".sidebar-section-add").first().click({ force: true }),
 			);
-		await page.getByPlaceholder("What would you like to work on?").waitFor();
+		await page.getByPlaceholder("Describe a task").waitFor();
 		const where = page.locator("[data-kind=where-it-runs]");
 		await where.waitFor({ timeout: 30_000 });
 		check(
@@ -936,7 +936,7 @@ if (values.browser) {
 				);
 		});
 		await page
-			.getByPlaceholder("What would you like to work on?")
+			.getByPlaceholder("Describe a task")
 			.fill("Add hello.txt");
 		await page.getByRole("button", { name: "Send", exact: true }).click();
 		const miniId = devices.rows.find((row) => row.name === "Mac mini")?.id;
@@ -1032,7 +1032,7 @@ if (values.browser) {
 		// A new chat to a computer that went offline since the list was read:
 		// the person gets the server's own sentence, not a generic error.
 		await page.keyboard.press("Meta+Shift+O");
-		await page.getByPlaceholder("What would you like to work on?").waitFor();
+		await page.getByPlaceholder("Describe a task").waitFor();
 		await page
 			.locator("[data-kind=where-it-runs]")
 			.getByRole("button")
@@ -1044,7 +1044,7 @@ if (values.browser) {
 			.getByText("parser")
 			.waitFor();
 		await page
-			.getByPlaceholder("What would you like to work on?")
+			.getByPlaceholder("Describe a task")
 			.fill("Add a second thing");
 		await database().query(
 			"update local_device set last_seen_at=now()-interval '1 hour' where id=$1",
@@ -1052,7 +1052,7 @@ if (values.browser) {
 		);
 		await page.keyboard.press("Escape");
 		await page
-			.getByPlaceholder("What would you like to work on?")
+			.getByPlaceholder("Describe a task")
 			.press("Enter");
 		await page
 			.getByText(/Mac mini is offline/)
@@ -1253,7 +1253,7 @@ await step("composer", async () => {
 	// A new chat: "Where it runs" picks this computer, and the picker then
 	// lists only this computer's models, grouped by the login behind them.
 	await page.keyboard.press("Control+Shift+O");
-	await page.getByPlaceholder("What would you like to work on?").waitFor();
+	await page.getByPlaceholder("Describe a task").waitFor();
 	const where = page.locator("[data-kind=where-it-runs]");
 	await where.waitFor({ timeout: 30_000 });
 	await where.getByRole("button").first().click();
@@ -1276,7 +1276,7 @@ await step("composer", async () => {
 await step("local-turn", async () => {
 	// Still in the new chat, on a model of this computer, the folder chosen.
 	await page
-		.getByPlaceholder("What would you like to work on?")
+		.getByPlaceholder("Describe a task")
 		.fill("Add hello.txt");
 	page.on("console", (message) => {
 		if (message.type() === "error" || message.type() === "warning")
@@ -1620,7 +1620,7 @@ await step("where-it-runs", async () => {
 	await page.goto(origin);
 	await page.getByText("Short chat").first().waitFor({ timeout: 30_000 });
 	await page.keyboard.press("Control+Shift+O");
-	await page.getByPlaceholder("What would you like to work on?").waitFor();
+	await page.getByPlaceholder("Describe a task").waitFor();
 	const where = page.locator("[data-kind=where-it-runs]");
 	await where.waitFor({ timeout: 30_000 });
 	await where.getByRole("button").first().click();
