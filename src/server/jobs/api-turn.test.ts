@@ -3567,6 +3567,7 @@ describe("a builder's first request before its workspace is ready", () => {
 				releaseVm: vi.fn(async () => {
 					order.push("release");
 				}),
+				memoryParts: vi.fn(async (): Promise<unknown> => null),
 				attach: async (
 					messages: unknown,
 					_items: unknown,
@@ -3668,7 +3669,44 @@ describe("a builder's first request before its workspace is ready", () => {
 				await runApiTurn({} as WorkspaceMachines, rootTurn, firstStep()),
 			).toBe("completed");
 			expect(order).toEqual(["model", "workspace"]);
-			expect(clone.checkouts).toEqual(["skipped"]);
+			expect(clone.memory.memoryParts).toHaveBeenCalledTimes(1);
+			expect(clone.checkouts).toEqual([]);
+		});
+
+		const earlyRequest = async (clone: ReturnType<typeof heldClone>) => {
+			clone.done();
+			const workspace = heldWorkspace();
+			// The rest of the setup: as long as the recall budget itself.
+			mocks.preparedDirectory.mockImplementation(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 400));
+				return "/repo";
+			});
+			let sent = "";
+			mocks.stepRuntime.mockImplementation(async (input) => {
+				sent = JSON.stringify(input.messages);
+				await input.onEvent({ type: "text-delta", id: "r", text: "ananab" });
+				setTimeout(() => workspace.ready(), 5);
+				return { messages: input.messages, outcome: "completed" };
+			});
+			expect(
+				await runApiTurn({} as WorkspaceMachines, rootTurn, firstStep()),
+			).toBe("completed");
+			return sent;
+		};
+
+		it("recalls memory beside the setup, so a lookup past the budget still makes the first request", async () => {
+			const clone = heldClone();
+			clone.memory.memoryParts.mockImplementation(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 600));
+				return { at: 0, parts: ["<memory>uses pnpm</memory>"], recall: null };
+			});
+			expect(await earlyRequest(clone)).toContain("uses pnpm");
+		});
+
+		it("sends the first request without memory when the lookup fails", async () => {
+			const clone = heldClone();
+			clone.memory.memoryParts.mockRejectedValue(new Error("unavailable"));
+			expect(await earlyRequest(clone)).not.toBe("");
 		});
 
 		it("marks missing paths from the checkout when the first request waits for it anyway", async () => {
