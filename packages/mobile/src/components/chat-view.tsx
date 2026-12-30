@@ -51,7 +51,7 @@ import {
 	Press,
 	Txt,
 } from "@/components/ui";
-import { type Chat, elapsed, projectName } from "@/lib/chats";
+import { type Chat, canStartIn, elapsed, projectName } from "@/lib/chats";
 import { chatWebUrl } from "@/lib/links";
 import { openSheet } from "@/lib/open-sheet";
 import { color, space } from "@/lib/theme";
@@ -123,18 +123,23 @@ export function ChatView({
 				actions={
 					sessionId ? (
 						<>
-							<IconButton
-								icon={SquarePen}
-								label="New thread"
-								onPress={() => newThread(projectId)}
-								testID="new-thread"
-							/>
-							<IconButton
-								icon={Ellipsis}
-								label="Thread actions"
-								onPress={() => chatMenu(chat, listed)}
-								testID="chat-menu"
-							/>
+							{!project || canStartIn(project) ? (
+								<IconButton
+									icon={SquarePen}
+									label="New thread"
+									onPress={() => newThread(projectId)}
+									testID="new-thread"
+								/>
+							) : null}
+							{/* Its files, terminal and archive are on the computer. */}
+							{chat.place() ? null : (
+								<IconButton
+									icon={Ellipsis}
+									label="Thread actions"
+									onPress={() => chatMenu(chat, listed)}
+									testID="chat-menu"
+								/>
+							)}
 						</>
 					) : null
 				}
@@ -192,11 +197,13 @@ function Title({
 }) {
 	const agent = chat?.role === "y2";
 	const branch = chat?.workingBranch ?? state.branch;
-	const detail = agent
-		? project
-		: [chat ? threadLabel(project, chat) : project, branch]
-				.filter(Boolean)
-				.join(" · ");
+	const detail = [
+		agent || !chat ? project : threadLabel(project, chat),
+		agent ? null : branch,
+		chat?.deviceId ? chat.computerName : null,
+	]
+		.filter(Boolean)
+		.join(" · ");
 	return (
 		<View accessibilityRole="header" accessible style={styles.title}>
 			<View style={styles.titleLine}>

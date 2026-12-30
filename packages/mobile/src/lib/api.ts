@@ -59,7 +59,8 @@ export function watchSession(listener: (session: string | null) => void) {
 export function requestHeaders(): Record<string, string> {
 	return {
 		Origin: BASE_URL,
-		"User-Agent": `ytimesy-mobile/${APP_VERSION} (${Platform.OS})`,
+		// A computer names the device by this when it asks to show its threads.
+		"User-Agent": `ytimesy-mobile/${APP_VERSION} (${Platform.OS === "ios" ? "iPhone" : "Android"})`,
 		...(session ? { Cookie: session } : {}),
 	};
 }
@@ -155,6 +156,35 @@ export async function postJson<T>(path: string, body: unknown) {
 			body: JSON.stringify(body),
 		}),
 	);
+}
+
+/** The first question to a computer waits there for a person to allow it. */
+const COMPUTER_TIMEOUT_MS = 90_000;
+
+/** An answer relayed from a computer, line by line; a refusal has a code. */
+export async function postLines(
+	path: string,
+	body: unknown,
+	refused: (code: string) => Error,
+) {
+	const response = await request(
+		path,
+		{
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		},
+		COMPUTER_TIMEOUT_MS,
+	);
+	const text = await response.text();
+	if (response.ok) return text;
+	let code: unknown;
+	try {
+		code = (JSON.parse(text) as { error?: unknown }).error;
+	} catch {
+		// Not the server's own words.
+	}
+	throw typeof code === "string" ? refused(code) : answered(response.status);
 }
 
 /** Deletes the signed-in account; `confirmation` is what the person typed. */

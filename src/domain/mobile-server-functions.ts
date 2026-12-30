@@ -34,6 +34,11 @@ export const SERVER_FUNCTIONS = {
 		name: "restoreArchivedFn",
 		method: "POST",
 	},
+	computers: {
+		file: "src/features/local-devices/local-devices.fn.ts",
+		name: "localDevicesFn",
+		method: "GET",
+	},
 	readThreadAsk: { file: AGENTS, name: "readThreadAskFn", method: "GET" },
 	answerThread: { file: AGENTS, name: "answerThreadFn", method: "POST" },
 	readChat: { file: SESSIONS, name: "getCodexSessionDelta", method: "GET" },

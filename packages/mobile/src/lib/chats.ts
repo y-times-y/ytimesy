@@ -1,5 +1,6 @@
 import type { SessionTurnStatus } from "#/domain/session-item";
 import { type ChatWaitingOn, sidebarStatusGroup } from "#/domain/sidebar-chats";
+import type { ComputerPlace } from "./computer";
 
 export type Project = {
 	readonly id: string;
@@ -8,6 +9,8 @@ export type Project = {
 	readonly branch: string;
 	readonly repositoryId?: number | null;
 	readonly installationId?: number | null;
+	/** It is on the person's computer, not in the account. */
+	readonly computer?: ComputerPlace;
 };
 
 /** One row of `listProjectAgentSessions`, with the project it was listed for. */
@@ -28,6 +31,8 @@ export type Chat = {
 	readonly waitsForSetup?: boolean;
 	readonly threadNumber?: number | null;
 	readonly role?: "y2";
+	/** The computer that holds it, for a thread that is not in the account. */
+	readonly deviceId?: string;
 	readonly computerName?: string | null;
 	readonly executionPlace?: "cloud" | "device" | null;
 };
@@ -35,6 +40,10 @@ export type Chat = {
 export function projectName(project: Project | undefined) {
 	return project?.name || project?.fullName.split("/").at(-1) || "Project";
 }
+
+/** Whether a thread can be started there from the phone. */
+export const canStartIn = ({ computer }: Project) =>
+	!computer || (computer.device.online && computer.folderId !== undefined);
 
 export const isRunning = (chat: Pick<Chat, "turnStatus" | "starting">) =>
 	chat.turnStatus === "running" || chat.starting === true;

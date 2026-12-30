@@ -442,6 +442,81 @@ def queued():
     see("and in blue")
 
 
+def computer():
+    """Threads on the person's computer: allowed there, read, answered, begun."""
+    server("reset?computer=ask")
+    launch("What should we build?")
+    open_sidebar()
+    see("Allow this phone on your computer", 20)
+    shot("computer-asks")
+    server("computer?allow=yes")
+    see("Speed up the shop page", 20)
+    gone("Allow this phone on your computer")
+    see("Tidy my notes")
+    shot("computer-listed")
+    tap("Speed up the shop page")
+    in_view("It loads every product image at once")
+    assert not any("Attach an image" in t for t in texts()), "a computer takes text only"
+    shot("computer-thread")
+    see("shop · MacBook")
+    adb("shell", "input", "tap", *composer_at())
+    time.sleep(0.8)
+    write("and the cart")
+    tap("Send")
+    see("and the cart", 4)
+    in_view("I ran the checks and they pass.")
+    shot("computer-replied")
+    tap("New thread")
+    see("What should we build?")
+    adb("shell", "input", "tap", *composer_at())
+    time.sleep(0.8)
+    write("make a banner")
+    tap("Send")
+    in_view("You said")
+    until(lambda: chat("make a banner"), "the thread is on the computer")
+
+
+def composer_at():
+    """Where to tap to type, on a thread with no attach button."""
+    def field():
+        return next((i for i in screen() if i["text"] in ("Ask anything", "Add a follow-up")), None)
+    item = until(field, "find the composer")
+    return str(int(item["x"])), str(int(item["y"]))
+
+
+def computer_off():
+    """It says so, its open thread stays, and it comes back by itself."""
+    server("reset?computer=on")
+    launch("What should we build?")
+    open_sidebar()
+    see("Speed up the shop page", 20)
+    tap("Tidy my notes")
+    see("Sorted by month.")
+    server("computer?mode=off")
+    see("Reconnecting", 25)
+    see("Sorted by month.")
+    tap("Open sidebar")
+    see("Off, or ytimesy is not open there", 30)
+    gone("Speed up the shop page")
+    shot("computer-off")
+    server("computer?mode=on")
+    see("Speed up the shop page", 30)
+
+
+def computer_denied():
+    server("reset?computer=ask")
+    launch("What should we build?")
+    open_sidebar()
+    see("Allow this phone on your computer", 20)
+    server("computer?allow=no")
+    see("Not allowed. Tap to ask again", 20)
+    server("computer?allow=ask")
+    tap("MacBook")
+    see("Allow this phone on your computer", 20)
+    server("computer?allow=yes")
+    see("Speed up the shop page", 20)
+
+
 def setup():
     """A brand-new account, with no computer: GitHub, a new repository, a plan, and a first message."""
     server("reset?account=new")
@@ -596,7 +671,7 @@ def delete_account():
     assert server()["deletions"] == 2, server()["deletions"]
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, asleep_changes, refused_message, merge, preview, terminal, older, archive, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]

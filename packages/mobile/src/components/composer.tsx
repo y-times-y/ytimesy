@@ -228,13 +228,16 @@ export function Composer({
 					value={draft}
 				/>
 				<View style={styles.bar}>
-					<IconButton
-						disabled={images.length >= MOST_IMAGES}
-						icon={Plus}
-						label="Attach an image"
-						onPress={attach}
-						tint={color.secondary}
-					/>
+					{/* A computer takes text only from here. */}
+					{chat.place() ? null : (
+						<IconButton
+							disabled={images.length >= MOST_IMAGES}
+							icon={Plus}
+							label="Attach an image"
+							onPress={attach}
+							tint={color.secondary}
+						/>
+					)}
 					<Press
 						accessibilityLabel={`Model: ${model?.label ?? "none"}${level ? `, ${level.label}` : ""}`}
 						onPress={() =>
