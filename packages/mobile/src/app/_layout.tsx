@@ -110,6 +110,16 @@ export default function RootLayout() {
 								options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }}
 							/>
 							<Stack.Screen
+								name="terminal"
+								options={{
+									// A swipe down scrolls the terminal; it does not close it.
+									gestureEnabled: false,
+									presentation:
+										Platform.OS === "ios" ? "fullScreenModal" : "card",
+									title: "Terminal",
+								}}
+							/>
+							<Stack.Screen
 								name="changes"
 								options={{
 									presentation: Platform.OS === "ios" ? "modal" : "card",

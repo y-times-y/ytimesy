@@ -199,4 +199,35 @@ final class Journeys: XCTestCase {
 		see("Hello from your app", 20)
 		keep("setup-p3-app")
 	}
+
+	/// A shell on the thread's machine: typing, deleting, Ctrl and Enter.
+	func test8Terminal() throws {
+		arrive()
+		element("Fix flaky checkout test").tap()
+		XCTAssertTrue(id("chat-menu").waitForExistence(timeout: 10))
+		id("chat-menu").tap()
+		app.buttons["Terminal"].firstMatch.tap()
+		XCTAssertTrue(id("terminal-screen").waitForExistence(timeout: 10))
+		sleep(2)  // Typed with no tap first: the field has the keyboard by itself.
+		app.typeText("echo hellp")
+		app.typeText(XCUIKeyboardKey.delete.rawValue)
+		app.typeText("o\n")
+		keep("setup-t1-terminal")
+		XCTAssertEqual(try ran(), ["echo hello"])
+		app.buttons["Ctrl"].firstMatch.tap()
+		app.typeText("c")
+		app.buttons["Control C"].firstMatch.tap()
+		usleep(700_000)
+		XCTAssertEqual(try ran(), ["echo hello", "^C", "^C"])
+		app.typeText("echo x")
+		app.typeText(XCUIKeyboardKey.delete.rawValue)
+		app.typeText("y\n")
+		usleep(700_000)
+		XCTAssertEqual(try ran().last, "echo y")
+		keep("setup-t2-control")
+	}
+
+	private func ran() throws -> [String] {
+		(try read("state")["terminal"] as? [String: Any])?["ran"] as? [String] ?? []
+	}
 }

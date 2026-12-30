@@ -42,7 +42,7 @@ export function retryDelay(failures: number) {
 }
 
 // React Native's socket takes headers; the web's type does not say so.
-const SocketWithHeaders = WebSocket as unknown as new (
+export const SocketWithHeaders = WebSocket as unknown as new (
 	url: string,
 	protocols: undefined,
 	options: { headers: Record<string, string> },
