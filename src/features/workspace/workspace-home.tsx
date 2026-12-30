@@ -362,7 +362,7 @@ import { ModPart } from "../mods/mod-parts";
 import { modThreadsOf, useModPaletteItems } from "../mods/mod-small-slots";
 import { modThreads } from "../mods/mod-surface-services";
 import { noteFirstAnswer } from "../onboarding/first-answer";
-import { FirstHello } from "../onboarding/first-hello";
+import { FirstHello, FirstProjectNote } from "../onboarding/first-hello";
 import {
 	connectionLost,
 	requestJson,
@@ -5561,8 +5561,7 @@ export function WorkspaceHome({
 			projectCount: projects.data?.length ?? null,
 			chatCount: allChatListsLoaded ? personalChatCount : null,
 		});
-	// The hello has the message box where the first chat will have it.
-	const paneLayout = followUpLayout || greeting ? "chat" : "empty";
+	const paneLayout = followUpLayout ? "chat" : "empty";
 	const splitRatio = inspectorSplitRatio({
 		custom: customSplit,
 		pane: inspectorPaneWidth({
@@ -6496,6 +6495,17 @@ export function WorkspaceHome({
 												setupPlaceholder={setupPlaceholder}
 												branchless={ySquaredOpen}
 												greeting={greeting}
+												headlineNote={
+													greeting && selectedProject
+														? (send) => (
+																<FirstProjectNote
+																	key={selectedProject.id}
+																	project={selectedProject}
+																	onSend={send}
+																/>
+															)
+														: undefined
+												}
 												projectComputer={projectComputer}
 												openChatMoved={openChatMoved && !composerDraft}
 												mentionThreads={mentionThreads}
@@ -6506,14 +6516,12 @@ export function WorkspaceHome({
 																	{...(welcome ? { welcome } : {})}
 																/>
 															)
-														: greeting
-															? (send, _welcome, waiting) => (
+														: greeting && !selectedProject
+															? (_send, _welcome, waiting) => (
 																	<FirstHello
 																		accountName={account?.name}
-																		project={selectedProject}
 																		projects={projects.data ?? []}
 																		waiting={waiting}
-																		onSend={send}
 																		onChooseRepository={openRepositoryPicker}
 																		onOpenedFolder={(project) =>
 																			selectProject(project.id)

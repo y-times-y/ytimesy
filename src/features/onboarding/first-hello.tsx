@@ -34,6 +34,7 @@ import { getSetupState } from "./setup-state.fn";
 /** Reading GitHub never holds the greeting longer than this. */
 const LOOK_LIMIT_MS = 8_000;
 const READ_SESSION_LIMIT_MS = 15_000;
+const NO_PROJECT_LINE = "What should we work on?";
 /** Set while the person is away at GitHub: the picker opens when they are back. */
 const CHOOSING_KEY = "ytimesy.choosing-repository";
 
@@ -46,36 +47,21 @@ export type FirstHelloActions = {
 };
 
 /**
- * The first screen of a new account: the app says one true thing about the
- * person's work and offers to do it. Nothing here runs a model; what the
- * message still needs (a repository, a plan) is asked for once it is sent.
+ * The first screen of a new account, before it has a project. Nothing here
+ * runs a model; what the message still needs (a repository, a plan) is asked
+ * for once it is sent.
  */
 export function FirstHello({
 	accountName,
-	project,
-	projects,
-	waiting,
-	onSend,
-	...actions
+	...rest
 }: FirstHelloActions & {
 	readonly accountName: string | null | undefined;
-	readonly project: Project | undefined;
 	readonly projects: readonly Project[];
 	/** A message was sent and waits in the box for a project. */
 	readonly waiting: boolean;
-	readonly onSend: (text: string) => void;
 }) {
 	useEffect(rememberFirstHello, []);
-	return project ? (
-		<ProjectHello project={project} onSend={onSend} />
-	) : (
-		<NoProjectHello
-			greeting={helloGreeting(accountName)}
-			projects={projects}
-			waiting={waiting}
-			{...actions}
-		/>
-	);
+	return <NoProjectHello greeting={helloGreeting(accountName)} {...rest} />;
 }
 
 function HelloFrame(props: {
@@ -92,13 +78,19 @@ function HelloFrame(props: {
 	);
 }
 
-function ProjectHello({
+/**
+ * One line under a new account's first headline: what the project needs, as
+ * GitHub says it, with one press to have it done. The line keeps its room
+ * while GitHub is read, so nothing moves when it lands.
+ */
+export function FirstProjectNote({
 	project,
 	onSend,
 }: {
 	readonly project: Project;
 	readonly onSend: (text: string) => void;
 }) {
+	useEffect(rememberFirstHello, []);
 	const repository = useMemo(
 		() => connectedRepositories([project])[0],
 		[project],
@@ -121,31 +113,27 @@ function ProjectHello({
 			return answer?.attention ?? null;
 		},
 	});
-	const name = repository?.name ?? project.name;
-	if (repository && looked.isPending)
+	if (!repository) return null;
+	if (looked.isPending)
 		return (
-			<HelloFrame
-				line={
-					<span className="session-shimmer" role="status">
-						Looking at {name}…
-					</span>
-				}
-			/>
+			<p className="first-project-note" role="status">
+				<span className="session-shimmer">Looking at {repository.name}…</span>
+			</p>
 		);
-	const { line, action } = repositoryFinding(name, looked.data ?? null);
+	const { line, action } = repositoryFinding(looked.data ?? null);
 	return (
-		<HelloFrame line={line}>
+		<p className="first-project-note" role="status">
+			{line}
 			{action ? (
 				<button
 					type="button"
-					className="first-hello-primary"
 					title={action.request}
 					onClick={() => onSend(action.request)}
 				>
 					{action.label}
 				</button>
 			) : null}
-		</HelloFrame>
+		</p>
 	);
 }
 
@@ -198,19 +186,19 @@ function NoProjectHello({
 					<span className="first-hello-web">
 						{waiting
 							? "Choose a repository and I’ll start on it."
-							: `${greeting} Show me a project and I’ll tell you what needs attention.`}
+							: NO_PROJECT_LINE}
 					</span>
 					<span className="first-hello-desktop">
 						{waiting ? (
 							"Open a folder and I’ll start on it."
 						) : somethingElse ? (
-							"What should we work on?"
+							NO_PROJECT_LINE
 						) : looking || !desktop ? (
 							<span className="session-shimmer">
 								{greeting} Looking at your recent work…
 							</span>
 						) : (
-							`${greeting} Open a folder and let’s get to work.`
+							NO_PROJECT_LINE
 						)}
 					</span>
 				</>

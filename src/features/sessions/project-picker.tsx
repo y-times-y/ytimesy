@@ -6,7 +6,7 @@ import {
 	PopoverTrigger,
 } from "#/components/ui/popover";
 import { projectChoices } from "#/domain/add-project";
-import type { Project } from "#/domain/projects";
+import { type Project, projectFolderName } from "#/domain/projects";
 import { AddProjectPanel } from "../projects/add-project-panel";
 import { useMenuPlace } from "./menu-shift";
 
@@ -18,6 +18,7 @@ export function ProjectPicker({
 	onOpenChange,
 	adding: addingRequested,
 	onAddingChange,
+	headline = false,
 }: {
 	projects: Project[];
 	selectedProject?: Project;
@@ -27,6 +28,8 @@ export function ProjectPicker({
 	/** The picker shows the add-project flow (folder, GitHub, new repository, several) instead of the list. */
 	adding?: boolean;
 	onAddingChange?: (adding: boolean) => void;
+	/** The picker is the project's name in the new chat's headline (new-chat-headline.tsx). */
+	headline?: boolean;
 }) {
 	const listId = useId();
 	const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
@@ -61,6 +64,11 @@ export function ProjectPicker({
 		selectedProject?.fullName ||
 		(firstProject ? FIRST_PROJECT_LABEL : CHOOSE_PROJECT_LABEL);
 
+	const shownLabel =
+		headline && selectedProject
+			? projectFolderName(triggerLabel)
+			: triggerLabel;
+
 	function reset() {
 		setQuery("");
 		setActiveIndex(0);
@@ -87,11 +95,13 @@ export function ProjectPicker({
 				className="context-select project-select"
 				aria-label="Project"
 				// No project yet: the workspace's one call to action, drawn as a pill.
-				data-empty={firstProject || undefined}
+				data-empty={firstProject || (headline && !selectedProject) || undefined}
 				title={triggerLabel}
 			>
-				<Folder size={14} aria-hidden="true" />
-				<span>{triggerLabel}</span>
+				{headline && selectedProject ? null : (
+					<Folder size={14} aria-hidden="true" />
+				)}
+				<span>{shownLabel}</span>
 				<ChevronDown className="size-3" />
 			</PopoverTrigger>
 			<PopoverContent
