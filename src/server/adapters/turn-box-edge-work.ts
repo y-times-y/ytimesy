@@ -42,6 +42,8 @@ export async function ownerOf(turn: Pick<ApiTurn, "user_id" | "session_id">) {
 
 type Settled = "completed" | "failed" | "cancelled";
 
+const SLOW_STEP_MS = 3_000;
+
 /**
  * After a box's turn settled (the edge's `finalize`): the push and pull
  * request of changes the edge committed, then, for a completed turn, the
@@ -65,6 +67,7 @@ export async function afterBoxTurnSettled(
 		const owner = await ownerOf(turn);
 		if (!owner) return;
 		const run = async (label: string, step: () => Promise<unknown>) => {
+			const started = Date.now();
 			try {
 				await step();
 			} catch (error) {
@@ -73,6 +76,14 @@ export async function afterBoxTurnSettled(
 					message: error instanceof Error ? error.message.slice(0, 200) : "?",
 				});
 			}
+			// The next queued message waits for these: 13 to 116 s seen (2026-12-29).
+			const ms = Date.now() - started;
+			if (ms >= SLOW_STEP_MS)
+				console.info("A box turn's post-settle step was slow.", {
+					label,
+					ms,
+					turnId: turn.id,
+				});
 		};
 		// The memory clone's token: released (scrubbed from the chat's VM and
 		// revoked) however the turn ended; the box's own release came after
