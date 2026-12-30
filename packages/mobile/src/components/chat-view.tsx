@@ -237,7 +237,7 @@ function chatMenu(chat: ChatHandle, listed: Chat | undefined) {
 				title: "Preview",
 				icon: AppWindow,
 				onPress: () =>
-					router.push({
+					openSheet({
 						pathname: "/preview",
 						params: { projectId, chatId: sessionId },
 					}),
