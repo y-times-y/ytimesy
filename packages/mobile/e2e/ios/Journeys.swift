@@ -179,4 +179,24 @@ final class Journeys: XCTestCase {
 		see("I ran the checks and they pass.")
 		keep("setup-9-reply")
 	}
+
+	/// The app an agent built, seen on the phone: asked for, then opened.
+	func test7PreviewTheApp() throws {
+		arrive()
+		element("Fix flaky checkout test").tap()
+		XCTAssertTrue(id("chat-menu").waitForExistence(timeout: 10))
+		id("chat-menu").tap()
+		app.buttons["Preview"].firstMatch.tap()
+		XCTAssertTrue(id("start-app").waitForExistence(timeout: 10))
+		keep("setup-p1-none")
+		id("start-app").tap()
+		see("I ran the checks and they pass.")
+		id("chat-menu").tap()
+		app.buttons["Preview"].firstMatch.tap()
+		XCTAssertTrue(id("open-3000").waitForExistence(timeout: 10))
+		keep("setup-p2-running")
+		id("open-3000").tap()
+		see("Hello from your app", 20)
+		keep("setup-p3-app")
+	}
 }

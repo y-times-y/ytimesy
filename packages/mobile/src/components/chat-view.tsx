@@ -1,6 +1,7 @@
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { router } from "expo-router";
 import {
+	AppWindow,
 	Archive,
 	ArrowDown,
 	ChevronDown,
@@ -229,6 +230,15 @@ function chatMenu(chat: ChatHandle, listed: Chat | undefined) {
 				onPress: () =>
 					router.push({
 						pathname: "/changes",
+						params: { projectId, chatId: sessionId },
+					}),
+			},
+			{
+				title: "Preview",
+				icon: AppWindow,
+				onPress: () =>
+					openSheet({
+						pathname: "/preview",
 						params: { projectId, chatId: sessionId },
 					}),
 			},
