@@ -96,7 +96,7 @@ import {
 	CLAUDE_STEP_MIN_AWAKE_MS,
 	CLAUDE_STEP_PAUSE_MS,
 } from "./claude-step-pause";
-import { markTurnPhase, turnSpan } from "./turn-timing";
+import { markTurnPhase, noteTurnSpan, turnSpan } from "./turn-timing";
 
 /**
  * One durable step of a Claude Code turn: the Claude Agent SDK runs Claude
@@ -977,6 +977,21 @@ async function followFeed(ctx: {
 	}
 }
 
+/** What the run says of its own start (claude-agent-runner.ts), as the step's sub-phases. */
+function noteClaudeStart(line: string) {
+	const start =
+		/"ytimesy_start":\{"sdk":(\d+),"tools":(\d+),"init":(\d+)\}/.exec(line);
+	if (!start) return;
+	const [sdk, tools, init] = start.slice(1).map(Number) as [
+		number,
+		number,
+		number,
+	];
+	noteTurnSpan("claude:start-sdk", sdk);
+	noteTurnSpan("claude:start-tools", tools - sdk);
+	noteTurnSpan("claude:start-cli", init - tools);
+}
+
 /** Maps a run's output lines into the turn, keeping what later lines need. */
 class ClaudeLineReader {
 	/** Claude Code's own API error line (never shown): why the run is failing. */
@@ -1022,6 +1037,7 @@ class ClaudeLineReader {
 				this.sessionId = effect.sessionId;
 				// These are stream receipt times, not subprocess spawn or provider wire times.
 				markTurnPhase("claude:init-observed");
+				noteClaudeStart(line);
 				if (effect.failedMcpServers.includes(CLAUDE_CODE_MCP_SERVER)) {
 					markTurnPhase("claude:mcp-failure-observed");
 					console.warn("Claude Code could not connect to ytimesy's tools.");

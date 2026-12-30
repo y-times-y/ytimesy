@@ -153,6 +153,12 @@ export function markTurnPhase(phase: string) {
 	activeTiming.getStore()?.mark(phase);
 }
 
+/** Records a sub-phase measured elsewhere (`ms` long, ending now); a no-op outside a step. */
+export function noteTurnSpan(name: string, ms: number) {
+	if (Number.isFinite(ms) && ms >= 0)
+		activeTiming.getStore()?.span?.(name, Date.now() - ms, ms);
+}
+
 /**
  * Times `run` as a sub-phase of the running durable step (its line's
  * `spans`), whether it succeeds or fails; outside a step it is `run`
