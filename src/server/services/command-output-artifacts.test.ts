@@ -172,7 +172,7 @@ it("waits without model polling and retrieves complete background output beyond 
 	const { call, workspace, sessionId, signal } = await fixture();
 	const started = (await call("start_command", {
 		command:
-			'python3 -c \'import sys; print("你" * 32010, end=""); print("ERROR_END", file=sys.stderr)\'',
+			'python3 -c \'import sys; print("你" * 32010, end="", flush=True); print("ERROR_END", file=sys.stderr)\'',
 		maxSeconds: 30,
 	})) as { id: string };
 	const first = (await call("wait_command", {

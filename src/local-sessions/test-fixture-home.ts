@@ -111,6 +111,10 @@ export type AgentFixtureHome = FixtureWorld & {
 /** Writes one session for each of the eight stores into a fresh fixture world. */
 export function createAgentFixtureHome(): AgentFixtureHome {
 	const world = createFixtureWorld();
+	// The stores are looked up under this home, not where the machine says
+	// (GitHub's Linux runners set it).
+	const configHome = process.env.XDG_CONFIG_HOME;
+	delete process.env.XDG_CONFIG_HOME;
 	fs.writeFileSync(
 		path.join(world.repo, ".git", "config"),
 		'[remote "origin"]\n\turl = https://github.com/acme/widgets.git\n',
@@ -174,5 +178,12 @@ export function createAgentFixtureHome(): AgentFixtureHome {
 	const app = createCursorApp(world.home);
 	bubbleComposer(app, "comp-bubbles", world.repo);
 	addCursorWorkspace(app, "ws1", world.repo, ["comp-bubbles"]);
-	return { ...world, plain };
+	return {
+		...world,
+		plain,
+		cleanup() {
+			if (configHome !== undefined) process.env.XDG_CONFIG_HOME = configHome;
+			world.cleanup();
+		},
+	};
 }
