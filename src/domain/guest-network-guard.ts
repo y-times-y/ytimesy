@@ -1,4 +1,5 @@
 import { guestMemoryPolicyScript } from "./guest-memory-policy";
+import { guestWakePolicyScript } from "./guest-wake-policy";
 
 /**
  * Cloud metadata endpoints a guest must never reach: the provider answers on
@@ -49,10 +50,11 @@ done`;
 
 /**
  * Runs the block as root from the builder's user (passwordless sudo). The
- * memory policy goes in the same call: it too needs root on every machine.
+ * memory and wake policies go in the same call: they too need root on every
+ * machine. The wake policy is for later wakes, so nothing waits for it.
  */
 export function guestMetadataBlockCommand() {
-	return `sudo -n bash -c "$(printf %s ${Buffer.from(`${GUEST_METADATA_BLOCK_SCRIPT}\n${guestMemoryPolicyScript()}`, "utf8").toString("base64")} | base64 -d)"`;
+	return `sudo -n bash -c "$(printf %s ${Buffer.from(`${GUEST_METADATA_BLOCK_SCRIPT}\n${guestMemoryPolicyScript()}\n{\n${guestWakePolicyScript()}\n} </dev/null >/dev/null 2>&1 &`, "utf8").toString("base64")} | base64 -d)"`;
 }
 
 /**
