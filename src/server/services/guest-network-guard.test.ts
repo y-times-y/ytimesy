@@ -209,6 +209,7 @@ function probe(reachable: string | null) {
 		join(dir, "timeout"),
 		`#!/bin/sh
 echo "$6" >> "${dir}/probed"
+echo "$1" >> "${dir}/limits"
 test "$6" = "${reachable ?? "none"}" && exit 0
 exit 124
 `,
@@ -229,6 +230,10 @@ it("on EC2 verifies without sudo: every metadata address must be unreachable", (
 	).toEqual(
 		GUEST_METADATA_DESTINATIONS.map(([, destination]) => destination).sort(),
 	);
+	// Blocked addresses never answer, so each limit is time a message waits.
+	expect(
+		new Set(readFileSync(join(dir, "limits"), "utf8").trim().split("\n")),
+	).toEqual(new Set(["0.5"]));
 	const open = probe("169.254.169.254");
 	expect(open.status).not.toBe(0);
 	expect(open.stderr).toContain(
