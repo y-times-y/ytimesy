@@ -242,13 +242,22 @@ export function computerUseInstructions(
 	].join("\n");
 }
 
+/** What the card sends once the person turned computer use on there and macOS allows it. */
+export const COMPUTER_USE_ON_TEXT = "Computer use is on. Carry on.";
+
+/** What each macOS permission is for, in the card. */
+export const COMPUTER_PERMISSION_USE = {
+	accessibility: "To click and type",
+	screen: "To see the app it is using",
+} as const;
+
 /** The tool an agent calls when it needs the desktop and the person's switch is off. */
 export const REQUEST_COMPUTER_USE_TOOL = "request_computer_use";
 export const COMPUTER_USE_REASON_LIMIT = 200;
 
 /** What the agent reads once the card is posted: the turn ends; the next one has the tools. */
 export const COMPUTER_USE_REQUESTED_NOTE =
-	"A Turn on computer use button is now in the chat. End your turn: say in one line what you will do once it is on, and that the person can reply to continue. Do not look for another way to reach the desktop.";
+	"A Turn on computer use button is now in the chat. End your turn: say in one line what you will do once it is on. When the person has turned it on, the chat goes on by itself with a message that says so. Do not look for another way to reach the desktop.";
 
 /**
  * What an agent is told when ytimesy's computer use exists but the person's

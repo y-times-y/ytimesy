@@ -229,6 +229,7 @@ export function SessionTimeline({
 	questionActions,
 	failoverActions,
 	onContinue,
+	onComputerReady,
 	memoryActions,
 	onRemoveQueued,
 	onEditQueued,
@@ -299,6 +300,8 @@ export function SessionTimeline({
 	failoverActions?: FailoverActions;
 	/** Goes on with a request that was cut off; omitted where nobody can send. */
 	onContinue?: () => void;
+	/** Computer use was just turned on from the card in this chat. */
+	onComputerReady?: () => void;
 	recoveryControls?: (messageId: string) => ReactNode;
 	items: readonly SessionItem[];
 	turnStatus: SessionTurnStatus;
@@ -514,7 +517,10 @@ export function SessionTimeline({
 							/>
 						) : row.kind === "item" &&
 							row.item.kind === "computerUseRequest" ? (
-							<ComputerUseRequestCard item={row.item} />
+							<ComputerUseRequestCard
+								item={row.item}
+								onReady={onComputerReady}
+							/>
 						) : row.kind === "item" &&
 							row.item.kind === "modelSwitch" &&
 							row.item.state === "awaitingApproval" ? (
