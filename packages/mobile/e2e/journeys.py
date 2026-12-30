@@ -77,6 +77,15 @@ def gone(text):
     return until(lambda: not any(text in t for t in texts()), f"{text!r} gone")
 
 
+def sheet(title):
+    """A sheet is open and stands where it should: its title clear of the clock."""
+    see(title)
+    height = int(adb("shell", "wm", "size").decode().split("x")[-1])
+    def clear():
+        return any(i["text"] == title and i["y"] > height * 0.15 for i in screen())
+    until(clear, f"the sheet {title!r} in its place")
+
+
 def tap(text, last=False):
     """The control whose text or label is exactly this, else one that holds it."""
     def find():
@@ -369,8 +378,8 @@ def setup():
     tap("Create")
     until(lambda: server()["projects"] == ["test-person/My-first-app"], "repository made")
     see("Project: My-first-app")
-    tap("Connect an AI plan to send")
-    see("AI plans")
+    tap("Connect an AI plan to send")  # The keyboard is up.
+    sheet("AI plans")
     shot("setup-plans")
     tap("Connect ChatGPT")
     see("WXYZ-1234")
@@ -404,6 +413,7 @@ def add_project():
     see("Project: notes")
     assert "test-person/notes" in server()["projects"], server()["projects"]
     tap("Model:")
+    sheet("Model")
     tap("Connect a plan")
     see("AI plans")
     until(lambda: sum("Connected" in t for t in texts()) == 2, "two plans connected")
