@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
 	type BackgroundCommandExit,
@@ -10,6 +9,13 @@ import {
 import { jsonbText } from "../src/domain/jsonb";
 import type { SessionItem } from "../src/domain/session-item";
 import { applyBackgroundCommandExits } from "../src/server/adapters/agent-sessions";
+import {
+	defaultChatProject,
+	MIGRATED_DATABASE_TIMEOUT,
+	migratedDatabase,
+	seedProject,
+	seedUsers,
+} from "./support/migrated-database";
 
 let db: PGlite;
 const query = async (sql: string, values: unknown[] = []) => {
@@ -21,15 +27,10 @@ vi.mock("../src/server/adapters/database", () => ({
 }));
 
 beforeAll(async () => {
-	db = new PGlite();
-	await db.exec(`create role anon; create role authenticated;
-	create table agent_session(id uuid primary key,user_id text not null,turn_status text,items jsonb default '[]',updated_at timestamptz default now());`);
-	for (const file of [
-		"20261026100000_agent_session_item",
-		"20261105100000_agent_session_items_rev",
-	])
-		await db.exec(await readFile(`supabase/migrations/${file}.sql`, "utf8"));
-});
+	db = await migratedDatabase();
+	await seedUsers(db, "alice", "bob");
+	await defaultChatProject(db, await seedProject(db, "alice"));
+}, MIGRATED_DATABASE_TIMEOUT);
 
 afterAll(async () => {
 	await db.close();
@@ -85,7 +86,7 @@ const notice = (id: string) =>
 async function chat(items: unknown, turnStatus = "completed") {
 	const id = randomUUID();
 	await db.query(
-		"insert into agent_session(id,user_id,turn_status,items) values($1,'alice',$2,$3::jsonb)",
+		"insert into agent_session(id,user_id,harness,turn_status,items) values($1,'alice','api',$2,$3::jsonb)",
 		[id, turnStatus, jsonbText(items)],
 	);
 	return id;
@@ -94,7 +95,7 @@ async function chat(items: unknown, turnStatus = "completed") {
 async function stored(id: string) {
 	const row = (
 		await db.query<{ items: unknown; items_rev: number }>(
-			"select items, items_rev from agent_session where id=$1",
+			"select agent_session_effective_items(s) as items, items_rev from agent_session s where id=$1",
 			[id],
 		)
 	).rows[0];
@@ -116,7 +117,7 @@ async function expectSameAsDomain(items: SessionItem[], exits: Exit[]) {
 	const after = await stored(id);
 	const same = (
 		await db.query<{ equal: boolean; text: boolean }>(
-			"select items = $2::jsonb as equal, items::text = ($2::jsonb)::text as text from agent_session where id=$1",
+			"select items = $2::jsonb as equal, items::text = ($2::jsonb)::text as text from (select agent_session_effective_items(s) as items from agent_session s where id=$1) chat",
 			[id, jsonbText(expected)],
 		)
 	).rows[0];

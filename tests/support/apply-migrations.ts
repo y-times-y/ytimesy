@@ -16,10 +16,14 @@ export async function applyMigrationSql(db: PGlite, sql: string) {
 	for (const statement of plan.statements) await db.exec(statement);
 }
 
-/** Every migration in supabase/migrations, in order. */
-export async function applyAllMigrations(db: PGlite) {
+/** Every migration in supabase/migrations, in order; `from` and `before` (timestamps) stop around one to test it on existing rows. */
+export async function applyAllMigrations(
+	db: PGlite,
+	{ from = "", before = "~" }: { from?: string; before?: string } = {},
+) {
 	for (const file of readdirSync(DIRECTORY)
 		.filter((entry) => /^\d{14}_.+\.sql$/.test(entry))
+		.filter((entry) => entry >= from && entry < before)
 		.sort())
 		await applyMigrationSql(db, readFileSync(join(DIRECTORY, file), "utf8"));
 }
