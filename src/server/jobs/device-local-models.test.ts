@@ -11,7 +11,12 @@ import {
 } from "./device-local-models";
 
 const URL_ = "http://127.0.0.1:11434/v1";
-type Answer = { status?: number; json?: unknown; lines?: unknown[] };
+type Answer = {
+	status?: number;
+	json?: unknown;
+	lines?: unknown[];
+	text?: string;
+};
 /** A server that answers by path, and what it was asked. */
 function server(answers: Record<string, Answer | Answer[]>) {
 	const asked: { path: string; body: Record<string, unknown> }[] = [];
@@ -21,6 +26,7 @@ function server(answers: Record<string, Answer | Answer[]>) {
 		const found = answers[path];
 		const answer = Array.isArray(found) ? found.shift() : found;
 		if (!answer) return new Response("{}", { status: 404 });
+		if (answer.text) return new Response(answer.text);
 		return answer.lines
 			? new Response(
 					answer.lines.map((row) => `${JSON.stringify(row)}\n`).join(""),
@@ -280,6 +286,55 @@ it("treats an LM Studio named by its address as LM Studio", async () => {
 		path: "/api/v1/models/load",
 		body: { model: "qwen3-1.7b", context_length: 32_768 },
 	});
+});
+
+it("treats an Ollama named by its address as Ollama: its own chat API, with room", async () => {
+	const answers = () => ({
+		"/": { text: "Ollama is running" },
+		...tags([qwen, { name: "embed:latest", capabilities: ["embedding"] }]),
+		"/v1/models": { json: { data: [{ id: "qwen3:8b" }, { id: "embed" }] } },
+		"/api/chat": { json: { message: { content: "ok" }, done: true } },
+	});
+	expect(
+		await localServerModels(
+			"local-server",
+			{ url: URL_ },
+			server(answers()).fetch,
+		),
+	).toEqual([{ id: "qwen3:8b", label: "qwen3:8b", contextWindow: 32_768 }]);
+	const { fetch, asked } = server(answers());
+	const opened = await openLocalModel({
+		server: "local-server",
+		login: { url: URL_ },
+		modelId: "qwen3:8b",
+		fetch,
+	});
+	await opened.fetch(`${URL_}/chat/completions`, {
+		method: "POST",
+		headers: { authorization: "Bearer mine" },
+		body: JSON.stringify({
+			model: "qwen3:8b",
+			messages: [{ role: "user", content: "hi" }],
+		}),
+	});
+	expect(asked.at(-1)).toMatchObject({
+		path: "/api/chat",
+		body: { options: { num_ctx: 32_768 } },
+	});
+	expect(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.headers).toMatchObject({
+		authorization: "Bearer mine",
+	});
+});
+
+it("does not take a server that only answers Ollama's list for Ollama", async () => {
+	const { fetch } = server({
+		"/": { text: "<html>llama.cpp</html>" },
+		...tags([qwen]),
+		"/v1/models": { json: { data: [{ id: "org/m", max_model_len: 40_000 }] } },
+	});
+	expect(await localServerModels("local-server", { url: URL_ }, fetch)).toEqual(
+		[{ id: "org/m", label: "m", contextWindow: 40_000 }],
+	);
 });
 
 it("still lists what any other named server serves", async () => {

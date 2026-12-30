@@ -41,6 +41,8 @@ export type LocalServerModel = LocalPlanModel & {
 	readonly loadedContext?: number;
 	/** LM Studio only: its roomiest loaded copy, or null when it has to be loaded. */
 	readonly copy?: string | null;
+	/** Served by Ollama, so called through its own chat API. */
+	readonly ollama?: true;
 };
 
 const record = (value: unknown): Row =>
@@ -74,6 +76,22 @@ async function read(login: LocalServerLogin, url: string, fetch: Fetch) {
 	return record(await response.json());
 }
 
+/** Its front page says so; others (llama.cpp) answer Ollama's list as well. */
+async function saysOllama(login: LocalServerLogin, fetch: Fetch) {
+	try {
+		const response = await fetch(`${root(login.url)}/`, {
+			headers: auth(login),
+			redirect: "manual",
+			signal: AbortSignal.timeout(LOOK_MS),
+		});
+		return (
+			response.ok && (await response.text()).trim() === "Ollama is running"
+		);
+	} catch {
+		return false;
+	}
+}
+
 async function readModels(
 	server: LocalServer,
 	login: LocalServerLogin,
@@ -81,10 +99,8 @@ async function readModels(
 ): Promise<LocalServerModel[]> {
 	const lmStudioRows = async () =>
 		rows((await read(login, `${root(login.url)}/api/v1/models`, fetch)).models);
-	if (server === "ollama")
-		return rows(
-			(await read(login, `${root(login.url)}/api/tags`, fetch)).models,
-		)
+	const ollamaModels = async (): Promise<LocalServerModel[]> =>
+		rows((await read(login, `${root(login.url)}/api/tags`, fetch)).models)
 			.filter((row) => text(row.name))
 			.map((row) => {
 				const can = Array.isArray(row.capabilities) ? row.capabilities : null;
@@ -92,13 +108,17 @@ async function readModels(
 				return {
 					id: row.name as string,
 					label: (row.name as string).replace(/:latest$/, ""),
+					ollama: true,
 					// Older versions do not list what a model can do: unknown, not "no".
 					...(can ? { tools: can.includes("tools") } : {}),
 					...(can ? { images: can.includes("vision") } : {}),
 					...(max ? { maxContext: max } : {}),
 				};
 			});
+	if (server === "ollama") return ollamaModels();
 	if (server === "lm-studio") return lmStudioModels(await lmStudioRows());
+	// So can Ollama, whose OpenAI address drops the start of a long prompt.
+	if (await saysOllama(login, fetch)) return ollamaModels();
 	// LM Studio can be named by its address too: with a key, another port, or on
 	// another computer. Its OpenAI list says neither a model's size nor its kind.
 	const named = (await lmStudioRows().catch(() => [])).filter(
@@ -214,7 +234,7 @@ export async function openLocalModel(input: {
 				: `${model.label} can hold only ${model.maxContext?.toLocaleString("en-US")} tokens, too few for coding. Pick another model.`,
 		);
 	const answer = { id: model.id, label: model.label, contextWindow };
-	if (input.server === "ollama")
+	if (model.ollama)
 		return {
 			model: answer,
 			fetch: ollamaChatFetch({
@@ -362,9 +382,13 @@ export function ollamaChatFetch(options: {
 		const streaming = body.stream === true;
 		const format = record(body.response_format);
 		const limit = size(body.max_completion_tokens) ?? size(body.max_tokens);
+		const key = new Headers(init.headers).get("authorization");
 		const answer = await options.fetch(`${root(url)}/api/chat`, {
 			method: "POST",
-			headers: { "content-type": "application/json" },
+			headers: {
+				"content-type": "application/json",
+				...(key ? { authorization: key } : {}),
+			},
 			body: JSON.stringify({
 				model: body.model,
 				messages: ollamaMessages(rows(body.messages), options.images),
