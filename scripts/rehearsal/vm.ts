@@ -44,6 +44,16 @@ export const SLOW_WAKE_MS = 25_000;
 export const REFUSED_STARTS = 2;
 export const DIES_AT = "rehearsal-machine-dies-here";
 
+/** Whether a guest command holds `text`, as it is or in a base64 argument (an agent's bash travels so). */
+export function carriesText(command: string, text: string) {
+	return (
+		command.includes(text) ||
+		(command.match(/[A-Za-z0-9+/]{24,}={0,2}/g) ?? []).some((word) =>
+			Buffer.from(word, "base64").toString("utf8").includes(text),
+		)
+	);
+}
+
 type Run = { code: number; stdout: string; stderr: string };
 
 /**
@@ -311,7 +321,7 @@ if [ -f /tb/workdir ]; then sudo -u ubuntu git -C "$(cat /tb/workdir)" update-in
 			if (
 				trouble?.kind === "dies-mid-turn" &&
 				!trouble.struck &&
-				command.includes(DIES_AT)
+				carriesText(command, DIES_AT)
 			) {
 				trouble.struck++;
 				await dockerOk(["kill", vm]);
