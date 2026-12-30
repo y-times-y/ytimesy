@@ -20,6 +20,12 @@ const PROJECTS = [
 	"tsconfig.edge-executor.json",
 ];
 
+/**
+ * The desktop app and its proofs need Electron's types, which only its own
+ * install has: `pnpm typecheck` in packages/desktop checks them (desktop.yml).
+ */
+const ELSEWHERE = /^(packages\/desktop|scripts\/browser-tools-proof)\//;
+
 /** `tsc --pretty false` output as lines without positions, and where each was seen. */
 export function typeErrors(output: string, project: string) {
 	return output.split("\n").flatMap((line) => {
@@ -32,6 +38,7 @@ export function typeErrors(output: string, project: string) {
 				: [];
 		}
 		const [, file, row, code, message] = found;
+		if (ELSEWHERE.test(file as string)) return [];
 		return [
 			{
 				key: `${project} ${file} ${code}: ${(message as string).slice(0, 160).trim()}`,
