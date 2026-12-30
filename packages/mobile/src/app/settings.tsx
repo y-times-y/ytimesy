@@ -15,7 +15,10 @@ const LINKS = [
 	{ title: "Terms", path: "/terms" },
 ] as const;
 
-const SCREENS = [{ title: "AI plans", path: "/plans" }] as const;
+const SCREENS = [
+	{ title: "AI plans", path: "/plans" },
+	{ title: "Archived", path: "/archived" },
+] as const;
 
 export default function SettingsSheet() {
 	const account = useApp((state) => state.account);

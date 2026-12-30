@@ -63,6 +63,9 @@ const functions = new Map(
 		[PREVIEWS, "openWorkspacePreviewFn", "POST"],
 		[PREVIEWS, "setWorkspacePreviewSharingFn", "POST"],
 		[PLANS, "getSubscriptionAccounts", "GET"],
+		[PLANS, "removeSubscriptionAccountFn", "POST"],
+		["src/features/projects/project.fn.ts", "listArchivedFn", "GET"],
+		["src/features/projects/project.fn.ts", "restoreArchivedFn", "POST"],
 		[SESSIONS, "startChatgptSignIn", "POST"],
 		[SESSIONS, "pollCodexLogin", "POST"],
 		[GROK, "startXaiSignIn", "POST"],
@@ -125,6 +128,7 @@ function seed() {
 			{ id: api, name: "api", fullName: "acme/api", branch: "main", repositoryId: 2, installationId: 1 },
 		],
 		chats: new Map(),
+		archived: [],
 		secrets: [],
 		merged: new Set(),
 		deletions: 0,
@@ -568,8 +572,28 @@ function callFunction(name, data) {
 			return [...state.chats.values()].filter((chat) => chat.projectId === data.projectId).map(publicChat);
 		case "deleteProjectAgentSession":
 			cancelTurn(chatFor());
+			state.archived.unshift({ chat: chatFor(), archivedAt: new Date().toISOString() });
 			state.chats.delete(data.sessionId);
 			return { id: data.sessionId };
+		case "listArchivedFn":
+			return state.archived.map(({ chat, archivedAt }) => ({
+				kind: "chat",
+				id: chat.id,
+				projectId: chat.projectId,
+				title: chat.title,
+				projectName: state.projects.find(({ id }) => id === chat.projectId)?.name ?? null,
+				archivedAt,
+			}));
+		case "restoreArchivedFn": {
+			const at = state.archived.findIndex(({ chat }) => chat.id === data.id);
+			if (at < 0) throw new Error("It is no longer in the archive.");
+			const [{ chat }] = state.archived.splice(at, 1);
+			state.chats.set(chat.id, chat);
+			return { id: data.id };
+		}
+		case "removeSubscriptionAccountFn":
+			state.plans.delete(data.provider);
+			return callFunction("getSubscriptionAccounts", {});
 		case "getCodexSessionDelta": {
 			const chat = data.sessionId ? chatFor() : null;
 			return { mode: "full", view: sessionView(chat), token: chat ? { rev: chat.revision, count: chat.items.length } : null, queuedCount: 0 };
@@ -616,7 +640,9 @@ function callFunction(name, data) {
 			}
 			chat.listedModelId = data.modelId;
 			chat.lastSend = { harnessId: data.harnessId ?? null, variant: data.variant ?? null, fast: data.fast === true, attachments: Array.isArray(data.attachments) ? data.attachments.length : 0 };
-			startTurn(chat, data.text, data.userMessageId);
+			// Behind a running turn it waits its own.
+			if (chat.turnStatus === "running") update(chat, (c) => c.items.push({ kind: "userMessage", id: data.userMessageId, text: data.text, queued: true }));
+			else startTurn(chat, data.text, data.userMessageId);
 			return sessionView(chat);
 		}
 		case "stopCodexSessionTurn": {
@@ -629,6 +655,21 @@ function callFunction(name, data) {
 				c.turnStatus = "idle";
 				c.workingSince = null;
 			}), 700);
+			return sessionView(chat);
+		}
+		// As production: one already delivered is no error, and stays.
+		case "removeQueuedSessionMessage": {
+			const chat = chatFor();
+			update(chat, (c) => {
+				c.items = c.items.filter((item) => !(item.id === data.messageId && item.queued));
+			});
+			return sessionView(chat);
+		}
+		case "releaseQueuedSessionMessage": {
+			const chat = chatFor();
+			update(chat, (c) => {
+				c.items = c.items.map((item) => (item.id === data.messageId ? { ...item, queued: false } : item));
+			});
 			return sessionView(chat);
 		}
 		case "getAgentModelCatalog":

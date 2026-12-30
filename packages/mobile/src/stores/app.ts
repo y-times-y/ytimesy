@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { ArchivedItem } from "#/domain/archive";
 import type { RepositoryPullRequest } from "#/domain/pull-request-review";
 import type { ListedPullRequest } from "#/domain/sidebar-pr";
 import {
@@ -260,6 +261,13 @@ export async function archive(chat: Chat) {
 		set({ chats: before });
 		throw error;
 	}
+}
+
+/** Back in the sidebar; its project comes back with it when that was archived too. */
+export async function restore(item: ArchivedItem) {
+	const { kind, id, projectId } = item;
+	await call("restoreArchived", { kind, id, projectId });
+	await refresh();
 }
 
 /** Throws only when no project's list could be read; otherwise shows the rest. */

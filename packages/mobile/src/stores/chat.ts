@@ -551,10 +551,26 @@ function createChat(projectId: string, openedId: string | null) {
 		},
 		async removeQueued(messageId: string) {
 			set({ refused: null });
-			await call("removeQueued", { ...scope(), messageId }).catch(
-				(error: unknown) => set({ refused: errorMessage(error) }),
+			const removed = await call("removeQueued", {
+				...scope(),
+				messageId,
+			}).then(
+				() => true,
+				(error: unknown) => {
+					set({ refused: errorMessage(error) });
+					return false;
+				},
 			);
 			await read();
+			return removed;
+		},
+		/** Back into the composer, before anything already typed there. */
+		async editQueued(messageId: string, text: string) {
+			if (!(await handle.removeQueued(messageId))) return;
+			// A step took it first: the server calls that success, and it is sent.
+			if (get().items.some(({ id }) => id === messageId)) return;
+			const { draft } = get();
+			handle.setDraft(draft ? `${text}\n${draft}` : text);
 		},
 		async sendQueuedNow(messageId: string) {
 			set({ refused: null });

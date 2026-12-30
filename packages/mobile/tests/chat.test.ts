@@ -178,4 +178,20 @@ describe("a thread on the phone", () => {
 		mocks.live?.progress?.({ sessionId: id, turnStatus: "running", phase: "workspace", waking: true, items: [], hasOlderItems: false });
 		expect(state().phase).toBe("waking");
 	});
+
+	it("a waiting message goes back to the composer to be edited", async () => {
+		const { id, chat, state } = await opened({ items: [said("first"), { ...said("waiting", "old words"), queued: true }] });
+		answers.removeQueued = () => {
+			answers.readChat = () => ({ mode: "full", view: view(id) });
+		};
+		await chat.editQueued("waiting", "old words");
+		expect(state().draft).toBe("old words");
+		expect(shown(state())).toEqual(["first"]);
+	});
+
+	it("a waiting message the agent took first is not written a second time", async () => {
+		const { chat, state } = await opened({ items: [said("first"), said("waiting", "old words")] });
+		await chat.editQueued("waiting", "old words");
+		expect(state().draft).toBe("");
+	});
 });

@@ -316,6 +316,51 @@ final class Journeys: XCTestCase {
 		XCTAssertFalse(app.staticTexts["A turn is already running."].exists)
 	}
 
+	/// Archived and brought back; a plan disconnected; a waiting message edited.
+	func test14TakeBack() throws {
+		arrive()
+		element("Upgrade dependencies").tap()
+		XCTAssertTrue(id("chat-menu").waitForExistence(timeout: 10))
+		id("chat-menu").tap()
+		app.buttons["Archive"].firstMatch.tap()
+		see("What should we build?")
+		id("open-sidebar").tap()
+		id("open-settings").tap()
+		app.buttons["Archived"].firstMatch.tap()
+		see("Upgrade dependencies")
+		sleep(1)
+		keep("setup-b1-archived")
+		app.buttons["Restore"].firstMatch.tap()
+		see("Nothing archived")
+		app.navigationBars.buttons.firstMatch.tap()
+		XCTAssertTrue(id("open-settings").waitForExistence(timeout: 5))
+		see("Upgrade dependencies")
+		id("open-settings").tap()
+		app.buttons["AI plans"].firstMatch.tap()
+		app.buttons["ChatGPT plan actions"].firstMatch.tap()
+		keep("setup-b2-plans")
+		app.buttons["Disconnect"].firstMatch.tap()
+		XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+		app.alerts.buttons["Disconnect"].tap()
+		XCTAssertTrue(id("connect-codex").waitForExistence(timeout: 5))
+	}
+
+	func test15EditAWaitingMessage() throws {
+		arrive()
+		element("Add dark mode toggle").tap()
+		XCTAssertTrue(id("composer-input").waitForExistence(timeout: 10))
+		id("composer-input").tap()
+		id("composer-input").typeText("and in blue")
+		id("send-button").tap()
+		see("Queued")
+		keep("setup-b3-queued")
+		element("and in blue").tap()
+		app.buttons["Edit"].firstMatch.tap()
+		usleep(900_000)
+		XCTAssertEqual(id("composer-input").value as? String, "and in blue")
+		XCTAssertFalse(app.staticTexts["Queued"].exists)
+	}
+
 	/// Every other screen, kept to look at.
 	func test11Tour() throws {
 		app.terminate()

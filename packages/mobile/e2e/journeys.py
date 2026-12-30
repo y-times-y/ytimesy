@@ -418,6 +418,28 @@ def archive():
     see("What should we build?")
     open_sidebar()
     gone("Upgrade dependencies")
+    # And back again.
+    tap("Settings")
+    tap("Archived")
+    see("api · 29 days left")
+    shot("archived")
+    tap("Restore")
+    until(lambda: chat("Upgrade dependencies") is not None, "restored")
+    see("Nothing archived")
+    back()
+    see("Upgrade dependencies")
+
+
+def queued():
+    """A message behind a running turn, taken back to be changed."""
+    tap("Add dark mode toggle")
+    compose("and in blue")
+    tap("Queue message")
+    see("Queued")
+    tap("and in blue")
+    tap("Edit")
+    gone("Queued")
+    see("and in blue")
 
 
 def setup():
@@ -574,7 +596,7 @@ def delete_account():
     assert server()["deletions"] == 2, server()["deletions"]
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, approve_creation, files, asleep_changes, refused_message, merge, preview, terminal, older, archive, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, asleep_changes, refused_message, merge, preview, terminal, older, archive, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]

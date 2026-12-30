@@ -275,6 +275,16 @@ function UserMessage({
 					icon: Copy,
 					onPress: () => void Clipboard.setStringAsync(item.text),
 				},
+				// Its files would be lost on the way back to the composer.
+				...(waiting && !item.attachments?.length
+					? [
+							{
+								title: "Edit",
+								icon: Pencil,
+								onPress: () => void chat.editQueued(item.id, item.text),
+							},
+						]
+					: []),
 				...(waiting
 					? [
 							{

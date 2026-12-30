@@ -89,6 +89,7 @@ export default function RootLayout() {
 								name="plans"
 								options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }}
 							/>
+							<Stack.Screen name="archived" options={{ title: "Archived" }} />
 							<Stack.Screen
 								name="settings"
 								options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }}
