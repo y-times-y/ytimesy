@@ -179,7 +179,7 @@ export default function AddProjectSheet() {
 							</Txt>
 						</View>
 					)}
-					{github.repositories.length ? (
+					{name === null && github.repositories.length ? (
 						<Field
 							accessibilityLabel="Search repositories"
 							onChangeText={setQuery}
@@ -188,67 +188,71 @@ export default function AddProjectSheet() {
 							value={query}
 						/>
 					) : null}
-					<View>
-						{found.slice(0, MOST_ROWS).map((repository) => {
-							const id = String(repository.repositoryId);
-							const [owner, ...rest] = repository.fullName.split("/");
-							return (
-								<Press
-									accessibilityLabel={`Add ${repository.fullName}`}
-									disabled={busy !== null}
-									key={id}
-									onPress={() =>
-										add(id, "/api/projects", {
-											installationId: repository.installationId,
-											repositoryId: repository.repositoryId,
-											branch: addedProjectBranch(repository),
-										})
-									}
-									quietlyDisabled={busy === id}
-									style={styles.row}
-								>
-									<View style={styles.names}>
-										<Txt numberOfLines={1} size="row">
-											{rest.join("/")}
-										</Txt>
-										<Txt numberOfLines={1} size="small" tone="muted">
-											{owner}
-										</Txt>
-									</View>
-									{busy === id ? (
-										<ActivityIndicator color={color.muted} size="small" />
-									) : repository.private ? (
-										<Icon of={Lock} size={14} tint={color.muted} />
-									) : null}
-								</Press>
-							);
-						})}
-						{found.length ? null : (
-							<Txt size="label" tone="muted">
-								{query.trim()
-									? "No repositories match."
-									: github.repositories.length
-										? "Every repository is already a project."
-										: "ytimesy cannot see any repositories yet."}
-							</Txt>
-						)}
-						{found.length > MOST_ROWS ? (
-							<Txt size="small" style={styles.more} tone="muted">
-								Search to see {found.length - MOST_ROWS} more.
-							</Txt>
-						) : null}
-					</View>
-					<Press
-						accessibilityRole="link"
-						onPress={() => openGithub(github.installationUrl)}
-						style={styles.row}
-						testID="github-access"
-					>
-						<Txt size="label" style={styles.grow} tone="secondary">
-							Choose repositories on GitHub
-						</Txt>
-						<Icon of={ChevronRight} size={16} tint={color.muted} />
-					</Press>
+					{name === null ? (
+						<>
+							<View>
+								{found.slice(0, MOST_ROWS).map((repository) => {
+									const id = String(repository.repositoryId);
+									const [owner, ...rest] = repository.fullName.split("/");
+									return (
+										<Press
+											accessibilityLabel={`Add ${repository.fullName}`}
+											disabled={busy !== null}
+											key={id}
+											onPress={() =>
+												add(id, "/api/projects", {
+													installationId: repository.installationId,
+													repositoryId: repository.repositoryId,
+													branch: addedProjectBranch(repository),
+												})
+											}
+											quietlyDisabled={busy === id}
+											style={styles.row}
+										>
+											<View style={styles.names}>
+												<Txt numberOfLines={1} size="row">
+													{rest.join("/")}
+												</Txt>
+												<Txt numberOfLines={1} size="small" tone="muted">
+													{owner}
+												</Txt>
+											</View>
+											{busy === id ? (
+												<ActivityIndicator color={color.muted} size="small" />
+											) : repository.private ? (
+												<Icon of={Lock} size={14} tint={color.muted} />
+											) : null}
+										</Press>
+									);
+								})}
+								{found.length ? null : (
+									<Txt size="label" tone="muted">
+										{query.trim()
+											? "No repositories match."
+											: github.repositories.length
+												? "Every repository is already a project."
+												: "ytimesy cannot see any repositories yet."}
+									</Txt>
+								)}
+								{found.length > MOST_ROWS ? (
+									<Txt size="small" style={styles.more} tone="muted">
+										Search to see {found.length - MOST_ROWS} more.
+									</Txt>
+								) : null}
+							</View>
+							<Press
+								accessibilityRole="link"
+								onPress={() => openGithub(github.installationUrl)}
+								style={styles.row}
+								testID="github-access"
+							>
+								<Txt size="label" style={styles.grow} tone="secondary">
+									Choose repositories on GitHub
+								</Txt>
+								<Icon of={ChevronRight} size={16} tint={color.muted} />
+							</Press>
+						</>
+					) : null}
 				</>
 			) : error ? (
 				<Button kind="quiet" onPress={() => void read()} title="Try again" />

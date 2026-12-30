@@ -11,6 +11,8 @@ final class Journeys: XCTestCase {
 		continueAfterFailure = false
 		_ = try read("reset")
 		app.terminate()
+		XCUIDevice.shared.press(.home)  // A simulator left alone locks itself.
+		usleep(700_000)
 		XCUIDevice.shared.system.open(URL(string: "exp://127.0.0.1:8091")!)
 		let open = springboard.buttons["Open"]
 		if open.waitForExistence(timeout: 3) { open.tap() }
@@ -53,15 +55,28 @@ final class Journeys: XCTestCase {
 		while Date() < end, !github.exists, !menu.exists { usleep(300_000) }
 		if github.exists {
 			github.tap()
-			let go = springboard.buttons["Continue"]
-			XCTAssertTrue(go.waitForExistence(timeout: 10), "the system asks before the browser sheet")
-			go.tap()
+			allowBrowser()
 		}
 		see("What should we build?", 20)
 		menu.tap()
 		XCTAssertTrue(id("open-settings").waitForExistence(timeout: 10))
 		usleep(700_000)
 		XCTAssertTrue(id("open-settings").isHittable, "the sidebar did not open")
+	}
+
+	private func keep(_ name: String) {
+		usleep(700_000)
+		let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+		shot.name = name
+		shot.lifetime = .keepAlways
+		add(shot)
+	}
+
+	/// The system asks before a browser sheet that may sign someone in.
+	private func allowBrowser() {
+		let go = springboard.buttons["Continue"]
+		XCTAssertTrue(go.waitForExistence(timeout: 10), "the system asks before the browser sheet")
+		go.tap()
 	}
 
 	private func compose(_ text: String) {
@@ -122,5 +137,46 @@ final class Journeys: XCTestCase {
 		app.alerts.buttons["Merge"].tap()
 		see("Merged")
 		XCTAssertEqual(try read("state")["merged"] as? [Int], [128])
+	}
+
+	/// A brand-new account, with no computer: GitHub, a new repository, a plan, a first message.
+	func test6SetUpFromNothing() throws {
+		arrive()
+		_ = try read("reset?account=new")
+		app.terminate()
+		XCUIDevice.shared.system.open(URL(string: "exp://127.0.0.1:8091")!)
+		see("No projects yet", 40)
+		keep("setup-1-empty")
+		app.buttons["Add a project"].firstMatch.tap()
+		XCTAssertTrue(id("connect-github").waitForExistence(timeout: 10))
+		keep("setup-2-github")
+		id("connect-github").tap()
+		allowBrowser()
+		XCTAssertTrue(id("new-repository").waitForExistence(timeout: 20))
+		keep("setup-3-repositories")
+		id("new-repository").tap()
+		let name = app.textFields["Repository name"]
+		XCTAssertTrue(name.waitForExistence(timeout: 5))
+		name.typeText("My first app")
+		keep("setup-4-create")
+		id("create-repository").tap()
+		XCTAssertTrue(id("send-blocked").waitForExistence(timeout: 15))
+		XCTAssertEqual(try read("state")["projects"] as? [String], ["test-person/My-first-app"])
+		keep("setup-5-blocked")
+		id("send-blocked").tap()
+		XCTAssertTrue(id("connect-codex").waitForExistence(timeout: 10))
+		keep("setup-6-plans")
+		id("connect-codex").tap()
+		see("WXYZ-1234")
+		keep("setup-7-code")
+		app.buttons["Copy code and open ChatGPT"].firstMatch.tap()
+		// The page approves the code; the app closes it by itself.
+		see("Connected", 20)
+		keep("setup-8-connected")
+		app.swipeDown(velocity: .fast)
+		compose("Build the first page")
+		id("send-button").tap()
+		see("I ran the checks and they pass.")
+		keep("setup-9-reply")
 	}
 }
