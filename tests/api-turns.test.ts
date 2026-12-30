@@ -177,7 +177,7 @@ beforeAll(async () => {
 	);
 	// Training consent reads the chat's project; this schema builds both minimally.
 	await db.exec(
-		"create table project(id uuid primary key,user_id text,y_enabled boolean not null default false); alter table agent_session add column project_id uuid references project(id); alter table agent_session add column chat_role text; alter table agent_session add column archived_at timestamptz",
+		"create table project(id uuid primary key,user_id text,y_enabled boolean not null default false); alter table agent_session add column project_id uuid references project(id); alter table agent_session add column chat_role text; alter table agent_session add column archived_at timestamptz; alter table agent_session add column if not exists machine_provider text",
 	);
 	await db.exec(
 		await readFile(
@@ -1487,6 +1487,12 @@ it("routes an enabled user's API turn to a box only while one was seen lately", 
 	// No box yet: the turn runs in its chat's Durable Object.
 	expect(await executorOf()).toBe("durable-object");
 	await registerTurnRunnerBox({ id: "box-1", capacity: 2, running: 0 });
+	expect(await executorOf()).toBe("node");
+	// A box cannot use an EC2 machine: it would only start the turn, then hand
+	// it back to be started a second time.
+	await db.exec("update agent_session set machine_provider='ec2'");
+	expect(await executorOf()).toBe("durable-object");
+	await db.exec("update agent_session set machine_provider='freestyle'");
 	expect(await executorOf()).toBe("node");
 	// A box that is full, or not seen for a while, takes none.
 	await registerTurnRunnerBox({ id: "box-1", capacity: 2, running: 2 });
