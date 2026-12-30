@@ -1,3 +1,4 @@
+import type { ModelMessage } from "ai";
 import { clip } from "./clip";
 import {
 	DEFAULT_HARNESS_VARIANT,
@@ -1442,4 +1443,23 @@ export function droppedDetails(older: string, newer: string, message: string) {
 			return own.length > 0 && !own.some((word) => said.has(word));
 		});
 	});
+}
+
+/** The conversation with what `memoryParts` found added to its current request. */
+export function withRecalled<Recall>(
+	messages: ModelMessage[],
+	found: {
+		readonly at: number;
+		readonly parts: readonly string[];
+		readonly recall: Recall;
+	} | null,
+): { messages: ModelMessage[]; recall: Recall | null } {
+	if (!found) return { messages, recall: null };
+	if (!found.parts.length) return { messages, recall: found.recall };
+	const next = [...messages];
+	next[found.at] = withMemoryParts(
+		messages[found.at] as { role: "user"; content: string },
+		[...found.parts],
+	) as ModelMessage;
+	return { messages: next, recall: found.recall };
 }
