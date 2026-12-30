@@ -517,7 +517,7 @@ def refused_message():
     tap("Send")
     see("A turn is already running.")
     see("please refuse this")
-    see("Fixed")
+    see("Added an assertion on the total")
 
 
 def asleep_changes():
