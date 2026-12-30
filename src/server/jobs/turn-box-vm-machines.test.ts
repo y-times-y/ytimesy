@@ -4,6 +4,7 @@ import type { VmEnsureResponse } from "../../domain/turn-box-vm-protocol";
 import type { GuestExec } from "../claude-box-tools/identity-machines";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { type BoxVmEdge, boxWorkspaceMachines } from "./turn-box-vm-machines";
+import { boxTurnWorkspace } from "./turn-box-workspace";
 
 function fakeWorld() {
 	const world = {
@@ -13,6 +14,7 @@ function fakeWorld() {
 		edgeCalls: [] as string[],
 		guestCalls: [] as { token: string; command: string }[],
 		now: 1_000,
+		note: "hello",
 		pinnedBase: "a".repeat(40) as string | null,
 		ensureRequests: [] as unknown[],
 	};
@@ -61,7 +63,7 @@ function fakeWorld() {
 			// A paused VM refuses before running anything (a 4xx), as the provider does.
 			if (world.paused)
 				throw Object.assign(new Error("paused"), { status: 409 });
-			return { stdout: "hello", stderr: "", statusCode: 0 };
+			return { stdout: world.note, stderr: "", statusCode: 0 };
 		};
 	const machines = boxWorkspaceMachines({
 		edge,
@@ -95,6 +97,42 @@ describe("boxWorkspaceMachines", () => {
 		expect(new Set(world.guestCalls.map((c) => c.token))).toEqual(
 			new Set(["scoped-vm-1-1"]),
 		);
+	});
+
+	it("asks for the machine once, not again at every step of a turn", async () => {
+		const { world, machines } = fakeWorld();
+		const vm = WorkspaceId("vm-1");
+		for (let step = 0; step < 6; step += 1) {
+			expect(await machines.ensureRunning(vm)).toBe("vm-1");
+			await machines.exec(vm, "ls");
+			world.now += 20_000;
+		}
+		expect(world.edgeCalls).toEqual(["ensure"]);
+		// A long turn is still checked (its budget, its machine) now and then.
+		world.now += 5 * 60_000;
+		await machines.ensureRunning(vm);
+		expect(world.edgeCalls).toEqual(["ensure", "ensure"]);
+		// A machine we paused is always asked for.
+		await machines.pause?.(vm);
+		await machines.ensureRunning(vm);
+		expect(world.edgeCalls).toEqual(["ensure", "ensure", "pause", "ensure"]);
+	});
+
+	it("gives a machine lost between two steps its replacement", async () => {
+		const { world, machines } = fakeWorld();
+		const step = () =>
+			boxTurnWorkspace(machines).workspace(
+				machines,
+				{ id: "chat", providerRef: "vm-1" } as never,
+				new AbortController().signal,
+			)();
+		world.note = "/home/ubuntu/repo";
+		expect((await step()).vm).toBe("vm-1");
+		world.vm = "vm-2";
+		world.paused = true; // the old one answers nothing any more
+		const next = await step();
+		expect(next.vm).toBe("vm-2");
+		expect(next.replacedFrom).toBe("vm-1");
 	});
 
 	it("shares one ensure between concurrent first calls", async () => {
@@ -185,6 +223,7 @@ describe("boxWorkspaceMachines", () => {
 		const { world, machines } = fakeWorld();
 		await machines.exec(WorkspaceId("vm-1"), "first");
 		world.vm = "vm-2";
+		world.now += 5 * 60_000;
 		const replaced = await machines.ensureRunning(WorkspaceId("vm-1"));
 		expect(replaced).toBe("vm-2");
 		await machines.exec(WorkspaceId("vm-2"), "on the new one");
@@ -222,12 +261,15 @@ describe("a new chat's plan", () => {
 	it("sends no commit when there is no plan, or once the machine is known", async () => {
 		const { world, machines } = fakeWorld();
 		await machines.ensureRunning(WorkspaceId("pending"));
+		world.now += 5 * 60_000;
 		await machines.ensureRunning(WorkspaceId("vm-1"));
+		expect(world.ensureRequests).toHaveLength(2);
 		for (const request of world.ensureRequests)
 			expect(request).not.toHaveProperty("pinnedBase");
 		const second = fakeWorld();
 		await second.machines.plan();
 		await second.machines.ensureRunning(WorkspaceId("pending"));
+		second.world.now += 5 * 60_000;
 		await second.machines.ensureRunning(WorkspaceId("vm-1"));
 		expect(second.world.ensureRequests[1]).not.toHaveProperty("pinnedBase");
 	});
