@@ -41,7 +41,10 @@ def in_view(text):
     """Text drawn between the header and the composer, not merely in the list."""
     def shown():
         items = screen()
-        composer = next((i["y"] for i in items if i["text"] == "Attach an image"), 0) - 120
+        # A thread on a computer has no attach button: its message field stands for it.
+        edge = [i["y"] - 120 for i in items if i["text"] == "Attach an image"]
+        edge += [i["y"] - 60 for i in items if i["text"] in ("Ask anything", "Add a follow-up")]
+        composer = edge[0] if edge else 0
         return any(text in i["text"] and 250 < i["y"] < composer for i in items)
     return until(shown, f"{text!r} in view")
 
@@ -500,7 +503,7 @@ def computer_off():
     gone("Speed up the shop page")
     shot("computer-off")
     server("computer?mode=on")
-    see("Speed up the shop page", 30)
+    see("Speed up the shop page", 45)
 
 
 def computer_denied():

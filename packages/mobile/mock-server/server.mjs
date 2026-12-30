@@ -322,7 +322,7 @@ function seedComputer(mode) {
 			{ kind: "agentMessage", id: "shop-reply", text: "It loads every product image at once. I made them load as you scroll." },
 		],
 	});
-	add({ id: "c0c0c0c0-0000-4000-8000-000000000002", title: "Tidy my notes", projectId: null, group: "notes", updatedAt: at(50), items: [{ kind: "userMessage", id: "notes-q", text: "Tidy my notes" }, { kind: "agentMessage", id: "notes-a", text: "Sorted by month." }] });
+	add({ id: "c0c0c0c0-0000-4000-8000-000000000002", title: "Tidy my notes", projectId: null, group: "notes", updatedAt: at(5), items: [{ kind: "userMessage", id: "notes-q", text: "Tidy my notes" }, { kind: "agentMessage", id: "notes-a", text: "Sorted by month." }] });
 }
 
 /** The relay's answer: lines that end with an end or an error. */
