@@ -306,7 +306,7 @@ it("a project too large to copy whole keeps the chat's commits, branches and edi
 
 it("says when the new machine is missing something the copy leaves out", async () => {
 	await inTemp(async (temp) => {
-		const { machine } = await project(temp);
+		const { git, machine } = await project(temp);
 		const cases: [
 			string,
 			(m: { home: string; repo: string }) => Promise<void>,
@@ -320,6 +320,19 @@ it("says when the new machine is missing something the copy leaves out", async (
 				},
 			],
 			["outside", (m) => writeFile(join(m.home, "notes.md"), "mine")],
+			[
+				"worktree",
+				async (m) => {
+					await git(
+						m.repo,
+						"worktree",
+						"add",
+						"-qb",
+						"helper",
+						join(m.home, ".helper"),
+					);
+				},
+			],
 		];
 		for (const [name, change] of cases) {
 			const old = await machine(`old-${name}`);

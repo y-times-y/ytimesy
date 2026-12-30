@@ -126,6 +126,8 @@ export interface WorkspaceMachines {
 	readonly destroy: (workspaceId: WorkspaceId) => Promise<void>;
 	readonly ensureRunning: (workspaceId: WorkspaceId) => Promise<WorkspaceId>;
 	readonly isRunning: (workspaceId: WorkspaceId) => Promise<boolean>;
+	/** Seconds the machine has run in its whole life; null when its provider does not say. */
+	readonly runSeconds?: (workspaceId: WorkspaceId) => Promise<number | null>;
 	readonly exposeHttp: (
 		workspaceId: WorkspaceId,
 		port: number,
