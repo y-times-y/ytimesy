@@ -879,6 +879,7 @@ html[data-app-scheme="light"] .send-face { background: #131313; color: #eaeaea; 
 html[data-app-scheme="light"] .send-face-stop { background: #131313; }
 html[data-app-scheme="light"] .session-send:disabled .send-face { background: #888888; color: #c9c9c9; }
 html[data-app-scheme="light"] .session-composer:has(#composer-draft[data-has-text]) .session-send[data-ready-with-text]:disabled .send-face { background: #131313; color: #eaeaea; }
+html[data-app-scheme="light"] .project-picker-plain { box-shadow: 0 6px 16px rgba(0, 0, 0, 0.14); }
 html[data-app-scheme="light"] .project-picker-skeleton span { background: linear-gradient( 90deg, rgba(0, 0, 0, 0.031) 25%, rgba(0, 0, 0, 0.071) 50%, rgba(0, 0, 0, 0.031) 75% ); }
 html[data-app-scheme="light"] .project-picker-error { color: #303030; }
 html[data-app-scheme="light"] .project-picker-create input { border: 1px solid rgba(0, 0, 0, 0.102); background: #f5f5f5; color: #141414; }

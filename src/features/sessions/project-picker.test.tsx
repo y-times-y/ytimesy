@@ -71,10 +71,11 @@ it("is search, one list of projects, and New project: nothing else", () => {
 		"Add from GitHub",
 	])
 		expect(html).not.toContain(gone);
-	// A repository (cloud) row has the branch icon, a folder on this computer the
-	// folder icon, so the two are never mistaken for each other; the trigger is a folder.
-	expect(html.match(/lucide-git-branch/g)?.length).toBe(1);
-	expect(html.match(/lucide-folder/g)?.length).toBe(2);
+	// A repository row names its owner, a folder says it is on this computer, so
+	// the two are never mistaken for each other. The one icon is the trigger's.
+	expect(html.match(/<small>This computer<\/small>/g)?.length).toBe(1);
+	expect(html).not.toContain("lucide-git-branch");
+	expect(html.match(/lucide-folder/g)?.length).toBe(1);
 });
 
 it("marks the selected project and names the trigger after it", () => {
@@ -103,17 +104,14 @@ it("says Choose project with projects and none selected, Add repository with non
 	expect(none).toContain("data-empty");
 });
 
-it("a repository row shows the branch icon, a folder row the folder icon, with the name and owner as small text", () => {
+it("a row is words: the name, then the owner or This computer, and a check on the chosen one", () => {
 	const html = render(
 		<ProjectRow name="api" owner="acme" selected={false} onChoose={() => {}} />,
 	);
-	expect(html).toContain("lucide-git-branch");
-	expect(html).not.toContain("lucide-folder");
+	expect(html).not.toContain("<svg");
 	expect(
-		render(
-			<ProjectRow name="notes" local selected={false} onChoose={() => {}} />,
-		),
-	).toContain("lucide-folder");
+		render(<ProjectRow name="notes" local selected onChoose={() => {}} />),
+	).toMatch(/<small>This computer<\/small>.*lucide-check/);
 	expect(html).toContain("<strong>api</strong>");
 	expect(html).toContain("<small>acme</small>");
 	expect(html).toContain('role="option"');
@@ -130,6 +128,8 @@ it("adds a project inline: one action per row, no popup", () => {
 	expect(html).toContain("New project");
 	expect(html).toContain('aria-label="Back to projects"');
 	expect(html).toContain("add-project-panel-actions");
+	// Words only, like the project list it opens from: Back and Refresh are the icons.
+	expect(html.match(/<svg/g)).toHaveLength(2);
 	// Not connected to GitHub: only what works without it.
 	expect(html).toContain("Connect GitHub");
 	expect(html).not.toContain("New repo");
