@@ -80,6 +80,12 @@ async function connect(
 					[chatId],
 				)
 			).rows[0],
+			turns: (
+				await client.query<{ id: string }>(
+					"select id from api_turn where session_id=$1",
+					[chatId],
+				)
+			).rows.map((turn) => turn.id),
 		};
 		await client.query(
 			"delete from agent_account where user_id=$1 and provider='codex'",
@@ -138,6 +144,7 @@ type Before = {
 				items: unknown;
 		  }
 		| undefined;
+	turns: readonly string[];
 };
 
 /** What `onChatGptPlan` found, put back: the plan, its model list and the chat's own harness and model. */
@@ -167,7 +174,13 @@ async function restore(
 				"insert into codex_catalog_cache select * from jsonb_populate_record(null::codex_catalog_cache, $1::jsonb)",
 				[JSON.stringify(before.catalog)],
 			);
-		if (chatId && before.chat)
+		if (chatId && before.chat) {
+			// The queued turn never runs here, and a chat takes one turn at a time:
+			// left behind, it refused the next journey's send in the same chat.
+			await client.query(
+				"delete from api_turn where session_id=$1 and not (id = any($2::uuid[]))",
+				[chatId, before.turns],
+			);
 			await client.query(
 				// The chat as it was, its transcript and turn state too: the send of the
 				// journey queued a message and left the chat Working in every list.
@@ -184,6 +197,7 @@ async function restore(
 					JSON.stringify(before.chat.items),
 				],
 			);
+		}
 	} finally {
 		await client.end();
 	}
