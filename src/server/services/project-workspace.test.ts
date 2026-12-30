@@ -317,6 +317,21 @@ describe("two messages preparing the same new machine", () => {
 			expect(receive).toHaveBeenCalledTimes(2);
 		},
 	);
+	it("looks again when the other one held the checkout's git settings", async () => {
+		// Both write the author into the same .git/config; git refuses the second.
+		const machine = machines("fix/other") as unknown as {
+			exec: (...args: unknown[]) => Promise<unknown>;
+		};
+		const exec = machine.exec;
+		let refused = 0;
+		machine.exec = async (...args) =>
+			refused++ === 0
+				? { exitCode: 255, stdout: "", stderr: "could not lock config file" }
+				: exec(...args);
+		await expect(run(machine as never, checkout)).resolves.toBe(
+			"/home/ubuntu/app",
+		);
+	});
 	it("does not try again when GitHub refused, or for good", async () => {
 		receive.mockImplementation(() => {
 			throw new Error("GitHub transfer failed.");
