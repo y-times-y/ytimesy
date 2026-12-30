@@ -59,7 +59,7 @@ jobs:
       - run: pnpm build
         working-directory: packages/desktop
       - name: Budgets
-        run: pnpm check:desktop-perf --out perf-out ${{ inputs.enforce && '' || '--report-only' }}
+        run: pnpm check:desktop-perf --out perf-out ${{ inputs.enforce && '' || '--report-only --allow-busy' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
