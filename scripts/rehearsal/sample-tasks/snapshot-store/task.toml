@@ -1,0 +1,28 @@
+# The rehearsal's own sample task (scripts/rehearsal/task-vm.ts): its image is
+# built from environment/ on this machine, never downloaded.
+schema_version = "1.2"
+artifacts = [
+  "/app/Makefile",
+  "/app/include/mvcc_lsm/types.h",
+  "/app/src/lsm_db.cc",
+  "/app/src/snapshot_context.cc",
+  "/app/tests/regression_test.cc",
+  "/app/tests/stress_repro.cc",
+]
+
+[verifier]
+timeout_sec = 300.0
+environment_mode = "separate"
+
+[verifier.environment]
+cpus = 2
+memory_mb = 2048
+docker_image = "ytimesy-rehearsal-sample:snapshot-store"
+
+[environment]
+cpus = 2
+memory_mb = 2048
+storage_mb = 4096
+gpus = 0
+mcp_servers = []
+docker_image = "ytimesy-rehearsal-sample:snapshot-store"
