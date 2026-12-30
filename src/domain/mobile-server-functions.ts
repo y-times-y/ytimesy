@@ -13,6 +13,9 @@ export type ServerFunction = {
 
 const SESSIONS = "src/features/sessions/codex-session.fn.ts";
 const AGENTS = "src/features/sessions/agent-session.fn.ts";
+const PLANS = "src/features/sessions/subscription-accounts.fn.ts";
+const GROK = "src/features/sessions/xai-subscription.fn.ts";
+const PREVIEWS = "src/features/workspace/preview.fn.ts";
 const PUSHES = "src/features/sessions/push-approval.fn.ts";
 
 export const SERVER_FUNCTIONS = {
@@ -51,6 +54,27 @@ export const SERVER_FUNCTIONS = {
 		file: "src/features/sessions/model-catalog.fn.ts",
 		name: "getAgentModelCatalog",
 		method: "GET",
+	},
+	planAccounts: { file: PLANS, name: "getSubscriptionAccounts", method: "GET" },
+	startChatgpt: { file: SESSIONS, name: "startChatgptSignIn", method: "POST" },
+	pollChatgpt: { file: SESSIONS, name: "pollCodexLogin", method: "POST" },
+	startGrok: { file: GROK, name: "startXaiSignIn", method: "POST" },
+	pollGrok: { file: GROK, name: "pollXaiSignIn", method: "POST" },
+	saveClaudeToken: {
+		file: "src/features/sessions/claude-subscription.fn.ts",
+		name: "saveClaudeSubscriptionFn",
+		method: "POST",
+	},
+	previews: { file: PREVIEWS, name: "getWorkspacePreviews", method: "GET" },
+	openPreview: {
+		file: PREVIEWS,
+		name: "openWorkspacePreviewFn",
+		method: "POST",
+	},
+	sharePreview: {
+		file: PREVIEWS,
+		name: "setWorkspacePreviewSharingFn",
+		method: "POST",
 	},
 	changes: {
 		file: "src/features/workspace/explorer.fn.ts",

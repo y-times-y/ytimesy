@@ -31,6 +31,9 @@ const SESSIONS = "src/features/sessions/codex-session.fn.ts";
 const AGENTS = "src/features/sessions/agent-session.fn.ts";
 const PUSHES = "src/features/sessions/push-approval.fn.ts";
 const EXPLORER = "src/features/workspace/explorer.fn.ts";
+const PLANS = "src/features/sessions/subscription-accounts.fn.ts";
+const GROK = "src/features/sessions/xai-subscription.fn.ts";
+const PREVIEWS = "src/features/workspace/preview.fn.ts";
 const functions = new Map(
 	[
 		[AGENTS, "listProjectAgentSessions", "GET"],
@@ -49,6 +52,15 @@ const functions = new Map(
 		[SESSIONS, "removeQueuedSessionMessage", "POST"],
 		[SESSIONS, "releaseQueuedSessionMessage", "POST"],
 		[EXPLORER, "readWorkspaceChangesFn", "GET"],
+		[PREVIEWS, "getWorkspacePreviews", "GET"],
+		[PREVIEWS, "openWorkspacePreviewFn", "POST"],
+		[PREVIEWS, "setWorkspacePreviewSharingFn", "POST"],
+		[PLANS, "getSubscriptionAccounts", "GET"],
+		[SESSIONS, "startChatgptSignIn", "POST"],
+		[SESSIONS, "pollCodexLogin", "POST"],
+		[GROK, "startXaiSignIn", "POST"],
+		[GROK, "pollXaiSignIn", "POST"],
+		["src/features/sessions/claude-subscription.fn.ts", "saveClaudeSubscriptionFn", "POST"],
 		["src/features/sessions/model-catalog.fn.ts", "getAgentModelCatalog", "GET"],
 	].map(([file, name, method]) => [functionId(file, name), { name, method }]),
 );
@@ -109,6 +121,14 @@ function seed() {
 		secrets: [],
 		merged: new Set(),
 		deletions: 0,
+		githubConnected: true,
+		githubStates: new Set(),
+		plans: new Set(["codex", "claude"]),
+		/** Codes shown and not used yet, by plan; true once the maker's page was opened. */
+		logins: new Map(),
+		/** The app on every machine: not running until an agent is asked to. */
+		terminal: null,
+		app: { running: false, shareUrl: null, opened: 0 },
 	};
 	addChat({
 		id: "aaaaaaaa-0000-4000-8000-0000000000f2",
@@ -257,6 +277,39 @@ function seedMore(minutesAgo) {
 	});
 }
 
+/** An account made a minute ago: no GitHub, no project, no plan. */
+function seedNew() {
+	seed();
+	Object.assign(state, { projects: [], chats: new Map(), githubConnected: false, plans: new Set() });
+}
+
+const REPOSITORIES = [
+	{ installationId: 1, repositoryId: 1, fullName: "acme/web", defaultBranch: "main", private: true },
+	{ installationId: 1, repositoryId: 2, fullName: "acme/api", defaultBranch: "main", private: true },
+	{ installationId: 1, repositoryId: 3, fullName: "acme/docs", defaultBranch: "main", private: false },
+	{ installationId: 2, repositoryId: 4, fullName: "test-person/notes", defaultBranch: "trunk", private: true },
+];
+
+function addProject(repository) {
+	const project = { id: randomUUID(), name: repository.fullName.split("/")[1], fullName: repository.fullName, branch: repository.defaultBranch, repositoryId: repository.repositoryId, installationId: repository.installationId };
+	state.projects.push(project);
+	return project;
+}
+
+/** Signing in to a plan by code: it waits until the maker's page was opened. */
+function startLogin(plan, page) {
+	state.logins.set(plan, { approved: false, page });
+	return pollLogin(plan);
+}
+function pollLogin(plan) {
+	const login = state.logins.get(plan);
+	if (!login) return { status: "none" };
+	if (!login.approved) return { status: "pending", userCode: "WXYZ-1234", verificationUrl: login.page };
+	state.logins.delete(plan);
+	state.plans.add(plan);
+	return { status: "connected" };
+}
+
 const PULLS = [
 	{ number: 128, title: "Fix flaky checkout test", head: "fix/flaky-checkout", waiting: true, checks: { passed: 4, failed: 0, pending: 0 }, body: "The test raced the cart seed.\n\n- Waits for `cart.ready` instead of sleeping\n- Asserts the total" },
 	{ number: 131, title: "Add dark mode toggle to settings", head: "feat/dark-mode", waiting: false, checks: { passed: 2, failed: 1, pending: 1 }, body: "Adds the toggle and keeps the choice." },
@@ -340,10 +393,11 @@ const sessionView = (chat) => ({
 	agentSessionId: chat?.id ?? null,
 	selectedBranch: chat?.workingBranch ?? null,
 	connection: { status: "authenticated" },
-	models: chat && !MODELS.some((model) => model.id === chat.listedModelId) ? API_MODELS : MODELS,
-	listedModelId: chat?.listedModelId ?? MODELS[0].id,
+	models: chat && !MODELS.some((model) => model.id === chat.listedModelId) ? API_MODELS : state.plans.has("codex") ? MODELS : [],
+	listedModelId: chat?.listedModelId ?? (state.plans.has("codex") ? MODELS[0].id : ""),
 	blockedListedModelIds: [],
-	canSend: true,
+	canSend: state.githubConnected && state.plans.size > 0,
+	sendBlockers: [...(state.githubConnected ? [] : ["github"]), ...(state.plans.size ? [] : ["no_model"])],
 	turnStatus: chat?.turnStatus ?? "idle",
 	items: (chat?.items ?? []).slice(-PAGE),
 	hasOlderItems: (chat?.items.length ?? 0) > PAGE,
@@ -399,6 +453,7 @@ function cancelTurn(chat) {
 
 /** A scripted turn: think, run a command, edit a file, then stream a reply. */
 function runTurn(chat, text) {
+	if (text.startsWith("Run this project's app")) state.app.running = true;
 	cancelTurn(chat);
 	const slow = /slow/i.test(text);
 	const step = slow ? 1500 : STEP_MS;
@@ -555,7 +610,35 @@ function callFunction(name, data) {
 		}
 		case "getAgentModelCatalog":
 			if (data.provider !== "codex" && data.provider !== "api") throw new Error("Unsupported runtime");
-			return data.provider === "codex" ? MODELS : API_MODELS;
+			if (data.provider === "codex") return state.plans.has("codex") ? MODELS : [];
+			return state.plans.has("claude") ? API_MODELS : [];
+		case "getSubscriptionAccounts":
+			return [...state.plans].map((provider, priority) => ({ id: "primary", provider, label: provider, priority, state: "valid", limitedUntil: null, lastUsedAt: null }));
+		case "startChatgptSignIn":
+			return startLogin("codex", `http://127.0.0.1:${PORT}/__test/approve?plan=codex`);
+		case "pollCodexLogin":
+			return pollLogin("codex");
+		case "startXaiSignIn":
+			return startLogin("grok", `http://127.0.0.1:${PORT}/__test/approve?plan=grok`);
+		case "pollXaiSignIn":
+			return pollLogin("grok");
+		case "saveClaudeSubscriptionFn":
+			if (!String(data.token).startsWith("sk-ant-oat")) return { enabled: true, status: "refused", limitedUntil: null, ySquaredRunner: false, models: [] };
+			state.plans.add("claude");
+			return { enabled: true, status: "connected", limitedUntil: null, ySquaredRunner: false, models: [] };
+		case "getWorkspacePreviews":
+			return {
+				status: "ready",
+				ports: [
+					{ port: 5432, loopbackOnly: true, shareUrl: null },
+					...(state.app.running ? [{ port: 3000, loopbackOnly: false, shareUrl: state.app.shareUrl }] : []),
+				],
+			};
+		case "openWorkspacePreviewFn":
+			return { url: `http://127.0.0.1:${PORT}/__test/app` };
+		case "setWorkspacePreviewSharingFn":
+			state.app.shareUrl = data.shared ? "https://share.example.test" : null;
+			return { shareUrl: state.app.shareUrl };
 		case "readWorkspaceChangesFn":
 			return [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }];
 		default:
@@ -575,7 +658,8 @@ const server = createServer(async (request, response) => {
 		for (const chat of state?.chats.values() ?? []) cancelTurn(chat);
 		// An app that signed in stays signed in.
 		const sessions = state?.sessions ?? [];
-		seed();
+		if (url.searchParams.get("account") === "new") seedNew();
+		else seed();
 		for (const session of sessions) state.sessions.add(session);
 		return send(response, 200, { ok: true });
 	}
@@ -585,8 +669,35 @@ const server = createServer(async (request, response) => {
 			secrets: state.secrets,
 			merged: [...state.merged],
 			deletions: state.deletions,
+			projects: state.projects.map(({ fullName }) => fullName),
+			plans: [...state.plans],
+			githubConnected: state.githubConnected,
+			app: state.app,
+			terminal: state.terminal,
 			chats: [...state.chats.values()].map((chat) => ({ id: chat.id, title: chat.title, turnStatus: chat.turnStatus, items: chat.items.length, lastSend: chat.lastSend ?? null, listedModelId: chat.listedModelId })),
 		});
+	}
+
+	// ChatGPT's or xAI's own page, with the code already right.
+	if (url.pathname === "/__test/approve") {
+		const login = state.logins.get(url.searchParams.get("plan"));
+		if (login) login.approved = true;
+		return send(response, 200, "<!doctype html><meta name=viewport content='width=device-width'><h1>Code accepted</h1>", { "content-type": "text/html" });
+	}
+	// The app an agent built, running on its machine.
+	if (url.pathname === "/__test/app") {
+		state.app.opened += 1;
+		return send(response, 200, "<!doctype html><meta name=viewport content='width=device-width'><h1>Hello from your app</h1>", { "content-type": "text/html" });
+	}
+	// GitHub's page, where the person says yes at once.
+	if (url.pathname === "/__test/github") {
+		response.writeHead(302, { location: `${origin}/api/github/callback?${new URLSearchParams({ state: url.searchParams.get("state"), code: "github-code" })}` });
+		return response.end();
+	}
+	// As production: the browser's own session plays no part.
+	if (url.pathname === "/api/github/callback" && request.method === "GET") {
+		response.writeHead(303, { location: `ytimesy://github?${url.searchParams}` });
+		return response.end();
 	}
 
 	// Browser sign-in: the provider's pages are skipped, the hand-back is real.
@@ -661,7 +772,32 @@ const server = createServer(async (request, response) => {
 		return send(response, 200, { deleted: true });
 	}
 	if (url.pathname === "/api/account") {
-		return send(response, 200, { user: { id: "user", name: "Test Person", email: "test@example.test", image: null }, githubConnected: true });
+		return send(response, 200, { user: { id: "user", name: "Test Person", email: "test@example.test", image: null }, githubConnected: state.githubConnected });
+	}
+	if (url.pathname === "/api/github/connect") {
+		if (JSON.parse(await readBody(request)).handBack !== "app") return send(response, 400, { error: "Not from the app" });
+		const asked = `app.${base64url(randomBytes(32))}`;
+		state.githubStates.add(asked);
+		return send(response, 200, { url: `${origin}/__test/github?state=${asked}` });
+	}
+	if (url.pathname === "/api/github/callback") {
+		const { state: asked, code } = JSON.parse(await readBody(request));
+		if (!state.githubStates.delete(asked) || code !== "github-code") return send(response, 409, { error: "The GitHub connection took too long and expired. Connect GitHub again." });
+		state.githubConnected = true;
+		return send(response, 200, { connected: true });
+	}
+	if (url.pathname === "/api/github/repositories") {
+		if (!state.githubConnected) return send(response, 409, "Connect GitHub to choose repositories.");
+		if (request.method === "GET") return send(response, 200, { repositories: REPOSITORIES, installationUrl: `${origin}/__test/approve`, canCreateRepository: true });
+		const { name } = JSON.parse(await readBody(request));
+		if (!/^[A-Za-z0-9_.-]{1,100}$/.test(name)) return send(response, 400, "Repository name is invalid.");
+		return send(response, 200, addProject({ installationId: 2, repositoryId: 1000 + state.projects.length, fullName: `test-person/${name}`, defaultBranch: "main" }));
+	}
+	if (url.pathname === "/api/projects" && request.method === "POST") {
+		const asked = JSON.parse(await readBody(request));
+		const repository = REPOSITORIES.find(({ repositoryId }) => repositoryId === asked.repositoryId);
+		if (!repository || repository.defaultBranch !== asked.branch) return send(response, 400, { error: "Invalid request." });
+		return send(response, 200, addProject(repository));
 	}
 	if (url.pathname === "/api/projects") return send(response, 200, state.projects);
 	if (url.pathname === "/api/github/pull-requests") {
@@ -689,17 +825,53 @@ const server = createServer(async (request, response) => {
 });
 
 const sockets = new WebSocketServer({ noServer: true });
+/** A shell that knows `echo`: it draws what is typed and answers on Enter. */
+function shell(ws, url) {
+	const prompt = "\x1b[32muser@ytimesy\x1b[0m:~/web$ ";
+	const say = (text) => ws.send(Buffer.from(text));
+	let line = "";
+	state.terminal = { size: [Number(url.searchParams.get("cols")), Number(url.searchParams.get("rows"))], ran: state.terminal?.ran ?? [] };
+	say(prompt);
+	ws.on("message", (data, binary) => {
+		const text = String(data);
+		if (!binary && text.startsWith("{")) {
+			const { cols, rows } = JSON.parse(text);
+			state.terminal.size = [cols, rows];
+			return;
+		}
+		for (const key of text) {
+			if (key === "\r") {
+				state.terminal.ran.push(line);
+				say(`\r\n${line.startsWith("echo ") ? `${line.slice(5)}\r\n` : ""}${prompt}`);
+				line = "";
+			} else if (key === "\x7f") {
+				if (line) say("\b \b");
+				line = line.slice(0, -1);
+			} else if (key === "\x03") {
+				state.terminal.ran.push("^C");
+				say(`^C\r\n${prompt}`);
+				line = "";
+			} else if (key >= " ") {
+				line += key;
+				say(key);
+			}
+		}
+	});
+}
+
 server.on("upgrade", (request, socket, head) => {
 	const url = new URL(request.url, `http://${request.headers.host}`);
 	const refuse = (status) => {
 		socket.write(`HTTP/1.1 ${status} Refused\r\n\r\n`);
 		socket.destroy();
 	};
-	if (url.pathname !== "/api/agent/live") return refuse(404);
+	if (url.pathname !== "/api/agent/live" && url.pathname !== "/api/terminal") return refuse(404);
 	if (request.headers.origin !== `http://${request.headers.host}`) return refuse(403);
 	if (!readCookie(request)) return refuse(401);
 	const chat = state.chats.get(url.searchParams.get("sessionId"));
 	if (!chat || chat.projectId !== url.searchParams.get("projectId")) return refuse(404);
+	if (url.pathname === "/api/terminal")
+		return sockets.handleUpgrade(request, socket, head, (ws) => shell(ws, url));
 	sockets.handleUpgrade(request, socket, head, (ws) => {
 		chat.sockets.add(ws);
 		ws.send(JSON.stringify(progressFrame(chat)));

@@ -91,3 +91,70 @@ it("records how the GitHub connection finished, keeping the redirect unchanged",
 	expect(response.headers.get("location")).toContain("connection=failed");
 	expect(mocks.capture).not.toHaveBeenCalled();
 });
+
+const APP_STATE = `app.${"s".repeat(43)}`;
+
+it("starts a connection for the phone app only when it asks", async () => {
+	const post = await handler("../src/routes/api/github/connect", "POST");
+	const start = (body: unknown) =>
+		post({
+			request: new Request("https://ytimesy.com/api/github/connect", {
+				method: "POST",
+				body: JSON.stringify(body),
+			}),
+		});
+	await start({});
+	await start({ handBack: "app" });
+	expect(mocks.start.mock.calls).toEqual([
+		["user-1", { fromApp: false }],
+		["user-1", { fromApp: true }],
+	]);
+});
+
+it("hands GitHub's answer to the phone app without finishing in the browser", async () => {
+	const get = await handler("../src/routes/api/github/callback", "GET");
+	const location = async (query: Record<string, string>) =>
+		(
+			await get({
+				request: new Request(
+					`https://ytimesy.com/api/github/callback?${new URLSearchParams(query)}`,
+				),
+			})
+		).headers.get("location");
+	expect(await location({ state: APP_STATE, code: "c&d" })).toBe(
+		`ytimesy://github?state=${APP_STATE}&code=c%26d`,
+	);
+	expect(await location({ state: APP_STATE, error: "access_denied" })).toBe(
+		`ytimesy://github?state=${APP_STATE}&error=denied`,
+	);
+	// The browser's own session is never used, whoever it belongs to.
+	expect(mocks.requireUser).not.toHaveBeenCalled();
+	expect(mocks.finish).not.toHaveBeenCalled();
+	// Only the app's exact marker leaves the web.
+	expect(await location({ state: "app.short", code: "c" })).toContain(
+		"https://ytimesy.com/",
+	);
+});
+
+it("finishes the phone app's connection with the app's own session", async () => {
+	const post = await handler("../src/routes/api/github/callback", "POST");
+	const finish = (body: unknown) =>
+		post({
+			request: new Request("https://ytimesy.com/api/github/callback", {
+				method: "POST",
+				body: JSON.stringify(body),
+			}),
+		});
+	const response = await finish({ state: APP_STATE, code: "c" });
+	expect(await response.json()).toEqual({ connected: true });
+	expect(mocks.finish).toHaveBeenCalledWith("user-1", APP_STATE, "c");
+	expect(mocks.capture.mock.calls[0]?.[2]).toEqual({ outcome: "connected" });
+
+	// A state the web app started is not the phone's to finish.
+	mocks.finish.mockClear();
+	await expect(finish({ state: "s", code: "c" })).rejects.toThrow();
+	expect(mocks.finish).not.toHaveBeenCalled();
+	mocks.requireUser.mockRejectedValueOnce(new Error("Unauthorized"));
+	await expect(finish({ state: APP_STATE, code: "c" })).rejects.toThrow();
+	expect(mocks.finish).not.toHaveBeenCalled();
+});

@@ -412,6 +412,12 @@ function createChat(projectId: string, openedId: string | null) {
 			follow();
 		},
 		sleep: rest,
+		/** GitHub or a plan was connected: what may be sent has changed. */
+		recheck() {
+			if (viewers === 0) return;
+			modelsRead = readModels();
+			void read();
+		},
 		setDraft(draft: string) {
 			set({ draft });
 			const key = draftKey(get().sessionId);
@@ -505,6 +511,11 @@ export function chatFor(projectId: string, sessionId: string | null) {
 		open.set(key, chat);
 	}
 	return chat;
+}
+
+/** After connecting GitHub or a plan: chats on screen ask again what they may send. */
+export function recheckChats() {
+	for (const chat of open.values()) chat.recheck();
 }
 
 /** Signing out forgets every open chat. */

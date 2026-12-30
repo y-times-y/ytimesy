@@ -11,7 +11,8 @@
 		"android": "expo start --android",
 		"mock": "node mock-server/server.mjs",
 		"typecheck": "tsc --noEmit",
-		"test": "vitest run"
+		"test": "vitest run",
+		"postinstall": "node scripts/build-terminal-page.mjs"
 	},
 	"dependencies": {
 		"@shopify/flash-list": "~2.3.2",
@@ -42,6 +43,7 @@
 		"react-native-safe-area-context": "~5.11.1",
 		"react-native-screens": "~4.31.0",
 		"react-native-svg": "15.16.0",
+		"react-native-webview": "14.0.1",
 		"react-native-worklets": "0.13.3",
 		"seroval": "1.6.7",
 		"zod": "4.6.4",
@@ -50,6 +52,8 @@
 	"devDependencies": {
 		"@types/node": "22.20.2",
 		"@types/react": "~19.3.4",
+		"@xterm/addon-fit": "0.11.0",
+		"@xterm/xterm": "6.0.0",
 		"typescript": "^6.0.3",
 		"vitest": "5.0.0",
 		"ws": "^8.18.0"

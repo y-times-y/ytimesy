@@ -1,5 +1,4 @@
 import * as Clipboard from "expo-clipboard";
-import { router } from "expo-router";
 import {
 	Archive,
 	CircleAlert,
@@ -33,6 +32,7 @@ import {
 } from "@/lib/chats";
 import { haptic } from "@/lib/haptics";
 import { chatWebUrl } from "@/lib/links";
+import { openSheet } from "@/lib/open-sheet";
 import { color, radius, space } from "@/lib/theme";
 import { archive, useApp } from "@/stores/app";
 import { leaveChat, openChat, useHere } from "@/stores/here";
@@ -53,7 +53,7 @@ export const canAnswerHere = (chat: Chat) =>
 	chat.waitingOn === "question" || chat.waitingOn === "secret";
 
 export const openAsk = (chat: Chat) =>
-	router.push({
+	void openSheet({
 		pathname: "/ask",
 		params: { chatId: chat.id, projectId: chat.projectId },
 	});

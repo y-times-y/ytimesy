@@ -1,14 +1,15 @@
 import { router } from "expo-router";
+import { Plus } from "lucide-react-native";
 import { StyleSheet, View } from "react-native";
 import { projectColor } from "#/domain/sidebar-chats";
 import { Sheet } from "@/components/sheet";
-import { Press, Txt } from "@/components/ui";
+import { Icon, Press, Txt } from "@/components/ui";
 import { projectName } from "@/lib/chats";
-import { space } from "@/lib/theme";
+import { color, space } from "@/lib/theme";
 import { useApp } from "@/stores/app";
 import { newThread } from "@/stores/here";
 
-/** Which project a new thread is for, when there are several. */
+/** Which project a new thread is for, or another one to add. */
 export default function NewThreadSheet() {
 	const projects = useApp((state) => state.projects);
 	return (
@@ -40,6 +41,16 @@ export default function NewThreadSheet() {
 						</View>
 					</Press>
 				))}
+				<Press
+					onPress={() => router.replace("/add-project")}
+					style={styles.row}
+					testID="add-project"
+				>
+					<Icon of={Plus} size={16} tint={color.muted} />
+					<Txt size="row" tone="secondary">
+						Add a project
+					</Txt>
+				</Press>
 			</View>
 		</Sheet>
 	);
