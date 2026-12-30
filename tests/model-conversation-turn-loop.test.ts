@@ -38,8 +38,11 @@ vi.mock("../src/server/edge/background-jobs", () => ({
 	startBackgroundJob: mocks.startJob,
 }));
 
+import { MAX_TRANSIENT_ATTEMPTS } from "../src/domain/turn-interruption";
 import { ModelConversation } from "../src/server/edge/executor";
 
+/** How the whole-history loader starts (never the turn's own-items one). */
+const WHOLE_HISTORY = "select api_turn_effective_messages(t) as messages,";
 const scope = {
 	userId: "u",
 	sessionId: "00000000-0000-4000-8000-000000000003",
@@ -130,7 +133,15 @@ it("resumes a step whose previous attempt was interrupted, then gives up after r
 	await object.alarm();
 	expect(mocks.step.mock.calls[0][4]).toBe(true);
 	mocks.step.mockClear();
+	// Interruptions are waited out for a long window, not given up after three.
 	sql.exec("update turn_loop set step_index=1,resumes=3");
+	await object.alarm();
+	expect(mocks.step).toHaveBeenCalledOnce();
+	mocks.step.mockClear();
+	sql.exec(
+		"update turn_loop set step_index=1,resumes=?",
+		MAX_TRANSIENT_ATTEMPTS,
+	);
 	await object.alarm();
 	expect(mocks.step).not.toHaveBeenCalled();
 	expect(sql.exec("select * from turn_loop").toArray()).toEqual([]);
@@ -194,7 +205,7 @@ it("renews the lease and chat coordination before resuming", async () => {
 	expect(mocks.query.mock.calls[1][1]).toEqual([turn.turnId, rotated]);
 	expect(mocks.query.mock.calls[1][0]).not.toContain("t.*");
 	// The loader reads a new-shape turn row's items from the chat.
-	expect(mocks.query.mock.calls[2][0]).toContain("select t.messages,");
+	expect(mocks.query.mock.calls[2][0]).toContain(WHOLE_HISTORY);
 	expect(mocks.query.mock.calls[2][0]).toContain("jsonb_typeof(t.items)");
 	expect(
 		sql.exec("select current_lease_id as l from turn_loop").toArray(),
@@ -528,9 +539,7 @@ it.each([false, true])(
 		await object.alarm();
 		expect(seen).toEqual([loaded, written, loaded]);
 		const loaders = mocks.query.mock.calls.filter(([query]) =>
-			String(query).startsWith(
-				activeView ? "with base as" : "select t.messages,",
-			),
+			String(query).startsWith(activeView ? "with base as" : WHOLE_HISTORY),
 		);
 		// Step 2 read only the turn row; step 3 reloaded after the failed copy.
 		expect(loaders).toHaveLength(2);
@@ -583,7 +592,7 @@ it("moves a handed-over turn's whole transcript off its row, so the step holds a
 					},
 				],
 			};
-		if (sql.trimStart().startsWith("select t.messages,"))
+		if (sql.trimStart().startsWith(WHOLE_HISTORY))
 			return {
 				rowCount: 1,
 				rows: [
@@ -628,7 +637,7 @@ it("moves a handed-over turn's whole transcript off its row, so the step holds a
 	expect(mirrored.chars).toBeLessThan(1_000);
 	expect(
 		mocks.query.mock.calls.some(([query]) =>
-			String(query).trimStart().startsWith("select t.messages,"),
+			String(query).trimStart().startsWith(WHOLE_HISTORY),
 		),
 	).toBe(false);
 });
