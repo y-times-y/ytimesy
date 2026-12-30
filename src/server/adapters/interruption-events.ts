@@ -77,10 +77,17 @@ export function resetInterruptionLimiter() {
 	lastRecorded.clear();
 }
 
+/**
+ * Accounts that exist only for tests and load runs. The digest and its alerts
+ * leave their turns and interruptions out: a load run that exhausts the shared
+ * GitHub budget is not a user-facing failure.
+ */
+export const TEST_ACCOUNT_EMAIL_PATTERN = "%@example.test";
+
 export async function interruptionRowsSince(days: number) {
 	const result = await database().query<InterruptionRow>(
-		"select at,kind,cause,recovered,user_visible,left(md5(session_id::text),8) as chat from interruption_event where at >= now() - $1::int * interval '1 day' order by at",
-		[days],
+		"select e.at,e.kind,e.cause,e.recovered,e.user_visible,left(md5(e.session_id::text),8) as chat from interruption_event e where e.at >= now() - $1::int * interval '1 day' and not exists (select 1 from agent_session s join auth_user u on u.id = s.user_id where s.id::text = e.session_id and u.email like $2) order by e.at",
+		[days, TEST_ACCOUNT_EMAIL_PATTERN],
 	);
 	return result.rows;
 }
@@ -88,8 +95,8 @@ export async function interruptionRowsSince(days: number) {
 /** Turns created on one UTC day (the denominator of the machine failure rate). */
 export async function turnsCreatedOnDay(day: string) {
 	const result = await database().query<{ n: string }>(
-		"select count(*) n from api_turn where created_at >= $1::date and created_at < $1::date + interval '1 day'",
-		[day],
+		"select count(*) n from api_turn t where t.created_at >= $1::date and t.created_at < $1::date + interval '1 day' and not exists (select 1 from auth_user u where u.id = t.user_id and u.email like $2)",
+		[day, TEST_ACCOUNT_EMAIL_PATTERN],
 	);
 	return Number(result.rows[0]?.n ?? 0);
 }
