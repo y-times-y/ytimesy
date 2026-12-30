@@ -256,6 +256,8 @@ export type TurnBoxEdgeDeps = {
 	 * first): YTIMESY_ORIGIN_URLS. Absent or empty: boxes use the Worker.
 	 */
 	readonly origins?: () => readonly string[];
+	/** Where this box claims its turns (YTIMESY_CLAIM_ORIGIN_URLS); empty: where its other calls go. */
+	readonly claimOrigins?: (boxId: string) => readonly string[];
 	/** The box program to download (a short-lived link and its checksum); absent: none is served. */
 	readonly bundle?: () => Promise<TurnBoxBundle | null>;
 	readonly upstream?: typeof fetch;
@@ -627,10 +629,13 @@ export async function routeTurnBoxEdge(
 					latestVersion?: string;
 					restartApproved?: boolean;
 					origins?: readonly string[];
+					claimOrigins?: readonly string[];
 				} = latest ? { latestVersion: latest } : {};
 				// Always present while configured, so a box holding an address that
 				// is gone is told the current one (or none) at its next heartbeat.
 				if (deps.origins) extra.origins = deps.origins();
+				if (deps.claimOrigins)
+					extra.claimOrigins = deps.claimOrigins(identity.boxId);
 				if (latest && heartbeat.version && heartbeat.version !== latest) {
 					// Bookkeeping never blocks: without an answer the box restarts as before.
 					const approved = await deps.ops
@@ -688,6 +693,13 @@ export async function routeTurnBoxEdge(
 			}
 			if (!turn) return new Response(null, { status: 204 });
 			const leaseId = turn.lease_id;
+			// The box went away while the queue was read: nobody would hear of this
+			// turn, and it would sit out its lease (45 s). Another box takes it now.
+			if (request.signal?.aborted) {
+				if (leaseId)
+					await deps.ops.releaseClaim(turn.id, leaseId).catch(() => undefined);
+				return new Response(null, { status: 204 });
+			}
 			if (
 				!leaseId ||
 				!(deps.boxUsers.has("*") || deps.boxUsers.has(turn.user_id))

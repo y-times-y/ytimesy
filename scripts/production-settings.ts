@@ -170,6 +170,13 @@ export function productionRuntimeSettings(
 		// 2026-12-02: the origin refused Claude turns ("claude:disabled"), so boxes
 		// are back on the Worker until its Claude relay settings are published.
 		YTIMESY_ORIGIN_URLS: env.YTIMESY_ORIGIN_URLS || "off",
+		// Where boxes wait for work: an idle box asks four times a second, which was
+		// most of the Worker's CPU. Their turns' own calls stay on the Worker. The
+		// boxes that do so: instance ids, or "*". "off" sends them all back.
+		YTIMESY_CLAIM_ORIGIN_URLS:
+			env.YTIMESY_CLAIM_ORIGIN_URLS || "https://origin.ytimesy.com",
+		YTIMESY_CLAIM_ORIGIN_BOXES:
+			env.YTIMESY_CLAIM_ORIGIN_BOXES || "i-0900e9f256bd92d89",
 		// EC2 workspace hosts admit by real memory (infra/workspace-host/density.mjs), about 40 per
 		// host in practice; the daily cap covers a small fleet (3 hosts at $1.008/h is $72 a day).
 		YTIMESY_EC2_SLOTS_PER_HOST: env.YTIMESY_EC2_SLOTS_PER_HOST || "40",
