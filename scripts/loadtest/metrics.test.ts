@@ -14,7 +14,7 @@ import {
 	usersCarried,
 	walRate,
 } from "./metrics";
-import { parseMemory, postgresSettings } from "./settings";
+import { parseMemory, postgresSettings, slowestPlans } from "./settings";
 
 describe("percentiles", () => {
 	const samples = Array.from({ length: 100 }, (_, n) => n + 1);
@@ -174,5 +174,20 @@ describe("tables and sizing", () => {
 		expect(settings).toContain("effective_cache_size=3072MB");
 		expect(settings).toContain("max_connections=60");
 		expect(postgresSettings(1024 ** 3, 60)).toContain("shared_buffers=256MB");
+	});
+});
+
+describe("slowest plans", () => {
+	it("keeps the slowest run of each statement, without its text", () => {
+		const entry = (ms: number, statement: string) =>
+			`2026-12-30 08:00:00.000 UTC [42] LOG:  duration: ${ms} ms  plan:\n\tQuery Text: ${statement}\n\tSeq Scan on t  (cost=0.00..1.00 rows=1 width=4)\n`;
+		const plans = slowestPlans(
+			`2026-12-30 08:00:00.000 UTC [1] LOG:  ready\n${entry(200, "select a")}${entry(900, "select a")}${entry(400, "select b")}`,
+			5,
+		);
+		expect(plans).toHaveLength(2);
+		expect(plans[0]).toContain("900 ms");
+		expect(plans[1]).toContain("400 ms");
+		expect(plans[0].split("\n")[1]).toContain("Seq Scan");
 	});
 });

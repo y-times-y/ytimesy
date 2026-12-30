@@ -40,6 +40,7 @@ import {
 } from "./metrics";
 import {
 	applyMigrations,
+	containerLog,
 	containerOomKilled,
 	containerStats,
 	docker,
@@ -47,6 +48,7 @@ import {
 	startPostgres,
 } from "./postgres";
 import { seed } from "./seed";
+import { slowestPlans } from "./settings";
 import { mulberry32 } from "./workload";
 
 export type Config = {
@@ -564,6 +566,10 @@ async function main() {
 		try {
 			const cell = await runCell(base, container, thresholds, log, adapters);
 			console.log(`\n${cell.report}`);
+			if (!cell.pass)
+				console.log(
+					`\nSlowest plans:\n${slowestPlans(containerLog(container.name), 5).join("\n\n")}`,
+				);
 			process.exitCode = cell.pass ? 0 : 1;
 		} finally {
 			container.stop();
