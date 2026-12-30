@@ -79,8 +79,6 @@ jobs:
       - if: steps.touched.outputs.run == 'true'
         run: pnpm exec vitest run tests/harbor-v2-trial.test.ts tests/evaluation-coordination.test.ts
   # Lint, types and the packed CLI in one job (one runner slot, one install).
-  # main has type errors today, so the types step reports and does not block.
-  # Make it blocking (drop continue-on-error) once `pnpm typecheck` passes on main.
   static:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -101,9 +99,8 @@ jobs:
       # What `npx ytimesy` would install, built from this commit.
       - name: The packed CLI installs and runs
         run: bash scripts/cli-pack-smoke.sh
-      # Report only: the errors show in the log and as annotations, the job stays green.
-      - name: Types (report only)
-        continue-on-error: true
+      # Fails on a type error tests/known-type-errors.txt does not list.
+      - name: Types
         run: pnpm typecheck
   check:
     needs: [tests, static]
