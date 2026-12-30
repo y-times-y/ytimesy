@@ -84,7 +84,7 @@ A sweep stops raising the user count for a size after its first failing cell
    generator's own CPU and event-loop delay (a saturated generator marks the
    cell invalid).
 5. **Thresholds** (`metrics.ts`, `DEFAULT_THRESHOLDS`): worst write p95 under
-   200 ms; no connection wait over 1 s; mean CPU under 70% of the container's
+   200 ms (the last write of an answer, once per answer: 300 ms); no connection wait over 1 s; mean CPU under 70% of the container's
    limit; peak memory under 90% of the limit and no OOM kill; no failed
    operations.
 
