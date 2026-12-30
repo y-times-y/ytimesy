@@ -3,6 +3,7 @@ import { statementKind } from "./metered-pool";
 import {
 	DEFAULT_THRESHOLDS,
 	evaluate,
+	largest,
 	lsnBytes,
 	markdownTable,
 	mean,
@@ -15,6 +16,13 @@ import {
 	walRate,
 } from "./metrics";
 import { parseMemory, postgresSettings, slowestPlans } from "./settings";
+
+describe("largest", () => {
+	it("takes more values than one call has room for", () => {
+		expect(largest(Array.from({ length: 300_000 }, (_, n) => n))).toBe(299_999);
+		expect(Number.isNaN(largest([]))).toBe(true);
+	});
+});
 
 describe("percentiles", () => {
 	const samples = Array.from({ length: 100 }, (_, n) => n + 1);
