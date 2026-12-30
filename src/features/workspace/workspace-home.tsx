@@ -145,6 +145,8 @@ import { customizePrefillFromSearch } from "#/domain/open-customize";
 import {
 	computerSaysTurnEnded,
 	computerTurnStands,
+	NEXT_MESSAGE_STARTS_MS,
+	nextMessageStarts,
 	reconcileOpenView,
 } from "#/domain/open-view-reconcile";
 import { persistentSend } from "#/domain/persistent-send";
@@ -3560,15 +3562,38 @@ export function WorkspaceHome({
 					? pendingLivePreviews(incoming.items, previews)
 					: [];
 			const stillPreviewed = previews;
+			const ended = liveProgress.current;
+			const nextStarts = (current: PublicCodexSession) =>
+				nextMessageStarts({
+					shown: current.turnStatus,
+					said: progress.turnStatus,
+					current: current.items,
+					next: shown(current).items,
+					sends: sendsRef.current,
+					stopRequested: stopRequestedFor.current === activeSessionId,
+				});
+			// A next turn nobody hears of in time never started: the chat is idle.
+			if (nextStarts(currentSessionRef.current))
+				window.setTimeout(() => {
+					if (epoch !== sessionEpoch.current || liveProgress.current !== ended)
+						return;
+					setSession((current) =>
+						current.turnStatus === "running"
+							? { ...current, turnStatus: progress.turnStatus }
+							: current,
+					);
+				}, NEXT_MESSAGE_STARTS_MS);
 			setSession((current) => {
 				const next = shown(current);
 				if (!progressMatchesTurn(current.items, next.items)) return current;
-				const stands = computerTurnStands({
-					computerTurnRuns: computerTurn(activeSessionId) === "running",
-					shown: current.turnStatus,
-					said: progress.turnStatus,
-					stopRequested: stopRequestedFor.current === activeSessionId,
-				});
+				const stands =
+					nextStarts(current) ||
+					computerTurnStands({
+						computerTurnRuns: computerTurn(activeSessionId) === "running",
+						shown: current.turnStatus,
+						said: progress.turnStatus,
+						stopRequested: stopRequestedFor.current === activeSessionId,
+					});
 				const updated = {
 					...current,
 					items: itemsWithProgress(

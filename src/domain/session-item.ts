@@ -766,7 +766,8 @@ export function sessionViewShouldReplaceOpenTurn(input: {
 	return turnSettledAfterUser(input.nextItems, currentUser.id);
 }
 
-function turnSettledAfterUser(
+/** Whether the items after this message answer it. */
+export function turnSettledAfterUser(
 	items: readonly SessionItem[],
 	userId: SessionItemId,
 ): boolean {
