@@ -39,7 +39,7 @@ export type GuideDeps = {
 };
 
 export const GUIDE_SIZE = { width: 404, height: 112 };
-const GAP = 16;
+const GAP = 12;
 const FOLLOW_MS = 400;
 /** Permissions are read every this many looks at the window: reading starts the helper again. */
 const READ_EVERY = 5;
@@ -49,22 +49,29 @@ const SAY_ALLOWED_MS = 900;
 /** Ten minutes: a guide nobody finishes goes away. */
 const LOOKS_LIMIT = 1_500;
 
-/** Inside the Settings window at its bottom right, kept on the screen. */
+/**
+ * Next to the Settings window, so the list and its switches stay free: under
+ * it, else beside it, else on its bottom left, away from the switches.
+ */
 export function guidePlace(settings: Box, area: Box): Box {
 	const { width, height } = GUIDE_SIZE;
+	const right = settings.x + settings.width;
+	const bottom = settings.y + settings.height;
+	const areaRight = area.x + area.width;
+	const areaBottom = area.y + area.height;
+	const [x, y] =
+		bottom + GAP + height <= areaBottom
+			? [right - width, bottom + GAP]
+			: right + GAP + width <= areaRight
+				? [right + GAP, bottom - height]
+				: settings.x - GAP - width >= area.x
+					? [settings.x - GAP - width, bottom - height]
+					: [settings.x + GAP, bottom - GAP - height];
 	const within = (value: number, from: number, to: number) =>
 		Math.round(Math.max(from, Math.min(value, to)));
 	return {
-		x: within(
-			settings.x + settings.width - width - GAP,
-			area.x,
-			area.x + area.width - width,
-		),
-		y: within(
-			settings.y + settings.height - height - GAP,
-			area.y,
-			area.y + area.height - height,
-		),
+		x: within(x, area.x, areaRight - width),
+		y: within(y, area.y, areaBottom - height),
 		width,
 		height,
 	};
