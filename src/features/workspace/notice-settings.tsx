@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { Button } from "#/components/ui/button";
 import { NOTICE_SWITCHES } from "#/domain/thread-notices";
 import { useInDesktopApp } from "#/features/analytics/usage-choice";
 import {
@@ -41,18 +40,17 @@ export function NoticeSettingsSection() {
 					{line ? <p>{line}</p> : null}
 				</div>
 				{permission === "default" ? (
-					<Button
+					<button
 						type="button"
-						size="sm"
+						className="settings-secondary"
 						onClick={() => void askNotificationPermission().then(setPermission)}
 					>
 						Turn on
-					</Button>
+					</button>
 				) : permission === "granted" ? (
-					<Button
+					<button
 						type="button"
-						size="sm"
-						variant="outline"
+						className="settings-secondary"
 						onClick={() => {
 							setRefused(false);
 							showNotification(
@@ -64,7 +62,7 @@ export function NoticeSettingsSection() {
 						}}
 					>
 						Send a test
-					</Button>
+					</button>
 				) : null}
 			</header>
 			<ul className="settings-group">

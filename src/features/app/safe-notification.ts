@@ -1,3 +1,6 @@
+/** A system that shows nothing by now has notifications turned off for the app. */
+export const NOTICE_SHOWN_WITHIN_MS = 3_000;
+
 /**
  * Shows a desktop notification, or does nothing when the browser cannot.
  *
@@ -12,14 +15,24 @@ export function showNotification(
 	title: string,
 	options: NotificationOptions,
 	onClick: () => void,
-	/** The system refused to show it (turned off in its settings). */
+	/**
+	 * The system refused to show it (turned off in its settings). macOS tells
+	 * the desktop app's page nothing then, so no "show" in time counts too.
+	 */
 	onRefused?: () => void,
 ) {
 	if (typeof Notification === "undefined") return;
 	if (Notification.permission !== "granted") return;
 	try {
 		const notification = new Notification(title, options);
-		if (onRefused) notification.onerror = onRefused;
+		if (onRefused) {
+			const late = setTimeout(onRefused, NOTICE_SHOWN_WITHIN_MS);
+			notification.onshow = () => clearTimeout(late);
+			notification.onerror = () => {
+				clearTimeout(late);
+				onRefused();
+			};
+		}
 		notification.onclick = () => {
 			window.focus();
 			// The desktop app: its window may be hidden in the tray.

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	NOTICE_SHOWN_WITHIN_MS,
 	requestNotificationPermission,
 	showNotification,
 } from "./safe-notification";
@@ -46,11 +47,13 @@ describe("showNotification", () => {
 	});
 });
 
-it("says when the system refused to show it", () => {
-	const created: { onerror?: () => void }[] = [];
+it("says when the system refused to show it, or never showed it", () => {
+	vi.useFakeTimers();
+	const created: { onerror?: () => void; onshow?: () => void }[] = [];
 	class Fake {
 		static permission = "granted";
 		onerror?: () => void;
+		onshow?: () => void;
 		constructor() {
 			created.push(this);
 		}
@@ -59,7 +62,16 @@ it("says when the system refused to show it", () => {
 	const refused = vi.fn();
 	showNotification("Chat", {}, () => {}, refused);
 	created[0].onerror?.();
-	expect(refused).toHaveBeenCalledOnce();
+	vi.advanceTimersByTime(NOTICE_SHOWN_WITHIN_MS);
+	expect(refused).toHaveBeenCalledTimes(1);
+	showNotification("Chat", {}, () => {}, refused);
+	created[1].onshow?.();
+	vi.advanceTimersByTime(NOTICE_SHOWN_WITHIN_MS);
+	expect(refused).toHaveBeenCalledTimes(1);
+	showNotification("Chat", {}, () => {}, refused);
+	vi.advanceTimersByTime(NOTICE_SHOWN_WITHIN_MS);
+	expect(refused).toHaveBeenCalledTimes(2);
+	vi.useRealTimers();
 });
 
 describe("requestNotificationPermission", () => {
