@@ -1,7 +1,7 @@
 // A throwaway LOCAL Postgres for the load test: Docker postgres:17-alpine with
 // CPU and memory limits, the real migrations applied in order into a scratch
 // database. The URL is always 127.0.0.1; this file never reads DATABASE_URL.
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -174,4 +174,13 @@ export function containerOomKilled(name: string) {
 	} catch {
 		return true;
 	}
+}
+
+/** The server's own log (it goes to stderr), for the plans of slow statements. */
+export function containerLog(name: string) {
+	const { stdout, stderr } = spawnSync("docker", ["logs", name], {
+		encoding: "utf8",
+		maxBuffer: 256 * 1024 * 1024,
+	});
+	return `${stdout}${stderr}`;
 }
