@@ -88,7 +88,7 @@ Cadence:
 
 - The 5-minute `infrastructure` job (`runStorageRetention`) does the full
   pass: deletes, plus waking up to 10 machines to capture. Captures run in
-  waves of 3 (the fleet-wide capture cap, `CHECKPOINT_MAX_ACTIVE_RUNS`), no new
+  waves of 6 (the fleet-wide capture cap, `CHECKPOINT_MAX_ACTIVE_RUNS`), no new
   wave after 6 minutes (`runSessionCheckpointWaves`); the rest is found again
   next pass.
 - The minute `fleet-count` job also runs `runStorageEvictionDeleteOnly`: a
