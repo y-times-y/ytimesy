@@ -1,6 +1,9 @@
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { failureMessage } from "#/domain/failure-message";
-import { DIRTY_BRANCH_SWITCH_MESSAGE } from "#/domain/git-branch-switch";
+import {
+	DIRTY_BRANCH_SWITCH_MESSAGE,
+	FETCHED_CHECKOUT_FAILED_MESSAGE,
+} from "#/domain/git-branch-switch";
 import type { WorkspaceId } from "#/domain/ids";
 import {
 	DEFAULT_MACHINE_PROVIDER,
@@ -45,14 +48,22 @@ import { managedGitAuthorForUser } from "./managed-git-author";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 /** Effect wraps what a promise throws, so the message may sit a few causes down. */
-function isDirtyBranchSwitch(error: unknown): boolean {
+function saysAnyOf(error: unknown, messages: readonly string[]): boolean {
 	let current: unknown = error;
 	for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
-		if (current.message.includes(DIRTY_BRANCH_SWITCH_MESSAGE)) return true;
+		const { message } = current;
+		if (messages.some((text) => message.includes(text))) return true;
 		current = current.cause;
 	}
 	return false;
 }
+
+const isDirtyBranchSwitch = (error: unknown) =>
+	saysAnyOf(error, [DIRTY_BRANCH_SWITCH_MESSAGE]);
+
+/** How often a new chat's checkout is looked at again, and the pause between. */
+const BUSY_CHECKOUT_RETRIES = 4;
+const BUSY_CHECKOUT_WAIT_MS = 1_500;
 
 /**
  * Reuses the sealed project checkout when the guest already has it.
@@ -71,6 +82,7 @@ export function ensureProjectCheckout(
 	workspaceId: WorkspaceId,
 	checkout: ProjectCheckout | null,
 	provider: MachineProviderKind = DEFAULT_MACHINE_PROVIDER,
+	busyWaitMs = BUSY_CHECKOUT_WAIT_MS,
 ): Effect.Effect<string | null, Error> {
 	return Effect.gen(function* () {
 		for (const additional of checkout?.additionalRepositories ?? []) {
@@ -82,13 +94,31 @@ export function ensureProjectCheckout(
 				null,
 			);
 		}
-		return yield* ensureSingleProjectCheckout(
-			machines,
-			workspaceId,
-			checkout,
-			provider,
-			providerClonedCheckoutPath(provider),
-		);
+		// Two messages sent close together prepare the same new machine at once.
+		// One then finds the other's files half written: it looks again shortly,
+		// when the branch is there and nothing is in the way.
+		for (let attempt = 0; ; attempt++) {
+			const outcome = yield* Effect.result(
+				ensureSingleProjectCheckout(
+					machines,
+					workspaceId,
+					checkout,
+					provider,
+					providerClonedCheckoutPath(provider),
+				),
+			);
+			if (Result.isSuccess(outcome)) return outcome.success;
+			if (
+				!checkout?.pinnedRevision ||
+				attempt >= BUSY_CHECKOUT_RETRIES ||
+				!saysAnyOf(outcome.failure, [
+					DIRTY_BRANCH_SWITCH_MESSAGE,
+					FETCHED_CHECKOUT_FAILED_MESSAGE,
+				])
+			)
+				return yield* Effect.fail(outcome.failure);
+			yield* Effect.sleep(busyWaitMs);
+		}
 	});
 }
 
@@ -257,6 +287,8 @@ export function loadTenantProjectCheckout(scope: {
 			? await projectForOwner(scope.userId, scope.projectId)
 			: ((await listProjects(scope.userId))[0] ?? null);
 		if (!project) return null;
+		// Asked for now: the checkout needs it as soon as the machine runs.
+		void managedGitAuthorForUser(scope.userId);
 		// Metadata only: the chat's items can be megabytes and this runs every
 		// step. They are read below, and only for a chat with no working branch.
 		let session = scope.sessionId
