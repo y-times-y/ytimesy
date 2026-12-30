@@ -1371,14 +1371,36 @@ async function runSessionMachinePlan(input: {
 	if (plan.kind !== "copy-snapshot") {
 		throw new Error("Could not copy the project snapshot.");
 	}
-	const copied = await copyAgentSessionFromTemplate(input, plan.snapshotId);
+	// The project's image can turn out to be gone: the chat then booted plain.
+	let bootedPlain = false;
+	const { freshBoot } = input;
+	const copied = await copyAgentSessionFromTemplate(
+		{
+			...input,
+			...(freshBoot
+				? {
+						freshBoot: {
+							...freshBoot,
+							record: async () => {
+								bootedPlain = true;
+								await freshBoot.record();
+							},
+						},
+					}
+				: {}),
+		},
+		plan.snapshotId,
+	);
 	// Independent: the chat's row names its copy while the copy's scratch
 	// files are cleared (the copy is slug-keyed, so a retry finds it either way).
 	await Promise.all([
 		input.saveSessionProviderRef(copied),
 		resetCopiedSessionScratch(input.machines, copied),
 	]);
-	return { providerRef: copied, planKind: plan.kind };
+	return {
+		providerRef: copied,
+		planKind: bootedPlain ? "boot-fresh" : plan.kind,
+	};
 }
 
 /** The spending check could not read a snapshot's size (usage-admission.ts), looking through causes. */
@@ -1403,6 +1425,10 @@ async function copyAgentSessionFromTemplate(
 		readonly saveTemplateSnapshot: (snapshotId: string) => Promise<void>;
 		readonly templateSnapshotId?: string | null;
 		readonly rebuildMissingTemplate?: () => Promise<void>;
+		readonly freshBoot?: {
+			readonly snapshotId: () => Promise<string>;
+			readonly record: () => Promise<void>;
+		};
 		readonly wait?: (ms: number) => Promise<void>;
 		readonly machineSize?: MachineSizeId;
 	},
@@ -1442,7 +1468,7 @@ async function copyAgentSessionFromTemplate(
 				// The VM it was built from is gone, so the snapshot (if it is still
 				// there) cannot be started from or sealed again.
 				if (rebuildable && workspaceLooksGone(failureMessage(resealCause)))
-					return await rebuildTemplateAndWait(input, snapshotId);
+					return await startPlainWhileRebuilding(input, slug, snapshotId);
 				throw resealCause;
 			}
 			await input.saveTemplateSnapshot(nextSnapshotId);
@@ -1454,7 +1480,7 @@ async function copyAgentSessionFromTemplate(
 		}
 		// The snapshot is gone and nothing remains to reseal it from.
 		if (rebuildable && templateLost && !input.templateProviderRef)
-			return await rebuildTemplateAndWait(input, snapshotId);
+			return await startPlainWhileRebuilding(input, slug, snapshotId);
 		return await retryCopyAfterCapacityLag(input.machines, slug, snapshotId, {
 			cause,
 			wait: input.wait,
@@ -1465,14 +1491,35 @@ async function copyAgentSessionFromTemplate(
 
 /**
  * Requests the project's environment rebuild (deduplicated by the caller) and
- * fails this start with the retryable "being rebuilt" error: the turn waits
- * with a calm status and its next attempt copies the new template.
+ * starts the chat now on a plain machine, as for a project whose first build
+ * is still running: its turn clones the repository and installs in the
+ * background. Never waits for the rebuild, which can fail every time
+ * (production 2026-12-29: a chat waited 25 minutes for one, then failed).
+ * Without a plain image it fails with the retryable "being rebuilt" error.
  */
-async function rebuildTemplateAndWait(
-	input: { readonly rebuildMissingTemplate?: () => Promise<void> },
+async function startPlainWhileRebuilding(
+	input: {
+		readonly machines: Pick<WorkspaceMachines, "provisionSession">;
+		readonly rebuildMissingTemplate?: () => Promise<void>;
+		readonly freshBoot?: {
+			readonly snapshotId: () => Promise<string>;
+			readonly record: () => Promise<void>;
+		};
+		readonly machineSize?: MachineSizeId;
+	},
+	slug: string,
 	snapshotId: string,
-): Promise<never> {
+) {
 	await input.rebuildMissingTemplate?.().catch(() => undefined);
+	if (input.freshBoot) {
+		const booted = await input.machines.provisionSession(
+			slug,
+			await input.freshBoot.snapshotId(),
+			input.machineSize,
+		);
+		await input.freshBoot.record();
+		return booted;
+	}
 	throw new WorkspaceProvisionError({
 		operation: "create",
 		message: TEMPLATE_REBUILDING_MESSAGE,
