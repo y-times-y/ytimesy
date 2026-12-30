@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mcpToolName } from "../../domain/mcp-tool-call";
 import { paidModelQuestion } from "../../domain/paid-model";
+import { TURN_ACCESS_ENDED } from "../../domain/turn-box-protocol";
 
 /**
  * A whole turn through the real `runApiTurn` on a box: claim, steps, tools on
@@ -662,6 +663,27 @@ describe("Stop and lease loss mid-step", () => {
 		const items = JSON.stringify(s.edge.row.items);
 		expect(items).not.toContain("could not save");
 		expect(items).not.toContain('"kind":"error"');
+	});
+
+	it("a Stop first heard as the model's refusal reads as stopped, not as a lost turn", async () => {
+		const s = await scenario({
+			model: [{ text: "Never read." }],
+			onModel: (n, edge) => {
+				if (n > 1) return;
+				edge.row.cancel_requested = true;
+				// What the edge answers a turn that no longer runs.
+				return Response.json(
+					{ error: { type: "permission_error", message: TURN_ACCESS_ENDED } },
+					{ status: 401 },
+				);
+			},
+		});
+		await s.run();
+		expect(s.edge.row.state).toBe("cancelled");
+		const items = JSON.stringify(s.edge.row.items);
+		expect(items).not.toContain("lost its place");
+		expect(items).not.toContain('"kind":"error"');
+		expect(items).toContain('"stopped":true');
 	});
 
 	it("lease taken over while the model streams: the stale box writes nothing and stops", async () => {
