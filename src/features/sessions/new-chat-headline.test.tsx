@@ -22,7 +22,6 @@ const render = (node: ReactNode) =>
 			{node}
 		</QueryClientProvider>,
 	);
-const text = (html: string) => html.replace(/<[^>]+>/g, "").trim();
 
 it("asks about the chosen project by its short name, which is the picker", () => {
 	const html = render(
@@ -35,7 +34,8 @@ it("asks about the chosen project by its short name, which is the picker", () =>
 			/>
 		</NewChatHeadline>,
 	);
-	expect(text(html)).toBe("What should we build in shop-app");
+	expect(html).toContain("<span>What should we build in</span>");
+	expect(html).toContain("<span>shop-app</span>");
 	expect(html).toMatch(/<h2>.*aria-label="Project".*<\/h2>/s);
 	// The owner is one hover away, and the picker is not drawn as the pill.
 	expect(html).toContain('title="acme/shop-app"');

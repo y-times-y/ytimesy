@@ -935,9 +935,7 @@ if (values.browser) {
 					`[http ${response.status()}] ${response.url().slice(0, 160)}`,
 				);
 		});
-		await page
-			.getByPlaceholder("Describe a task")
-			.fill("Add hello.txt");
+		await page.getByPlaceholder("Describe a task").fill("Add hello.txt");
 		await page.getByRole("button", { name: "Send", exact: true }).click();
 		const miniId = devices.rows.find((row) => row.name === "Mac mini")?.id;
 		// The first send from a plain browser: the chat is placed on the
@@ -1043,17 +1041,13 @@ if (values.browser) {
 			.locator("[data-kind=local-folder]")
 			.getByText("parser")
 			.waitFor();
-		await page
-			.getByPlaceholder("Describe a task")
-			.fill("Add a second thing");
+		await page.getByPlaceholder("Describe a task").fill("Add a second thing");
 		await database().query(
 			"update local_device set last_seen_at=now()-interval '1 hour' where id=$1",
 			[miniId],
 		);
 		await page.keyboard.press("Escape");
-		await page
-			.getByPlaceholder("Describe a task")
-			.press("Enter");
+		await page.getByPlaceholder("Describe a task").press("Enter");
 		await page
 			.getByText(/Mac mini is offline/)
 			.first()
@@ -1275,9 +1269,7 @@ await step("composer", async () => {
 
 await step("local-turn", async () => {
 	// Still in the new chat, on a model of this computer, the folder chosen.
-	await page
-		.getByPlaceholder("Describe a task")
-		.fill("Add hello.txt");
+	await page.getByPlaceholder("Describe a task").fill("Add hello.txt");
 	page.on("console", (message) => {
 		if (message.type() === "error" || message.type() === "warning")
 			console.log(`[page ${message.type()}] ${message.text().slice(0, 300)}`);
