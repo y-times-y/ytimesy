@@ -47,6 +47,25 @@ export function modelKey(label: string) {
 		.trim();
 }
 
+/**
+ * The first list that has a wanted model: the one already shown, else each
+ * provider's in turn. `seen` is every model read, for the failure's message.
+ */
+export async function findInProviders(
+	shown: readonly string[],
+	providers: number,
+	open: (index: number) => Promise<readonly string[]>,
+	wanted: (labels: readonly string[]) => boolean,
+) {
+	let offered = shown;
+	const seen = new Set(shown);
+	for (let index = 0; index < providers && !wanted(offered); index++) {
+		offered = await open(index);
+		for (const label of offered) seen.add(label);
+	}
+	return { offered, seen: [...seen] };
+}
+
 /** The first preferred model the picker offers (and not `except`), as the picker labels it. */
 export function chooseModel(
 	offered: readonly string[],
@@ -172,6 +191,10 @@ async function dismissBanner(page: Page) {
 			.catch(() => {});
 }
 
+/** The subscriptions in the model menu's rail (ChatGPT, Claude, ...). */
+const PROVIDERS =
+	'nav[aria-label="Model providers"] button.model-provider-subscription';
+
 async function pickModel(
 	page: Page,
 	preferred: readonly string[],
@@ -181,23 +204,38 @@ async function pickModel(
 	await trigger.waitFor({ state: "visible", timeout: 20_000 });
 	await trigger.click();
 	const options = page.locator("[data-model-option]");
-	await options
-		.first()
-		.waitFor({ state: "visible", timeout: 15_000 })
-		.catch(() => fail("the model picker listed no models"));
-	const offered = await options.evaluateAll((all) =>
-		all.map(
-			(e) =>
-				((e as HTMLElement).title || e.textContent || "")
-					.split(" · ")[0]
-					?.trim() ?? "",
-		),
+	const listed = async () => {
+		await options
+			.first()
+			.waitFor({ state: "visible", timeout: 15_000 })
+			.catch(() => fail("the model picker listed no models"));
+		return options.evaluateAll((all) =>
+			all.map(
+				(e) =>
+					((e as HTMLElement).title || e.textContent || "")
+						.split(" · ")[0]
+						?.trim() ?? "",
+			),
+		);
+	};
+	// The menu lists one provider at a time and opens on the one used last, so
+	// a model missing from the first list may be in the next.
+	const providers = page.locator(PROVIDERS);
+	const { offered, seen } = await findInProviders(
+		await listed(),
+		await providers.count(),
+		async (index) => {
+			await providers.nth(index).click();
+			await page.waitForTimeout(300);
+			return listed();
+		},
+		(labels) => chooseModel(labels, preferred, except) !== null,
 	);
 	const label = chooseModel(offered, preferred, except);
 	if (!label) {
 		await page.keyboard.press("Escape");
 		return fail(
-			`none of ${preferred.join(", ")} is offered (the picker lists ${offered.join(", ") || "nothing"}); is the test account's ChatGPT subscription connected?`,
+			`none of ${preferred.join(", ")} is offered (the picker lists ${seen.join(", ") || "nothing"}); is the test account's ChatGPT subscription connected?`,
 		);
 	}
 	const index = offered.indexOf(label);

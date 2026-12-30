@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { chooseModel, findInProviders } from "../scripts/after-deploy-journeys";
 import {
 	blockedBy,
 	CHECK_PATHS,
@@ -436,5 +437,45 @@ describe("the error a message just sent got", () => {
 		expect(
 			problemAfterMessage([{ kind: "problem", text: used }], "delta"),
 		).toBeNull();
+	});
+});
+
+describe("the model the check sends with", () => {
+	const claude = ["Claude Opus 5.6", "Claude Haiku 5.5"];
+	const chatgpt = ["GPT-6.1 Terra", "GPT-6.1 Sol"];
+	const wanted = (labels: readonly string[]) =>
+		chooseModel(labels, ["GPT-6 Luna", "GPT-6.1 Terra"]) !== null;
+
+	it("looks through every provider: the menu opens on the one used last", async () => {
+		// 2026-12-29: the menu opened on Claude, and a good deploy was rolled back.
+		const opened: number[] = [];
+		const found = await findInProviders(
+			claude,
+			2,
+			async (index) => {
+				opened.push(index);
+				return index === 0 ? chatgpt : claude;
+			},
+			wanted,
+		);
+		expect(found.offered).toEqual(chatgpt);
+		expect(opened).toEqual([0]);
+	});
+
+	it("opens no other provider when the first list has it, and names all it saw when none does", async () => {
+		const never = async () => {
+			throw new Error("not needed");
+		};
+		expect((await findInProviders(chatgpt, 2, never, wanted)).offered).toEqual(
+			chatgpt,
+		);
+		const none = await findInProviders(
+			claude,
+			2,
+			async (index) => (index === 0 ? ["Grok 5"] : claude),
+			wanted,
+		);
+		expect(wanted(none.offered)).toBe(false);
+		expect(none.seen).toEqual([...claude, "Grok 5"]);
 	});
 });
