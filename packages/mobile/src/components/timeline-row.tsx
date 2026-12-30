@@ -37,6 +37,7 @@ import type {
 } from "#/domain/session-item";
 import { userQuestionReply } from "#/domain/user-question";
 import { chatWebUrl } from "@/lib/links";
+import { openSheet } from "@/lib/open-sheet";
 import { color, radius, space } from "@/lib/theme";
 import {
 	isStepRunning,
@@ -519,7 +520,7 @@ function Step({ item, chat }: { item: SessionItem; chat: ChatHandle }) {
 			disabled={!label.opens}
 			quietlyDisabled
 			onPress={() =>
-				router.push({
+				openSheet({
 					pathname: "/step",
 					params: { projectId, chatId: sessionId ?? "", itemId: item.id },
 				})

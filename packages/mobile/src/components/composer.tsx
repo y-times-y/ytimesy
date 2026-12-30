@@ -25,6 +25,7 @@ import {
 import { useStore } from "zustand";
 import type { SendBlocker } from "#/domain/send-blocked";
 import { sendBlocker } from "@/lib/models";
+import { openSheet } from "@/lib/open-sheet";
 import { color, radius, space, type } from "@/lib/theme";
 import type { ChatHandle, PickedImage } from "@/stores/chat";
 import { showMenu } from "./menu";
@@ -163,7 +164,7 @@ export function Composer({
 			{blocked ? (
 				<Press
 					onPress={() =>
-						router.push(blocked === "github" ? "/add-project" : "/plans")
+						openSheet(blocked === "github" ? "/add-project" : "/plans")
 					}
 					style={styles.blocked}
 					testID="send-blocked"
@@ -226,7 +227,7 @@ export function Composer({
 					<Press
 						accessibilityLabel={`Model: ${model?.label ?? "none"}${level ? `, ${level.label}` : ""}`}
 						onPress={() =>
-							router.push({
+							openSheet({
 								pathname: "/models",
 								params: { projectId, chatId: state.sessionId ?? "" },
 							})

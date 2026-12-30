@@ -50,6 +50,7 @@ import {
 } from "@/components/ui";
 import { type Chat, elapsed, projectName } from "@/lib/chats";
 import { chatWebUrl } from "@/lib/links";
+import { openSheet } from "@/lib/open-sheet";
 import { color, space } from "@/lib/theme";
 import { isStepRunning, type TimelineRow } from "@/lib/timeline";
 import { markSeen, useApp } from "@/stores/app";
@@ -159,7 +160,7 @@ function ProjectTitle({ name }: { name: string }) {
 		<Press
 			accessibilityLabel={`Project: ${name}`}
 			hitSlop={8}
-			onPress={() => router.push("/new")}
+			onPress={() => openSheet("/new")}
 			style={styles.titleLine}
 			testID="choose-project"
 		>

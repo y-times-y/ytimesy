@@ -334,10 +334,12 @@ import {
 	sessionModelsFromListed,
 } from "./model-capabilities";
 import { getAgentModelCatalog } from "./model-catalog.fn";
+import { NewChatHeadline } from "./new-chat-headline";
 import { pastedImages } from "./pasted-images";
 import { readPastedTextFn } from "./pasted-text.fn";
 import { useMarkPlanLimitFromSwitches } from "./plan-usage";
 import { ProjectContext } from "./project-context";
+import { ProjectPicker } from "./project-picker";
 import {
 	cancelPushApprovalFn,
 	claimLocalPushFn,
@@ -436,6 +438,7 @@ export function SessionLauncher({
 	setupPlaceholder,
 	branchless = false,
 	greeting = false,
+	headlineNote,
 	emptyState,
 	mentionThreads = NO_MENTION_THREADS,
 }: {
@@ -448,8 +451,10 @@ export function SessionLauncher({
 	mentionThreads?: readonly MentionThread[];
 	/** A chat without a branch of its own (Y²): no branch pill or picker. */
 	branchless?: boolean;
-	/** The empty state is a new account's first hello: the box sits at the bottom, as in a chat. */
+	/** The account is new: without a project the empty state asks for the first one. */
 	greeting?: boolean;
+	/** One line about the project under the headline; it may send a message. */
+	headlineNote?: (send: (text: string) => void) => ReactNode;
 	/**
 	 * Drawn instead of the transcript while the chat has no messages; `send`
 	 * sends a message the way the message box does. `waiting`: a message was
@@ -2943,11 +2948,90 @@ export function SessionLauncher({
 		return false;
 	}
 
+	function chooseProject(id: string) {
+		onSelectProject(id);
+		// A repository picked on a computer draft runs in the cloud.
+		const picked = projects.find((project) => project.id === id);
+		if (localModelChosen && picked && !picked.localFolderId)
+			chooseWhere(WHERE_CLOUD);
+	}
+	/** A new chat: its project is in the headline, and where it runs is under the box. */
+	const headline = !followUpLayout && !side && !branchless && !ySquaredKind;
+	/** The first visit's own screen asks for the first project (first-hello.tsx). */
+	const helloAsks = greeting && !selectedProject;
+	/** On a computer the project is a folder there, except while New project asks for one. */
+	const folderInHeadline = placedOnTarget && !projectPickerOpen;
+	const contextRow = (
+		<ProjectContext
+			projects={projects}
+			selectedProject={selectedProject}
+			onSelectProject={chooseProject}
+			projectPickerAdding={projectPickerAdding}
+			onProjectPickerAddingChange={onProjectPickerAddingChange}
+			projectLocked={followUpLayout}
+			pickerInHeadline={headline}
+			onSetUpEnvironment={onSetUpEnvironment}
+			repairModel={
+				selectedModel && (harnessId === "api" || harnessId === "codex")
+					? {
+							harness: harnessId,
+							modelId: selectedModel.id,
+							allowApi: false,
+						}
+					: undefined
+			}
+			repairModelLabel={selectedModel?.label}
+			projectPickerOpen={projectPickerOpen}
+			onProjectPickerOpenChange={onProjectPickerOpenChange}
+			baseBranch={baseBranch}
+			onBaseBranchChange={(branch) => {
+				if (selectedProject)
+					setBasePick({ projectId: selectedProject.id, branch });
+			}}
+			currentBranch={session.selectedBranch}
+			branchless={branchless}
+			onComputer={
+				(!followUpLayout && placedOnTarget) ||
+				// An open chat that runs on this or another computer has no cloud
+				// environment to set up: its project's setup card does not apply.
+				(followUpLayout &&
+					(ranLocally || placement.data?.place === "device" || sideOnComputer))
+			}
+		>
+			{!followUpLayout && !ySquaredKind && whereView.show ? (
+				<WhereItRuns
+					choices={computers}
+					value={placedOnTarget && target ? target.id : WHERE_CLOUD}
+					onChange={chooseWhere}
+					hint={whereView.hint}
+					onHint={() => onOpenSettings?.("computer")}
+				/>
+			) : null}
+			{whereNotice ? (
+				<span role="alert" className="session-attachment-error">
+					{whereNotice}
+				</span>
+			) : null}
+		</ProjectContext>
+	);
+	const projectPicker = (
+		<ProjectPicker
+			headline
+			projects={projects}
+			selectedProject={selectedProject}
+			onSelectProject={chooseProject}
+			adding={projectPickerAdding}
+			onAddingChange={onProjectPickerAddingChange}
+			open={projectPickerOpen}
+			onOpenChange={onProjectPickerOpenChange}
+		/>
+	);
+
 	return (
 		<section
 			className="session-launcher"
 			aria-labelledby="session-title"
-			data-layout={followUpLayout || greeting ? "chat" : "empty"}
+			data-layout={followUpLayout ? "chat" : "empty"}
 			// The chat this view holds (absent until the page has taken it): what a driven run waits for.
 			data-open-chat={session.agentSessionId ?? undefined}
 		>
@@ -3164,96 +3248,58 @@ export function SessionLauncher({
 				/>
 			)}
 			<div className="session-dock">
-				{!side &&
-				// The hello asks for the first project itself.
-				!(greeting && !selectedProject && !projectPickerOpen) &&
-				visibleSlashCommands.length === 0 &&
-				visibleMentions.length === 0 ? (
-					<ProjectContext
-						projects={projects}
-						selectedProject={selectedProject}
-						onSelectProject={(id) => {
-							onSelectProject(id);
-							// A repository picked on a computer draft runs in the cloud.
-							const picked = projects.find((project) => project.id === id);
-							if (localModelChosen && picked && !picked.localFolderId)
-								chooseWhere(WHERE_CLOUD);
-						}}
-						projectPickerAdding={projectPickerAdding}
-						onProjectPickerAddingChange={onProjectPickerAddingChange}
-						projectLocked={followUpLayout}
-						onSetUpEnvironment={onSetUpEnvironment}
-						repairModel={
-							selectedModel && (harnessId === "api" || harnessId === "codex")
-								? {
-										harness: harnessId,
-										modelId: selectedModel.id,
-										allowApi: false,
-									}
-								: undefined
-						}
-						repairModelLabel={selectedModel?.label}
-						projectPickerOpen={projectPickerOpen}
-						onProjectPickerOpenChange={onProjectPickerOpenChange}
-						baseBranch={baseBranch}
-						onBaseBranchChange={(branch) => {
-							if (selectedProject)
-								setBasePick({ projectId: selectedProject.id, branch });
-						}}
-						currentBranch={session.selectedBranch}
-						branchless={branchless}
-						onComputer={
-							(!followUpLayout && placedOnTarget) ||
-							// An open chat that runs on this or another computer has no cloud
-							// environment to set up: its project's setup card does not apply.
-							(followUpLayout &&
-								(ranLocally ||
-									placement.data?.place === "device" ||
-									sideOnComputer))
-						}
-					>
-						{!followUpLayout && !ySquaredKind && whereView.show ? (
-							<WhereItRuns
-								choices={computers}
-								value={placedOnTarget && target ? target.id : WHERE_CLOUD}
-								onChange={chooseWhere}
-								hint={whereView.hint}
-								onHint={() => onOpenSettings?.("computer")}
-							/>
-						) : null}
-						{whereNotice ? (
-							<span role="alert" className="session-attachment-error">
-								{whereNotice}
-							</span>
-						) : null}
-						{!followUpLayout && !ySquaredKind && placedOnTarget && target ? (
-							<LocalFolderChip
-								folders={target.folders}
-								folder={localFolder}
-								canAdd={target.here}
-								onFolderChange={(folder) => {
-									// A folder this computer already made a project of is
-									// that project: the chip and the project agree.
-									const known = projectForFolder(readFolderProjects(), folder);
-									if (
-										known &&
-										known !== selectedProject?.id &&
-										projects.some((project) => project.id === known)
-									) {
-										onSelectProject(known);
-										setLocalFolderPick(null);
-									} else
-										setLocalFolderPick({
-											deviceId: target.id,
+				{headline ? (
+					helloAsks ? (
+						projectPickerOpen ? (
+							projectPicker
+						) : null
+					) : (
+						<NewChatHeadline
+							named={
+								folderInHeadline
+									? localFolder !== null
+									: selectedProject !== undefined
+							}
+							note={headlineNote?.((text) => sendText(text))}
+						>
+							{folderInHeadline && target ? (
+								<LocalFolderChip
+									folders={target.folders}
+									folder={localFolder}
+									canAdd={target.here}
+									onFolderChange={(folder) => {
+										// A folder this computer already made a project of is
+										// that project: the chip and the project agree.
+										const known = projectForFolder(
+											readFolderProjects(),
 											folder,
-											projectId: selectedProject?.id,
-										});
-									setAttachmentError(null);
-								}}
-								onSessionReady={openImported}
-							/>
-						) : null}
-					</ProjectContext>
+										);
+										if (
+											known &&
+											known !== selectedProject?.id &&
+											projects.some((project) => project.id === known)
+										) {
+											onSelectProject(known);
+											setLocalFolderPick(null);
+										} else
+											setLocalFolderPick({
+												deviceId: target.id,
+												folder,
+												projectId: selectedProject?.id,
+											});
+										setAttachmentError(null);
+									}}
+									onSessionReady={openImported}
+								/>
+							) : (
+								projectPicker
+							)}
+						</NewChatHeadline>
+					)
+				) : !side &&
+					visibleSlashCommands.length === 0 &&
+					visibleMentions.length === 0 ? (
+					contextRow
 				) : null}
 				{folderChoice ? (
 					<FirstSendFolderChoice
@@ -3535,7 +3581,7 @@ export function SessionLauncher({
 													? "Continue where you left off…"
 													: followUpLayout
 														? "Follow up…"
-														: "What would you like to work on?"
+														: "Describe a task"
 							}
 							onKeyDown={(event) =>
 								handleMentionKey(event) ||
@@ -3837,6 +3883,7 @@ export function SessionLauncher({
 						) : null}
 					</div>
 				</div>
+				{headline && !helloAsks ? contextRow : null}
 				{side ? null : (
 					<AgentPanel
 						lead={agents.lead}
