@@ -374,7 +374,9 @@ def terminal():
     write("o")
     adb("shell", "input", "keyevent", "66")
     until(lambda: ran() == ["echo hello"], "the line was run")
+    time.sleep(1.5)
     shot("terminal")
+    assert b"mInputShown=true" in adb("shell", "dumpsys", "input_method"), "Enter closed the keyboard"
     tap("Ctrl")
     write("c")
     until(lambda: ran() == ["echo hello", "^C"], "Ctrl and C")

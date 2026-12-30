@@ -213,6 +213,8 @@ export default function TerminalScreen() {
 				keyboardType={
 					Platform.OS === "android" ? "visible-password" : "ascii-capable"
 				}
+				// Enter closes the keyboard of a one-line field on Android.
+				multiline={Platform.OS === "android"}
 				onChangeText={onChangeText}
 				onKeyPress={({ nativeEvent: { key } }) => {
 					// Nothing left in the field to delete; there is on the line.
