@@ -10,7 +10,11 @@ import {
 	type TurnBoxGrant,
 	verifyTurnBoxGrant,
 } from "./turn-box-grant";
-import { MODEL_ENDPOINT_REFUSED, TURN_BOX_PATHS } from "./turn-box-protocol";
+import {
+	MODEL_ENDPOINT_REFUSED,
+	TURN_ACCESS_ENDED,
+	TURN_BOX_PATHS,
+} from "./turn-box-protocol";
 import {
 	SUBSCRIPTION_ERROR_HEADER,
 	subscriptionRefusalOf,
@@ -201,7 +205,7 @@ export async function proxyTurnBoxModel(
 	);
 	if (!grant) {
 		await drop();
-		return refusal(401, "This turn's access ended.");
+		return refusal(401, TURN_ACCESS_ENDED);
 	}
 	const length = Number(request.headers.get("content-length") ?? "0");
 	if (Number.isFinite(length) && length > MAX_REQUEST_BYTES) {
@@ -218,7 +222,7 @@ export async function proxyTurnBoxModel(
 	}
 	if (authorization.kind !== "ok") {
 		await drop();
-		return refusal(authorization.status, "This turn's access ended.");
+		return refusal(authorization.status, TURN_ACCESS_ENDED);
 	}
 	if ("send" in authorization)
 		return proxySubscription(request, {

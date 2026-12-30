@@ -42,7 +42,7 @@ import {
 	PROJECT_SECRETS_PREPARATION_FAILED,
 	ProjectSecretsPreparationFailure,
 } from "./project-secret";
-import { MODEL_ENDPOINT_REFUSED } from "./turn-box-protocol";
+import { MODEL_ENDPOINT_REFUSED, TURN_ACCESS_ENDED } from "./turn-box-protocol";
 
 it("words a lost runner process without recommending a blind retry", () => {
 	const error = new ClaudeCodeRunInterrupted();
@@ -285,6 +285,22 @@ it.each([
 		const message = apiTurnFailureMessage("model", providerFailure(status));
 		expect(message).toContain(reason);
 		expect(message).not.toContain("sk-fixture-do-not-show");
+	},
+);
+
+it.each([401, 403])(
+	"never blames the key for our own ended turn (%i)",
+	(statusCode) => {
+		const ended = new APICallError({
+			message: TURN_ACCESS_ENDED,
+			url: "https://edge.ytimesy.com/box/v1/model/chat/completions",
+			requestBodyValues: {},
+			statusCode,
+			responseBody: `{"error":{"type":"permission_error","message":"${TURN_ACCESS_ENDED}"}}`,
+		});
+		const message = apiTurnFailureMessage("model", ended);
+		expect(message).toContain("retry");
+		expect(message).not.toMatch(/API key/);
 	},
 );
 
