@@ -382,10 +382,12 @@ return JSON.stringify({ who, copy, write });`);
 
 /** Reports from writers arrive as user-role messages naming the patch. */
 function reports(context: ScriptContext) {
-	return context.userTexts
-		.slice(1)
-		.map((text) => /[^\s`'"()]+\.patch\b/.exec(text)?.[0])
-		.filter((path): path is string => Boolean(path));
+	return context.userTexts.slice(1).flatMap((text) => [
+		// Helpers that finish together report in one message.
+		...new Set(
+			[...text.matchAll(/[^\s`'"()]+\.patch\b/g)].map(([path]) => path),
+		),
+	]);
 }
 
 function leadScript(tag: string): AgentScript {
