@@ -1,0 +1,322 @@
+import * as Clipboard from "expo-clipboard";
+import * as WebBrowser from "expo-web-browser";
+import { Check } from "lucide-react-native";
+import { useCallback, useEffect, useState } from "react";
+import { AppState, Platform, StyleSheet, View } from "react-native";
+import type {
+	SubscriptionAccount,
+	SubscriptionProvider,
+} from "#/domain/subscription-accounts";
+import { Field } from "@/components/field";
+import { openLink } from "@/components/markdown";
+import { Sheet } from "@/components/sheet";
+import { Button, Card, ErrorNote, Icon, Txt } from "@/components/ui";
+import { call, errorMessage } from "@/lib/api";
+import { haptic } from "@/lib/haptics";
+import { color, mono, space } from "@/lib/theme";
+import { recheckChats } from "@/stores/chat";
+
+/** A sign-in by code: the person enters it on the maker's own page. */
+type Login =
+	| { readonly status: "none" | "connected" }
+	| {
+			readonly status: "pending";
+			readonly userCode: string;
+			readonly verificationUrl: string;
+	  }
+	| { readonly status: "failed"; readonly message: string };
+
+const BY_CODE = [
+	{
+		provider: "codex",
+		title: "ChatGPT",
+		start: "startChatgpt",
+		poll: "pollChatgpt",
+		hint: {
+			text: "First turn on device code sign-in in ChatGPT's security settings.",
+			url: "https://chatgpt.com/#settings/Security",
+		},
+	},
+	{
+		provider: "grok",
+		title: "Grok",
+		start: "startGrok",
+		poll: "pollGrok",
+		hint: null,
+	},
+] as const;
+
+const POLL_MS = 3_000;
+
+/** The plans agents run on, and connecting one without a computer. */
+export default function PlansSheet() {
+	const [accounts, setAccounts] = useState<
+		readonly SubscriptionAccount[] | null
+	>(null);
+	const [error, setError] = useState<string | null>(null);
+	const read = useCallback(async () => {
+		try {
+			setAccounts(await call<SubscriptionAccount[]>("planAccounts", {}));
+			setError(null);
+		} catch (cause) {
+			setError(errorMessage(cause));
+		}
+	}, []);
+	useEffect(() => void read(), [read]);
+	const connected = () => {
+		haptic("success");
+		recheckChats();
+		void read();
+	};
+	/** What is known of a plan: its state, or null when there is none. */
+	const stateOf = (provider: SubscriptionProvider) => {
+		const mine = accounts?.filter((one) => one.provider === provider) ?? [];
+		return (mine.find((one) => one.state !== "expired") ?? mine[0])?.state;
+	};
+	return (
+		<Sheet testID="plans" title="AI plans" typing>
+			<Txt size="label" tone="secondary">
+				Your agents run on a plan you already pay for.
+			</Txt>
+			{error ? <ErrorNote message={error} /> : null}
+			{BY_CODE.map((plan) => (
+				<CodePlan
+					key={plan.provider}
+					onConnected={connected}
+					plan={plan}
+					ready={accounts !== null}
+					state={stateOf(plan.provider)}
+				/>
+			))}
+			<ClaudePlan
+				onConnected={connected}
+				ready={accounts !== null}
+				state={stateOf("claude")}
+			/>
+		</Sheet>
+	);
+}
+
+function Heading({
+	title,
+	state,
+}: {
+	title: string;
+	state: SubscriptionAccount["state"] | undefined;
+}) {
+	return (
+		<View style={styles.heading}>
+			<Txt size="row" style={styles.grow} tone="strong" weight="600">
+				{title}
+			</Txt>
+			{state === "valid" ? (
+				<Icon of={Check} size={15} tint={color.success} />
+			) : null}
+			{state ? (
+				<Txt size="small" tone="muted">
+					{state === "valid"
+						? "Connected"
+						: state === "limited"
+							? "Limit reached"
+							: "Sign in again"}
+				</Txt>
+			) : null}
+		</View>
+	);
+}
+
+function CodePlan({
+	plan,
+	state,
+	ready,
+	onConnected,
+}: {
+	plan: (typeof BY_CODE)[number];
+	state: SubscriptionAccount["state"] | undefined;
+	ready: boolean;
+	onConnected: () => void;
+}) {
+	const [login, setLogin] = useState<Login>({ status: "none" });
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const pending = login.status === "pending";
+
+	// Asks while the code waits, and at once when the person comes back.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: one loop per waiting code
+	useEffect(() => {
+		if (!pending) return;
+		let over = false;
+		let timer: ReturnType<typeof setTimeout>;
+		let asking = false;
+		const ask = async () => {
+			clearTimeout(timer);
+			if (asking) return;
+			asking = true;
+			// No answer is no news: the code still waits.
+			const next = await call<Login>(plan.poll, {}).catch(() => null);
+			asking = false;
+			if (over) return;
+			if (next && next.status !== "pending") {
+				setLogin(next);
+				if (next.status !== "connected") return;
+				if (Platform.OS === "ios") void WebBrowser.dismissBrowser();
+				return onConnected();
+			}
+			timer = setTimeout(ask, POLL_MS);
+		};
+		timer = setTimeout(ask, POLL_MS);
+		const change = AppState.addEventListener("change", (now) => {
+			if (now === "active") void ask();
+		});
+		return () => {
+			over = true;
+			clearTimeout(timer);
+			change.remove();
+		};
+	}, [pending]);
+
+	const start = async () => {
+		setBusy(true);
+		setError(null);
+		try {
+			const next = await call<Login>(plan.start, {});
+			setLogin(next);
+			if (next.status === "connected") onConnected();
+		} catch (cause) {
+			haptic("failure");
+			setError(errorMessage(cause));
+		} finally {
+			setBusy(false);
+		}
+	};
+	const said = error ?? (login.status === "failed" ? login.message : null);
+	return (
+		<Card testID={`plan-${plan.provider}`}>
+			<Heading state={state} title={plan.title} />
+			{login.status === "pending" ? (
+				<>
+					<Txt
+						accessibilityLabel={`Code ${login.userCode}`}
+						selectable
+						size="title"
+						style={styles.code}
+						tone="strong"
+					>
+						{login.userCode}
+					</Txt>
+					<Button
+						onPress={async () => {
+							await Clipboard.setStringAsync(login.userCode);
+							haptic("tap");
+							await WebBrowser.openBrowserAsync(login.verificationUrl);
+						}}
+						title={`Copy code and open ${plan.title}`}
+					/>
+					{plan.hint ? (
+						<Txt
+							accessibilityRole="link"
+							onPress={() => openLink(plan.hint.url)}
+							size="small"
+							tone="link"
+						>
+							{plan.hint.text}
+						</Txt>
+					) : null}
+				</>
+			) : state === "valid" || state === "limited" ? null : (
+				<Button
+					busy={busy}
+					disabled={!ready}
+					kind="quiet"
+					onPress={start}
+					testID={`connect-${plan.provider}`}
+					title={`Connect ${plan.title}`}
+				/>
+			)}
+			{said ? <ErrorNote message={said} /> : null}
+		</Card>
+	);
+}
+
+function ClaudePlan({
+	state,
+	ready,
+	onConnected,
+}: {
+	state: SubscriptionAccount["state"] | undefined;
+	ready: boolean;
+	onConnected: () => void;
+}) {
+	const [token, setToken] = useState<string | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const save = async () => {
+		setBusy(true);
+		setError(null);
+		try {
+			const view = await call<{ enabled: boolean; status?: string }>(
+				"saveClaudeToken",
+				{ token: token?.trim() },
+			);
+			if (view.status !== "connected" && view.status !== "limited")
+				throw new Error("Claude refused that token. Make a new one.");
+			setToken(null);
+			onConnected();
+		} catch (cause) {
+			haptic("failure");
+			setError(errorMessage(cause));
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<Card testID="plan-claude">
+			<Heading state={state} title="Claude" />
+			{state === "valid" || state === "limited" ? null : token === null ? (
+				<Button
+					disabled={!ready}
+					kind="quiet"
+					onPress={() => setToken("")}
+					testID="connect-claude"
+					title="Paste a Claude token"
+				/>
+			) : (
+				<>
+					<Field
+						accessibilityLabel="Claude token"
+						autoFocus
+						editable={!busy}
+						onChangeText={setToken}
+						placeholder="sk-ant-oat01-…"
+						secureTextEntry
+						value={token}
+					/>
+					<Button
+						busy={busy}
+						disabled={!token.trim()}
+						onPress={save}
+						testID="save-claude"
+						title="Connect Claude"
+					/>
+				</>
+			)}
+			{state === "valid" || state === "limited" ? null : (
+				<Txt size="small" tone="muted">
+					From a computer: run claude setup-token.
+				</Txt>
+			)}
+			{error ? <ErrorNote message={error} /> : null}
+		</Card>
+	);
+}
+
+const styles = StyleSheet.create({
+	heading: { alignItems: "center", flexDirection: "row", gap: space.xs + 2 },
+	grow: { flex: 1 },
+	code: {
+		fontFamily: mono,
+		letterSpacing: 2,
+		paddingVertical: space.xs,
+		textAlign: "center",
+	},
+});

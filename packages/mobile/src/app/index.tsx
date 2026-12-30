@@ -1,4 +1,4 @@
-import { useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import {
 	type ComponentRef,
 	useCallback,
@@ -19,10 +19,8 @@ import DrawerLayout, {
 } from "react-native-gesture-handler/ReanimatedDrawerLayout";
 import { Bar, SidebarProgress } from "@/components/bar";
 import { ChatView } from "@/components/chat-view";
-import { openLink } from "@/components/markdown";
 import { Sidebar } from "@/components/sidebar";
 import { Empty, Loading } from "@/components/ui";
-import { BASE_URL } from "@/lib/config";
 import { showApp } from "@/lib/splash";
 import { color } from "@/lib/theme";
 import { refresh, useApp } from "@/stores/app";
@@ -100,10 +98,10 @@ function Current() {
 			) : loaded ? (
 				<Empty
 					action={{
-						title: "Open ytimesy.com",
-						onPress: () => openLink(BASE_URL),
+						title: "Add a project",
+						onPress: () => router.push("/add-project"),
 					}}
-					detail="Add a repository on the web, then start threads here."
+					detail="Pick a repository, or start a new one."
 					title="No projects yet"
 				/>
 			) : (

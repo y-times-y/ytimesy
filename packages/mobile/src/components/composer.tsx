@@ -24,18 +24,16 @@ import {
 } from "react-native";
 import { useStore } from "zustand";
 import type { SendBlocker } from "#/domain/send-blocked";
-import { BASE_URL } from "@/lib/config";
 import { sendBlocker } from "@/lib/models";
 import { color, radius, space, type } from "@/lib/theme";
 import type { ChatHandle, PickedImage } from "@/stores/chat";
-import { openLink } from "./markdown";
 import { showMenu } from "./menu";
 import { Icon, IconButton, Press, Txt } from "./ui";
 
 const BLOCKED: Record<SendBlocker, string> = {
-	github: "Connect GitHub on ytimesy.com to send",
-	no_model: "Connect a model on ytimesy.com to send",
-	claude_token: "Sign in to Claude on ytimesy.com to send",
+	github: "Connect GitHub to send",
+	no_model: "Connect an AI plan to send",
+	claude_token: "Claude needs a new token to send",
 };
 const MOST_IMAGES = 6;
 const PHOTO_QUALITY = 0.7;
@@ -163,7 +161,13 @@ export function Composer({
 	return (
 		<View style={[styles.dock, { paddingBottom: Math.max(bottom, space.sm) }]}>
 			{blocked ? (
-				<Press onPress={() => openLink(BASE_URL)} style={styles.blocked}>
+				<Press
+					onPress={() =>
+						router.push(blocked === "github" ? "/add-project" : "/plans")
+					}
+					style={styles.blocked}
+					testID="send-blocked"
+				>
 					<Txt size="small" tone="link">
 						{BLOCKED[blocked]}
 					</Txt>

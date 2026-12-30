@@ -154,14 +154,11 @@ export function ChatView({
 
 /** A thread not started yet: the project it will be in, to change by a tap. */
 function ProjectTitle({ name }: { name: string }) {
-	const several = useApp(({ projects }) => projects.length > 1);
 	return (
 		<Press
 			accessibilityLabel={`Project: ${name}`}
-			disabled={!several}
 			hitSlop={8}
 			onPress={() => router.push("/new")}
-			quietlyDisabled
 			style={styles.titleLine}
 			testID="choose-project"
 		>
@@ -174,7 +171,7 @@ function ProjectTitle({ name }: { name: string }) {
 			>
 				{name}
 			</Txt>
-			{several ? <Icon of={ChevronDown} size={15} tint={color.muted} /> : null}
+			<Icon of={ChevronDown} size={15} tint={color.muted} />
 		</Press>
 	);
 }

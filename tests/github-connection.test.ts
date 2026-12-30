@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { isAppGithubState } from "../src/domain/github-connection-callback";
 import {
 	disconnectGithubConnection,
 	finishGithubConnection,
@@ -80,6 +81,24 @@ it("binds single-use PKCE state to the signed-in user and encrypts stored creden
 	await expect(
 		finishGithubConnection("alice", state, "code"),
 	).rejects.toThrow();
+	expect(github.exchange).toHaveBeenCalledOnce();
+});
+it("the phone app's connection finishes only for the account that started it", async () => {
+	github.exchange.mockClear();
+	const state =
+		new URL(
+			await startGithubConnection("alice", { fromApp: true }),
+		).searchParams.get("state") ?? "";
+	expect(isAppGithubState(state)).toBe(true);
+	// The marker is part of the state: taking it off, or adding it, is another state.
+	await expect(
+		finishGithubConnection("alice", state.slice(4), "code"),
+	).rejects.toMatchObject({ reason: "expired" });
+	await expect(
+		finishGithubConnection("bob", state, "code"),
+	).rejects.toMatchObject({ reason: "expired" });
+	expect(github.exchange).not.toHaveBeenCalled();
+	await finishGithubConnection("alice", state, "code");
 	expect(github.exchange).toHaveBeenCalledOnce();
 });
 it("rejects a different GitHub account even after a valid callback", async () => {
