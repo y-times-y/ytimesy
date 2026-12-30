@@ -439,10 +439,21 @@ def queued():
     compose("and in blue")
     tap("Queue message")
     see("Queued")
-    tap("and in blue")
+    see("Send now")
+    shot("queued")
+    tap("Queued message actions")
     tap("Edit")
     gone("Queued")
     see("and in blue")
+    tap("Queue message")
+    until(lambda: chat("Add dark mode toggle")["waiting"] == 1, "it waits")
+    tap("Send now")
+    shot("sending-now")
+    until(lambda: chat("Add dark mode toggle")["waiting"] == 0, "the agent took it")
+    # The working line counts seconds: the screen is read once it has gone.
+    server("finish")
+    gone("Sending now")
+    in_view("and in blue")
 
 
 def computer():

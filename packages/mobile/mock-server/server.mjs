@@ -766,9 +766,12 @@ function callFunction(name, data) {
 		}
 		case "releaseQueuedSessionMessage": {
 			const chat = chatFor();
-			update(chat, (c) => {
-				c.items = c.items.map((item) => (item.id === data.messageId ? { ...item, queued: false } : item));
+			// As production: it still waits, until the running step ends and the agent takes it.
+			const mark = (change) => update(chat, (c) => {
+				c.items = c.items.map((item) => (item.id === data.messageId && item.queued ? { ...item, ...change } : item));
 			});
+			mark({ released: true });
+			setTimeout(() => mark({ queued: false, released: undefined }), 4000);
 			return sessionView(chat);
 		}
 		case "getAgentModelCatalog":
@@ -859,8 +862,20 @@ const server = createServer(async (request, response) => {
 			githubConnected: state.githubConnected,
 			app: state.app,
 			terminal: state.terminal,
-			chats: [...state.chats.values()].map((chat) => ({ id: chat.id, title: chat.title, turnStatus: chat.turnStatus, items: chat.items.length, lastSend: chat.lastSend ?? null, listedModelId: chat.listedModelId })),
+			chats: [...state.chats.values()].map((chat) => ({ id: chat.id, title: chat.title, turnStatus: chat.turnStatus, items: chat.items.length, waiting: chat.items.filter((item) => item.queued).length, lastSend: chat.lastSend ?? null, listedModelId: chat.listedModelId })),
 		});
+	}
+
+	// Every running turn ends.
+	if (url.pathname === "/__test/finish") {
+		for (const chat of state.chats.values()) {
+			if (chat.turnStatus !== "running") continue;
+			cancelTurn(chat);
+			update(chat, (c) => {
+				c.turnStatus = "idle";
+			});
+		}
+		return send(response, 200, { ok: true });
 	}
 
 	// ChatGPT's or xAI's own page, with the code already right.

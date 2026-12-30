@@ -2,6 +2,7 @@ import {
 	type FileChangeEntry,
 	liveActivityStatus,
 	type SessionItem,
+	type UserMessageItem,
 } from "#/domain/session-item";
 
 /** What the transcript draws: one item, or a run of tool steps under one line. */
@@ -40,6 +41,15 @@ function isSilent(item: SessionItem) {
 	);
 }
 
+/**
+ * Behind the running turn: shown on the message box until the agent takes it.
+ * One held for the project's setup begins its thread, so it stays in it.
+ */
+export const isWaiting = (item: SessionItem): item is UserMessageItem =>
+	item.kind === "userMessage" &&
+	item.queued === true &&
+	item.heldForSetup !== true;
+
 export function timelineRows(items: readonly SessionItem[]): TimelineRow[] {
 	const rows: TimelineRow[] = [];
 	let run: SessionItem[] = [];
@@ -49,7 +59,7 @@ export function timelineRows(items: readonly SessionItem[]): TimelineRow[] {
 		run = [];
 	};
 	for (const item of items) {
-		if (isSilent(item)) continue;
+		if (isSilent(item) || isWaiting(item)) continue;
 		if (isStep(item)) run.push(item);
 		else {
 			flush();

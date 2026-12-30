@@ -354,11 +354,27 @@ final class Journeys: XCTestCase {
 		id("send-button").tap()
 		see("Queued")
 		keep("setup-b3-queued")
-		element("and in blue").tap()
+		id("waiting-actions").tap()
 		app.buttons["Edit"].firstMatch.tap()
 		usleep(900_000)
 		XCTAssertEqual(id("composer-input").value as? String, "and in blue")
 		XCTAssertFalse(app.staticTexts["Queued"].exists)
+		id("send-button").tap()
+		XCTAssertTrue(id("send-queued-now").waitForExistence(timeout: 5))
+		id("send-queued-now").tap()
+		see("Sending now")
+		keep("setup-b4-sending-now")
+		XCTAssertTrue(app.staticTexts["Sending now"].waitForNonExistence(timeout: 10))
+		see("and in blue")
+		// Several wait; the newest stays in view.
+		for text in ["then the tests", "use the new colours", "check it on a phone", "open the pull request", "and the docs"] {
+			compose(text)
+			id("send-button").tap()
+			see("Queued: " + text)
+		}
+		see("5 waiting")
+		XCTAssertTrue(element("Queued: and the docs").isHittable)
+		keep("setup-b5-stacked")
 	}
 
 	func test16ThreadsOnTheComputer() throws {

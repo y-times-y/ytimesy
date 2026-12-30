@@ -230,6 +230,17 @@ function createChat(projectId: string, openedId: string | null) {
 		}
 	}
 
+	function markReleased(messageId: string, released: true | undefined) {
+		set((state) => {
+			const items = state.items.map((item) =>
+				item.kind === "userMessage" && item.id === messageId && item.queued
+					? { ...item, released }
+					: item,
+			);
+			return { items, rows: reuseRows(state.rows, timelineRows(items)) };
+		});
+	}
+
 	function save() {
 		const { sessionId, items, hasOlderItems, models, listedModelId, branch } =
 			get();
@@ -449,6 +460,8 @@ function createChat(projectId: string, openedId: string | null) {
 			text,
 			sending: true,
 			sentBy: "person",
+			// Where it will wait, so it does not land in the thread and jump.
+			...(get().turnStatus === "running" ? { queued: true } : {}),
 		};
 		set({ sending: true, error: null, refused: null });
 		showItems(get().items, get().hasOlderItems);
@@ -621,8 +634,13 @@ function createChat(projectId: string, openedId: string | null) {
 		},
 		async sendQueuedNow(messageId: string) {
 			set({ refused: null });
+			// Said at once; the agent reads it after the step it is on.
+			markReleased(messageId, true);
 			await ask("releaseQueued", { ...scope(), messageId }).catch(
-				(error: unknown) => set({ refused: errorMessage(error) }),
+				(error: unknown) => {
+					markReleased(messageId, undefined);
+					set({ refused: errorMessage(error) });
+				},
 			);
 			await read();
 		},
