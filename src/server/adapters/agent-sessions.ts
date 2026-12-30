@@ -563,16 +563,18 @@ async function readPage(
 	  })
 	| null
 > {
+	// Materialized: the page's start is worked out once. Inlined, PostgreSQL
+	// works it out again at every place it is used.
 	const result = await database().query(
 		`/* agentSessionPageForOwner */ with s as (select ${SESSION_COLUMNS.replace(",items,", ",")} from agent_session where id=$1 and user_id=$2),
-		 st as (select case when $3::text is null
+		 st as materialized (select case when $3::text is null
 		   then (select coalesce(max(i.position)+1,0) from agent_session_item i where i.session_id=$1)
 		   else (select min(i.position) from agent_session_item i where i.session_id=$1 and i.item_id=$3::text) end as stop),
-		 turn_bounds as (select st.stop, (select case when count(*) < $4 then 0 else min(t.position) end
+		 turn_bounds as materialized (select st.stop, (select case when count(*) < $4 then 0 else min(t.position) end
 		  from (select i.position from agent_session_item i
 		   where i.session_id=$1 and ${visibleTurnStartSql("i")} and i.position < st.stop
 		   order by i.position desc limit $4) t) as first from st),
-		 b as (select stop,case when stop is null then 0 else ${boundedPageStartSql("$1", "turn_bounds.first", "turn_bounds.stop")} end as first from turn_bounds)
+		 b as materialized (select stop,case when stop is null then 0 else ${boundedPageStartSql("$1", "turn_bounds.first", "turn_bounds.stop")} end as first from turn_bounds)
 		 select s.*, ${LATEST_CONTEXT_USAGE_SQL} as context_usage,
 		  case when b.stop is null or b.stop <= b.first then '[]'::jsonb
 		  else (select jsonb_agg(${pageItemSql("i")} order by i.position) from agent_session_item i
