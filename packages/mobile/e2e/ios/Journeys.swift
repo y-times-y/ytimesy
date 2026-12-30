@@ -269,6 +269,35 @@ final class Journeys: XCTestCase {
 		keep("setup-n2-made")
 	}
 
+	/// A thread's files on a machine that was asleep, and its changes.
+	func test12Files() throws {
+		arrive()
+		_ = try read("reset?machine=asleep")
+		element("Fix flaky checkout test").tap()
+		XCTAssertTrue(id("chat-menu").waitForExistence(timeout: 10))
+		id("chat-menu").tap()
+		app.buttons["Files"].firstMatch.tap()
+		XCTAssertTrue(id("find-file").waitForExistence(timeout: 10))
+		app.buttons["src"].firstMatch.tap()
+		XCTAssertTrue(app.buttons["src/server/routes"].waitForExistence(timeout: 5))
+		keep("setup-f1-files")
+		app.buttons["src/server/routes"].firstMatch.tap()
+		app.buttons["src/server/routes/orders.ts"].firstMatch.tap()
+		see("listOrders", 15)
+		keep("setup-f2-file")
+		app.buttons["File actions"].firstMatch.tap()
+		app.buttons["Mention in the thread"].firstMatch.tap()
+		XCTAssertTrue(id("composer-input").waitForExistence(timeout: 5))
+		usleep(700_000)
+		XCTAssertTrue((id("composer-input").value as? String ?? "").contains("orders.ts"))
+		keep("setup-f3-mention")
+		_ = try read("reset?machine=asleep")
+		id("chat-menu").tap()
+		app.buttons["Changes"].firstMatch.tap()
+		see("Starting the machine")
+		see("checkout.test.ts", 15)
+	}
+
 	/// Every other screen, kept to look at.
 	func test11Tour() throws {
 		app.terminate()

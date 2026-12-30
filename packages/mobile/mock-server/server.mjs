@@ -34,6 +34,7 @@ const EXPLORER = "src/features/workspace/explorer.fn.ts";
 const PLANS = "src/features/sessions/subscription-accounts.fn.ts";
 const GROK = "src/features/sessions/xai-subscription.fn.ts";
 const PREVIEWS = "src/features/workspace/preview.fn.ts";
+const USAGE = "src/features/workspace/subscription-usage.fn.ts";
 const functions = new Map(
 	[
 		[AGENTS, "listProjectAgentSessions", "GET"],
@@ -52,6 +53,12 @@ const functions = new Map(
 		[SESSIONS, "removeQueuedSessionMessage", "POST"],
 		[SESSIONS, "releaseQueuedSessionMessage", "POST"],
 		[EXPLORER, "readWorkspaceChangesFn", "GET"],
+		[EXPLORER, "listWorkspaceExplorerFn", "GET"],
+		[EXPLORER, "readWorkspacePreviewFn", "GET"],
+		[EXPLORER, "resumeWorkspaceMachineFn", "POST"],
+		[USAGE, "codexSubscriptionUsageFn", "GET"],
+		[USAGE, "claudePlanUsageFn", "GET"],
+		[USAGE, "grokPlanUsageFn", "GET"],
 		[PREVIEWS, "getWorkspacePreviews", "GET"],
 		[PREVIEWS, "openWorkspacePreviewFn", "POST"],
 		[PREVIEWS, "setWorkspacePreviewSharingFn", "POST"],
@@ -284,6 +291,17 @@ function seedNew() {
 	seed();
 	Object.assign(state, { projects: [], chats: new Map(), githubConnected: false, plans: new Set() });
 }
+
+const text = (value) => ({ kind: "text", text: value });
+/** The checkout on every machine. */
+const FILES = {
+	"README.md": text("# Web\n\nThe shop's front end.\n\n- `pnpm dev` starts it\n- `pnpm test` runs the checks\n"),
+	"package.json": text('{\n  "name": "web",\n  "private": true\n}\n'),
+	"public/logo.png": { kind: "image", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" },
+	"src/server/routes/orders.ts": text(["import { db } from \"../db\";", "", "/** Every order, the newest first. */", "export async function listOrders(limit = 50) {", "\treturn db.order.findMany({ take: limit });", "}", ""].join("\n")),
+	"src/cart.ts": text("export const total = (items: number[]) =>\n\titems.reduce((sum, price) => sum + price, 0);\n"),
+	"tests/checkout.test.ts": text("it(\"charges once\", async () => {});\n"),
+};
 
 const REPOSITORIES = [
 	{ installationId: 1, repositoryId: 1, fullName: "acme/web", defaultBranch: "main", private: true },
@@ -641,8 +659,27 @@ function callFunction(name, data) {
 		case "setWorkspacePreviewSharingFn":
 			state.app.shareUrl = data.shared ? "https://share.example.test" : null;
 			return { shareUrl: state.app.shareUrl };
+		// As production: a sleeping machine answers nothing, and is not woken for it.
 		case "readWorkspaceChangesFn":
-			return [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }];
+			return state.asleep ? null : [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }];
+		case "resumeWorkspaceMachineFn":
+			return new Promise((done) =>
+				setTimeout(() => {
+					state.asleep = false;
+					done({ ready: true });
+				}, 1_500),
+			);
+		case "listWorkspaceExplorerFn":
+			return { root: "/home/user/web", paths: Object.keys(FILES), ...(state.asleep ? { machine: "asleep" } : {}) };
+		case "readWorkspacePreviewFn":
+			if (state.asleep) return { kind: "unavailable", reason: "Workspace is unavailable." };
+			return FILES[data.path] ?? { kind: "unavailable", reason: "Preview unavailable." };
+		case "codexSubscriptionUsageFn":
+			if (!state.plans.has("codex")) return null;
+			return { limits: { rateLimits: { limitId: "codex", primary: { usedPercent: 38, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 7_500 }, secondary: { usedPercent: 91, windowDurationMins: 10_080, resetsAt: Math.floor(Date.now() / 1000) + 260_000 } } } };
+		case "claudePlanUsageFn":
+			if (!state.plans.has("claude")) return null;
+			return { status: "allowed", resetsAt: null, readAt: Date.now(), windows: [{ id: "5h", usedPercent: 12, resetsAt: Date.now() + 9_000_000 }, { id: "7d", usedPercent: 44, resetsAt: Date.now() + 300_000_000 }] };
 		default:
 			return null;
 	}
@@ -662,6 +699,7 @@ const server = createServer(async (request, response) => {
 		const sessions = state?.sessions ?? [];
 		if (url.searchParams.get("account") === "new") seedNew();
 		else seed();
+		state.asleep = url.searchParams.get("machine") === "asleep";
 		state.creation = url.searchParams.get("creation") ?? "yes";
 		for (const session of sessions) state.sessions.add(session);
 		return send(response, 200, { ok: true });
@@ -763,7 +801,7 @@ const server = createServer(async (request, response) => {
 		try {
 			const payload = request.method === "GET" ? url.searchParams.get("payload") : await readBody(request);
 			const { data } = fromJSON(JSON.parse(payload)) ?? {};
-			result = callFunction(fn.name, data ?? {});
+			result = await callFunction(fn.name, data ?? {});
 		} catch (cause) {
 			return thrown(cause instanceof Error ? cause.message : String(cause));
 		}

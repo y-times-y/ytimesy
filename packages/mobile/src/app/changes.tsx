@@ -7,6 +7,7 @@ import type { FileChangeEntry } from "#/domain/session-item";
 import { Counts, FileDiff } from "@/components/diff";
 import { Empty, IconButton, Loading, Txt } from "@/components/ui";
 import { call, errorMessage } from "@/lib/api";
+import { fromMachine } from "@/lib/machine";
 import { color, space } from "@/lib/theme";
 
 /** Few files open at once; many start folded, as a list to pick from. */
@@ -22,15 +23,18 @@ export default function ChangesScreen() {
 		null,
 	);
 	const [error, setError] = useState<string | null>(null);
+	const [waking, setWaking] = useState(false);
 	const read = useCallback(async () => {
 		setError(null);
+		const scope = { projectId, sessionId: chatId };
 		try {
-			setChanges(
-				await call<readonly FileChangeEntry[]>("changes", {
-					projectId,
-					sessionId: chatId,
-				}),
+			const read = await fromMachine(
+				scope,
+				() => call<readonly FileChangeEntry[] | null>("changes", scope),
+				() => setWaking(true),
 			);
+			if (read) setChanges(read);
+			else setError("The thread's machine did not start.");
 		} catch (cause) {
 			setError(errorMessage(cause));
 		}
@@ -58,7 +62,7 @@ export default function ChangesScreen() {
 					title="Could not read the changes"
 				/>
 			) : !changes ? (
-				<Loading />
+				<Loading note={waking ? "Starting the machine" : undefined} />
 			) : changes.length ? (
 				<FlashList
 					contentContainerStyle={styles.list}

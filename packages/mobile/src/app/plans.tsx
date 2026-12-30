@@ -12,6 +12,7 @@ import { openLink } from "@/components/markdown";
 import { Mark } from "@/components/marks";
 import { Sheet } from "@/components/sheet";
 import { Button, Card, ErrorNote, Icon, Txt } from "@/components/ui";
+import { UsageBars } from "@/components/usage-bars";
 import { call, errorMessage } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 import { color, mono, space } from "@/lib/theme";
@@ -199,6 +200,9 @@ function CodePlan({
 	return (
 		<Card testID={`plan-${plan.provider}`}>
 			<Heading mark={plan.mark} state={state} title={plan.title} />
+			{state && state !== "expired" ? (
+				<UsageBars provider={plan.provider} />
+			) : null}
 			{login.status === "pending" ? (
 				<>
 					<Txt
@@ -278,6 +282,7 @@ function ClaudePlan({
 	return (
 		<Card testID="plan-claude">
 			<Heading mark="anthropic" state={state} title="Claude" />
+			{state && state !== "expired" ? <UsageBars provider="claude" /> : null}
 			{state === "valid" || state === "limited" ? null : token === null ? (
 				<Button
 					disabled={!ready}

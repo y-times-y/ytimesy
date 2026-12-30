@@ -7,6 +7,7 @@ import {
 	ChevronDown,
 	Ellipsis,
 	FileDiff,
+	Folder,
 	Globe,
 	Share as ShareIcon,
 	SquarePen,
@@ -231,6 +232,15 @@ function chatMenu(chat: ChatHandle, listed: Chat | undefined) {
 				onPress: () =>
 					router.push({
 						pathname: "/changes",
+						params: { projectId, chatId: sessionId },
+					}),
+			},
+			{
+				title: "Files",
+				icon: Folder,
+				onPress: () =>
+					router.push({
+						pathname: "/files",
 						params: { projectId, chatId: sessionId },
 					}),
 			},

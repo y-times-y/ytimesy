@@ -482,6 +482,42 @@ def add_project():
     shot("plans")
 
 
+def files():
+    """A thread's files, from a folder and by name, on a machine that was asleep."""
+    server("reset?machine=asleep")
+    launch("What should we build?")
+    open_sidebar()
+    open_chat("Fix flaky checkout test")
+    tap("Thread actions")
+    tap("Files")
+    tap("src")
+    see("server/routes")
+    shot("files")
+    tap("src/cart.ts")
+    see("export const total", 15)  # The machine starts first.
+    shot("file")
+    tap("File actions")
+    tap("Mention in the thread")
+    see("`src/cart.ts`")
+    tap("Thread actions")
+    tap("Files")
+    tap("Find a file")
+    write("orders")
+    tap("src/server/routes/orders.ts")
+    see("listOrders")
+
+
+def asleep_changes():
+    """What changed, on a machine that was asleep: it is started, never waited for in silence."""
+    server("reset?machine=asleep")
+    launch("What should we build?")
+    open_sidebar()
+    open_chat("Fix flaky checkout test")
+    tap("Thread actions")
+    tap("Changes")
+    see("checkout.test.ts", 15)
+
+
 def approve_creation():
     """GitHub has yet to let ytimesy create repositories: asked once, then the project is made."""
     server("reset?creation=ask")
@@ -525,7 +561,7 @@ def delete_account():
     assert server()["deletions"] == 2, server()["deletions"]
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, approve_creation, merge, preview, terminal, older, archive, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, approve_creation, files, asleep_changes, merge, preview, terminal, older, archive, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]

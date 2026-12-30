@@ -11,6 +11,7 @@ import { LevelSlider } from "@/components/level-slider";
 import { Mark } from "@/components/marks";
 import { Sheet } from "@/components/sheet";
 import { Icon, Press, Txt } from "@/components/ui";
+import { UsageBars } from "@/components/usage-bars";
 import { haptic } from "@/lib/haptics";
 import {
 	levelOf,
@@ -25,6 +26,8 @@ import { chatFor } from "@/stores/chat";
 /** Fewer than this and looking is quicker than typing. */
 const SEARCH_FROM = 9;
 const MOVE_MS = 180;
+/** The sources that are plans, and so have limits to show. */
+const PLANS = { chatgpt: "codex", claude: "claude", grok: "grok" } as const;
 
 /** The model, how hard it thinks and how fast it runs, for the next message. */
 export default function ModelsSheet() {
@@ -201,6 +204,13 @@ export default function ModelsSheet() {
 						{open.caption}
 					</Txt>
 				) : null}
+				{!searching && open && open.id in PLANS ? (
+					<UsageBars
+						key={open.id}
+						provider={PLANS[open.id as keyof typeof PLANS]}
+						style={styles.usage}
+					/>
+				) : null}
 				{shown.map(({ model, section }) => row(model, section))}
 				{searching && !shown.length ? (
 					<Txt size="label" tone="muted">
@@ -252,6 +262,7 @@ const styles = StyleSheet.create({
 	},
 	sourceOn: { backgroundColor: color.selected, borderColor: color.faint },
 	caption: { paddingBottom: space.xs },
+	usage: { paddingBottom: space.sm },
 	card: {
 		borderCurve: "continuous",
 		borderRadius: radius.lg,
