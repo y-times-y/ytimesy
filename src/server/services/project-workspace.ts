@@ -61,6 +61,10 @@ function saysAnyOf(error: unknown, messages: readonly string[]): boolean {
 const isDirtyBranchSwitch = (error: unknown) =>
 	saysAnyOf(error, [DIRTY_BRANCH_SWITCH_MESSAGE]);
 
+/** The look at a checkout already there failed: it reads, and writes only the author. */
+const CHECKOUT_LOOK_FAILED_MESSAGE =
+	"Could not prepare the existing managed checkout.";
+
 /** How often a new chat's checkout is looked at again, and the pause between. */
 const BUSY_CHECKOUT_RETRIES = 4;
 const BUSY_CHECKOUT_WAIT_MS = 1_500;
@@ -108,14 +112,14 @@ export function ensureProjectCheckout(
 				),
 			);
 			if (Result.isSuccess(outcome)) return outcome.success;
-			if (
-				!checkout?.pinnedRevision ||
-				attempt >= BUSY_CHECKOUT_RETRIES ||
-				!saysAnyOf(outcome.failure, [
-					DIRTY_BRANCH_SWITCH_MESSAGE,
-					FETCHED_CHECKOUT_FAILED_MESSAGE,
-				])
-			)
+			const passes =
+				saysAnyOf(outcome.failure, [CHECKOUT_LOOK_FAILED_MESSAGE]) ||
+				(!!checkout?.pinnedRevision &&
+					saysAnyOf(outcome.failure, [
+						DIRTY_BRANCH_SWITCH_MESSAGE,
+						FETCHED_CHECKOUT_FAILED_MESSAGE,
+					]));
+			if (!passes || attempt >= BUSY_CHECKOUT_RETRIES)
 				return yield* Effect.fail(outcome.failure);
 			yield* Effect.sleep(busyWaitMs);
 		}
@@ -147,9 +151,7 @@ function ensureSingleProjectCheckout(
 			),
 		);
 		if (reused.exitCode !== 0)
-			return yield* Effect.fail(
-				new Error("Could not prepare the existing managed checkout."),
-			);
+			return yield* Effect.fail(new Error(CHECKOUT_LOOK_FAILED_MESSAGE));
 		const prepared = preparedCheckoutFromReuse(reused.stdout);
 		if (prepared) {
 			const reusedPath = prepared.path;
