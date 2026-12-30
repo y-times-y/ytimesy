@@ -191,6 +191,7 @@ function seed() {
 					"```ts",
 					"await waitFor(() => cart.ready);",
 					"expect(cart.total).toBe(4200);",
+					"expect(cart.lines.map((line) => line.price)).toEqual([1200, 1400, 1600]);",
 					"```",
 					"",
 					"| Runs | Before | After |",

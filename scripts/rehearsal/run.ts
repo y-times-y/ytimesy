@@ -174,26 +174,21 @@ const results = await Promise.all(
 							[sessionId],
 						)
 					).rows.map((row) => row.id);
-					const live = await database().query(
-						"select count(*)::int as n from api_turn where session_id = any($1::uuid[]) and state in ('queued','running')",
-						[tree],
-					);
 					// A turn's end work (sidekick retirement, reports) runs after its row is final.
 					if (tree.some((id) => edge.isActive(id))) return false;
 					const root = await database().query(
 						"select count(*)::int as n from api_turn where session_id=$1 and state in ('completed','failed','cancelled')",
 						[sessionId],
 					);
-					// A finished round's report not yet delivered wakes Main again.
-					const reports = await database().query(
-						"select count(*)::int as n from agent_task_event where parent_session_id = any($1::uuid[]) and status in ('pending','delivering')",
+					// A finished round's report not yet delivered wakes Main again. Read
+					// in one statement with the turns: a report delivered between two
+					// reads is in neither, and the chat looked settled a turn early.
+					const waiting = await database().query(
+						`select (select count(*) from api_turn where session_id = any($1::uuid[]) and state in ('queued','running'))::int
+						 + (select count(*) from agent_task_event where parent_session_id = any($1::uuid[]) and status in ('pending','delivering'))::int as n`,
 						[tree],
 					);
-					return (
-						live.rows[0].n === 0 &&
-						reports.rows[0].n === 0 &&
-						root.rows[0].n >= turns
-					);
+					return waiting.rows[0].n === 0 && root.rows[0].n >= turns;
 				},
 				Number(values.timeout) * 1000,
 				`${scenario.id} to settle`,
