@@ -1,0 +1,26 @@
+diff --git a/lib/module/components/ReanimatedDrawerLayout.js b/lib/module/components/ReanimatedDrawerLayout.js
+index 07eb4f9b5a052a7ed463a7a17ab65046ebaeeb35..977d0857ee5059b4ab0664dfc89887badace656a 100644
+--- a/lib/module/components/ReanimatedDrawerLayout.js
++++ b/lib/module/components/ReanimatedDrawerLayout.js
+@@ -12,7 +12,7 @@ import { MouseButton } from '../handlers/gestureHandlerCommon';
+ import { InterceptingGestureDetector, VirtualGestureDetector } from '../v3/detectors';
+ import { usePanGesture, useTapGesture } from '../v3/hooks/gestures';
+ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+-const DRAG_TOSS = 0.05;
++const DRAG_TOSS = 0.25;
+ export let DrawerPosition = /*#__PURE__*/function (DrawerPosition) {
+   DrawerPosition[DrawerPosition["LEFT"] = 0] = "LEFT";
+   DrawerPosition[DrawerPosition["RIGHT"] = 1] = "RIGHT";
+diff --git a/src/components/ReanimatedDrawerLayout.tsx b/src/components/ReanimatedDrawerLayout.tsx
+index 633987c08290e1c4c050474f95c47adf1a3cbe4f..8da71cc5a9cd6daae5baa50db2bb6a2b6f6443f4 100644
+--- a/src/components/ReanimatedDrawerLayout.tsx
++++ b/src/components/ReanimatedDrawerLayout.tsx
+@@ -49,7 +49,7 @@ import type { PanGestureActiveEvent } from '../v3/hooks/gestures';
+ import { usePanGesture, useTapGesture } from '../v3/hooks/gestures';
+ import type { WithSharedValue } from '../v3/types';
+ 
+-const DRAG_TOSS = 0.05;
++const DRAG_TOSS = 0.25;
+ 
+ export enum DrawerPosition {
+   LEFT,
