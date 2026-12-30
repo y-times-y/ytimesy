@@ -122,6 +122,26 @@ describe("the verdict", () => {
 		expect(v.failures[0]).toMatch(/used up/);
 	});
 
+	it("a path that only got no answer from the used-up plan does not roll back either", () => {
+		const run: CheckRun = {
+			paths: CHECK_PATHS.map((p) =>
+				p.id === "send-reply"
+					? {
+							id: p.id,
+							status: "fail",
+							detail: "Your ChatGPT plan's Codex usage is used up.",
+						}
+					: p.id === "super-agent"
+						? { id: p.id, status: "fail", detail: "no reply in 150 s" }
+						: { id: p.id, status: "pass" },
+			),
+		};
+		expect(verdict([run, run]).action).toBe("inconclusive");
+		// Without a path that names the plan, no answer is the deploy's fault.
+		const silent = failing("super-agent", "no reply in 150 s");
+		expect(verdict([silent, silent]).action).toBe("roll-back");
+	});
+
 	it("still rolls back when another path fails beside a used-up plan", () => {
 		const both: CheckRun = {
 			paths: CHECK_PATHS.map((p) =>
