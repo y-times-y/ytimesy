@@ -116,3 +116,14 @@ describe("plainServerMessage hides the database's own words", () => {
 		).toBe("Too many new chats. Try again in 15 seconds.");
 	});
 });
+
+it("says what to do when GitHub refuses, not GitHub's own words", () => {
+	expect(
+		plainServerMessage("Bad credentials - https://docs.github.com/rest"),
+	).toMatch(/Reconnect GitHub/);
+	expect(
+		plainServerMessage(
+			"Resource not accessible by integration - https://docs.github.com/rest/git/refs#create-a-reference",
+		),
+	).not.toContain("docs.github.com");
+});
