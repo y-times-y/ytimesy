@@ -60,7 +60,7 @@ const auth = (login: LocalServerLogin): Record<string, string> =>
 async function read(login: LocalServerLogin, url: string, fetch: Fetch) {
 	const response = await fetch(url, {
 		headers: auth(login),
-		redirect: "error",
+		redirect: "manual",
 		signal: AbortSignal.timeout(LOOK_MS),
 	});
 	if (!response.ok)
@@ -258,7 +258,7 @@ function loadOnce(input: {
 				model: model.id,
 				context_length: input.contextWindow,
 			}),
-			redirect: "error",
+			redirect: "manual",
 		}).catch(() => null);
 		if (!loaded?.ok)
 			throw new LocalModelProblem(
@@ -385,7 +385,7 @@ export function ollamaChatFetch(options: {
 						: {}),
 				},
 			}),
-			redirect: "error",
+			redirect: "manual",
 			...(init.signal ? { signal: init.signal } : {}),
 		});
 		if (!answer.ok || !answer.body) {
