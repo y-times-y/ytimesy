@@ -12,11 +12,14 @@ export function showNotification(
 	title: string,
 	options: NotificationOptions,
 	onClick: () => void,
+	/** The system refused to show it (turned off in its settings). */
+	onRefused?: () => void,
 ) {
 	if (typeof Notification === "undefined") return;
 	if (Notification.permission !== "granted") return;
 	try {
 		const notification = new Notification(title, options);
+		if (onRefused) notification.onerror = onRefused;
 		notification.onclick = () => {
 			window.focus();
 			// The desktop app: its window may be hidden in the tray.
@@ -27,6 +30,26 @@ export function showNotification(
 	} catch {
 		// Not supported here; the tab-title dot still shows.
 	}
+}
+
+/** Whether this page may notify; "unsupported" where it never can. */
+export function notificationPermission():
+	| NotificationPermission
+	| "unsupported" {
+	return typeof Notification === "undefined"
+		? "unsupported"
+		: Notification.permission;
+}
+
+/** Asks, from a click, and answers what the person chose; never throws. */
+export async function askNotificationPermission() {
+	try {
+		if (notificationPermission() === "default")
+			await Notification.requestPermission();
+	} catch {
+		// Refused outside a gesture: the answer below says so.
+	}
+	return notificationPermission();
 }
 
 /** Asks once whether notifications may be shown; never throws. */

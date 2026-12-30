@@ -46,6 +46,22 @@ describe("showNotification", () => {
 	});
 });
 
+it("says when the system refused to show it", () => {
+	const created: { onerror?: () => void }[] = [];
+	class Fake {
+		static permission = "granted";
+		onerror?: () => void;
+		constructor() {
+			created.push(this);
+		}
+	}
+	vi.stubGlobal("Notification", Fake);
+	const refused = vi.fn();
+	showNotification("Chat", {}, () => {}, refused);
+	created[0].onerror?.();
+	expect(refused).toHaveBeenCalledOnce();
+});
+
 describe("requestNotificationPermission", () => {
 	it("never throws, even when the request throws synchronously", () => {
 		vi.stubGlobal("Notification", {

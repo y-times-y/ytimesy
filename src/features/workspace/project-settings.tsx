@@ -107,6 +107,7 @@ import { infrastructureUsageFn } from "./infrastructure-usage.fn";
 import { MachineSizeSettings } from "./machine-size-settings";
 import { MemorySettings } from "./memory-settings";
 import { NetworkAccessSettings } from "./network-access-settings";
+import { NoticeSettingsSection } from "./notice-settings";
 import {
 	deleteAccountSecretFn,
 	deleteProjectSecretFn,
@@ -373,6 +374,7 @@ export function ProjectSettings({
 									<section className="settings-section">
 										<SettingsHeader title="Chat" />
 										<NextSuggestionSettings />
+										<NoticeSettingsSection />
 									</section>
 								) : null}
 								{section === "privacy" ? (

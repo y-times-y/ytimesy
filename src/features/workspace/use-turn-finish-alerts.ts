@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
+import { noticeBody, noticeShows } from "#/domain/thread-notices";
 import {
-	finishedChatBody,
 	finishedChats,
 	type SeenChat,
 	tabTitle,
@@ -10,20 +10,25 @@ import {
 	requestNotificationPermission,
 	showNotification,
 } from "../app/safe-notification";
-
-function pageAway() {
-	return document.hidden || !document.hasFocus();
-}
+import {
+	announceLooking,
+	lookingElsewhere,
+	noticeSettings,
+	pageInFront,
+} from "./notice-settings-store";
 
 /**
- * A turn that finishes while the page is in the background puts a dot in the
- * tab's title until the page is back, and shows a desktop notification when
- * the browser allows them; clicking it opens that chat.
+ * A thread that finishes, fails or needs the person shows a desktop
+ * notification, unless they are looking at that very thread; clicking it opens
+ * the thread. While the page is in the background its title gets a dot too.
  */
 export function useTurnFinishAlerts(
 	chats: readonly WatchedChat[],
 	onOpenChat: (chatId: string) => void,
+	/** The thread this window shows; null behind Settings or another page. */
+	shownChatId: string | null,
 ) {
+	useEffect(() => announceLooking(shownChatId), [shownChatId]);
 	const seen = useRef<ReadonlyMap<string, SeenChat>>(new Map());
 	const openChat = useRef(onOpenChat);
 	openChat.current = onOpenChat;
@@ -31,13 +36,24 @@ export function useTurnFinishAlerts(
 	useEffect(() => {
 		const { finished, seen: now } = finishedChats(seen.current, chats);
 		seen.current = now;
-		if (finished.length === 0 || !pageAway()) return;
-		document.title = tabTitle(document.title, true);
-		for (const chat of finished) {
+		const inFront = pageInFront();
+		const told = finished.filter((chat) =>
+			noticeShows({
+				chatId: chat.id,
+				outcome: chat.outcome,
+				settings: noticeSettings(),
+				onScreen: inFront ? shownChatId : null,
+				elsewhere: inFront ? null : lookingElsewhere(),
+				now: Date.now(),
+			}),
+		);
+		if (told.length === 0) return;
+		if (!inFront) document.title = tabTitle(document.title, true);
+		for (const chat of told) {
 			showNotification(
 				chat.title,
 				{
-					body: finishedChatBody(chat.outcome),
+					body: noticeBody(chat.outcome, chat.waitingOn),
 					tag: `ytimesy-turn-${chat.id}`,
 					icon: "/brand/github-avatar.png",
 				},
@@ -48,7 +64,7 @@ export function useTurnFinishAlerts(
 
 	useEffect(() => {
 		const back = () => {
-			if (!pageAway()) document.title = tabTitle(document.title, false);
+			if (pageInFront()) document.title = tabTitle(document.title, false);
 		};
 		document.addEventListener("visibilitychange", back);
 		window.addEventListener("focus", back);

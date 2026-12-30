@@ -372,6 +372,7 @@ export function storeLiveReadHandler(
 						id: entry.id,
 						title: entry.title,
 						state: entry.state,
+						...(entry.waitingOn ? { waitingOn: entry.waitingOn } : {}),
 						updatedAt: entry.updatedAt,
 						...(entry.folder ? { group: groupName(entry.folder) } : {}),
 						...(entry.projectId ? { projectId: entry.projectId } : {}),

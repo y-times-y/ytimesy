@@ -114,3 +114,32 @@ describe("tabTitle", () => {
 		expect(tabTitle(marked, false)).toBe("ytimesy");
 	});
 });
+
+describe("a chat that starts to wait on the person", () => {
+	const running = { running: true, turnStatus: "running" as const };
+
+	it("is told when the list learns of the question after the end", () => {
+		const done = { turnStatus: "completed" as const };
+		const asks = { ...done, waitingOn: "question" as const };
+		expect(alerts(running, done, asks, asks)).toEqual([
+			"A: finished",
+			"A: needs-you",
+		]);
+	});
+
+	it("is told once, whichever list says so and however often", () => {
+		const asks = { waitingOn: "push" as const };
+		expect(alerts(running, asks, {}, asks)).toEqual(["A: needs-you"]);
+	});
+
+	it("is told again for the next question", () => {
+		const asks = { waitingOn: "question" as const };
+		expect(alerts(running, asks, running, asks)).toHaveLength(2);
+	});
+
+	it("says nothing about one that already waited when the page opened", () => {
+		expect(
+			alerts({ waitingOn: "question" }, { waitingOn: "question" }),
+		).toEqual([]);
+	});
+});

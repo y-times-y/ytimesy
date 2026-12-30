@@ -2,7 +2,7 @@ import { type LocalChatListEntry, withLocalChats } from "./local-chat-reads";
 import { localProjectToProject } from "./local-projects";
 import { type LocalThreadRow, localThreadRows } from "./local-thread-list";
 import type { Project } from "./projects";
-import type { SidebarChat } from "./sidebar-chats";
+import type { ChatWaitingOn, SidebarChat } from "./sidebar-chats";
 
 /**
  * A local-only user's computer as the web sidebar shows it (docs/design/
@@ -18,6 +18,8 @@ export type ComputerListAnswer = {
 		readonly id: string;
 		readonly title: string | null;
 		readonly state: string;
+		/** What it waits on from the person (absent from an older app). */
+		readonly waitingOn?: ChatWaitingOn;
 		readonly updatedAt: number;
 		/** The name of the chat's folder on that computer (its last segment). */
 		readonly group?: string;
@@ -68,6 +70,7 @@ export function computerListEntries(
 				}
 			: {}),
 		state: row.state,
+		...(row.waitingOn ? { waitingOn: row.waitingOn } : {}),
 		updatedAt: row.updatedAt,
 		itemsRev: 0,
 		complete: row.incomplete !== true,
