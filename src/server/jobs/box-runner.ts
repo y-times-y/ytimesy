@@ -63,7 +63,7 @@ export {
  * The turn's workspace machines on a real box: `boxWorkspaceMachines` over
  * the edge's `vm/*` endpoints with THIS turn's grant (read per call, it is
  * renewed) and the turn's scoped Freestyle identity for guest calls. One
- * `vm/ensure` per turn happens on first use; tool calls go straight to the VM.
+ * `vm/ensure` per turn happens on first use (again after five minutes); tool calls go straight to the VM.
  */
 export function edgeWorkspaceMachines(input: {
 	readonly edgeUrl: string;

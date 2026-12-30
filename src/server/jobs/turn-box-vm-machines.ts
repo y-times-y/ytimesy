@@ -111,6 +111,14 @@ export function turnBoxVmEdgeClient(input: {
 	};
 }
 
+/**
+ * How long the edge's answer to `vm/ensure` holds for the turn's next steps.
+ * Asking runs the whole preparation again (2.6 s at the median, 2026-12-30),
+ * which each step did. A machine that stopped meanwhile refuses the next
+ * guest call, which asks at once; a long turn is still checked this often.
+ */
+const ENSURED_FOR_MS = 5 * 60_000;
+
 function unsupported(name: string): Promise<never> {
 	return Promise.reject(
 		new Error(`${name} is not available on a turn runner box.`),
@@ -151,6 +159,7 @@ export function boxWorkspaceMachines(input: {
 	let ensuring: Promise<void> | undefined;
 	let planned: Promise<VmPlanResponse> | undefined;
 	let quietSince = now();
+	let ensuredAt = Number.NEGATIVE_INFINITY;
 
 	const build = () => {
 		if (!vm || !token) return;
@@ -188,6 +197,7 @@ export function boxWorkspaceMachines(input: {
 					throw new Error("The edge did not grant this machine's token.");
 				if (answered.grant || replaced || !inner) build();
 				pausedByUs = false;
+				ensuredAt = now();
 			} finally {
 				ensuring = undefined;
 			}
@@ -227,7 +237,8 @@ export function boxWorkspaceMachines(input: {
 			guest(id, (m, v) => m.writeTextFile(v, path, contents)),
 		readTextFile: (id, path) => guest(id, (m, v) => m.readTextFile(v, path)),
 		ensureRunning: async () => {
-			await ensure();
+			const holds = inner && !pausedByUs && now() - ensuredAt < ENSURED_FOR_MS;
+			if (!holds || ensuring) await ensure();
 			return WorkspaceId(vm as string);
 		},
 		isRunning: async () => vm !== undefined && !pausedByUs,
@@ -259,7 +270,10 @@ export function boxWorkspaceMachines(input: {
 			if (!snapshotId) throw new Error("The edge returned no snapshot.");
 			return snapshotId;
 		},
-		release: () => input.edge.release(),
+		release: () => {
+			ensuredAt = Number.NEGATIVE_INFINITY;
+			return input.edge.release();
+		},
 		plan: () => (planned ??= input.edge.plan()),
 		createProofWorkspace: () => unsupported("createProofWorkspace"),
 		destroySnapshot: () => unsupported("destroySnapshot"),
