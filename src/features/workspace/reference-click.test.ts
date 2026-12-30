@@ -15,6 +15,14 @@ const base = {
 };
 
 describe("a pull request or issue clicked in a chat", () => {
+	it("keeps the project of a repository that is not the open one's, so a chat starts there", () => {
+		const elsewhere = { ...repository, projectId: "p2" };
+		for (const kind of ["issue", "pull-request"] as const)
+			expect(
+				referenceClick({ ...base, repository: elsewhere, kind, number: 3 }),
+			).toMatchObject({ action: "panel", item: { projectId: "p2" } });
+	});
+
 	it("the chat's own pull request opens its pull request panel", () => {
 		expect(
 			referenceClick({
