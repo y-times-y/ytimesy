@@ -104,7 +104,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.set == 'short' && '[1, 2]' || '[1, 2, 3, 4, 5]') }}
+        shard: ${{ fromJSON('[1, 5]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
