@@ -1,5 +1,6 @@
 import type { SessionTurnStatus } from "#/domain/session-item";
 import { type ChatWaitingOn, sidebarStatusGroup } from "#/domain/sidebar-chats";
+import { threadLabel } from "#/domain/thread-label";
 import type { ComputerPlace } from "./computer";
 
 export type Project = {
@@ -40,6 +41,10 @@ export type Chat = {
 export function projectName(project: Project | undefined) {
 	return project?.name || project?.fullName.split("/").at(-1) || "Project";
 }
+
+/** "web-2"; a computer numbers none of its threads, so there the project's name. */
+export const chatLabel = (project: string, chat: Chat) =>
+	chat.deviceId ? project : threadLabel(project, chat);
 
 /** Whether a thread can be started there from the phone. */
 export const canStartIn = ({ computer }: Project) =>

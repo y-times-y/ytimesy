@@ -19,10 +19,10 @@ import {
 import type { ListedPullRequest } from "#/domain/sidebar-pr";
 import { sidebarChatPrMarkForWorkspace } from "#/domain/sidebar-pr";
 import { threadColor } from "#/domain/thread-color";
-import { threadLabel } from "#/domain/thread-label";
 import { errorMessage } from "@/lib/api";
 import {
 	type Chat,
+	chatLabel,
 	crewSummary,
 	isRunning,
 	isUnread,
@@ -148,7 +148,7 @@ export const ChatRow = memo(function ChatRow({
 					>
 						{waiting
 							? chatWaitingOnLabel(waiting)
-							: threadLabel(projectName(project), chat)}
+							: chatLabel(projectName(project), chat)}
 					</Txt>
 					{chat.executionPlace === "device" ? (
 						<Icon of={Laptop} size={12} tint={color.muted} />
