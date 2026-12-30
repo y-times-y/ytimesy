@@ -73,6 +73,7 @@ const mocks = vi.hoisted(() => ({
 	projectHookConfig: vi.fn(
 		async (..._args: unknown[]): Promise<unknown> => null,
 	),
+	saveDerived: vi.fn(async (..._args: unknown[]) => {}),
 	/** The pinned commit's hook file as GitHub has it (null: GitHub cannot say). */
 	pinnedBaseFile: vi.fn(
 		async (
@@ -87,7 +88,7 @@ vi.mock("../adapters/prepared-checkout", () => ({
 	savePreparedCheckoutDirectory: vi.fn(async () => {}),
 	readSessionDerivedValue: mocks.hookConfig,
 	readProjectDerivedValue: mocks.projectHookConfig,
-	saveSessionDerivedValue: vi.fn(async () => {}),
+	saveSessionDerivedValue: mocks.saveDerived,
 }));
 // Memory is off unless a test turns it on; the real one is in turn-memory.test.ts.
 vi.mock("../services/turn-memory", () => ({
@@ -3840,6 +3841,14 @@ describe("a builder's first request before its workspace is ready", () => {
 				"owner",
 				"project",
 				key,
+			);
+			// The chat's next message starts early too, even when this one ended
+			// before the checkout was there to read it from.
+			expect(mocks.saveDerived).toHaveBeenCalledWith(
+				"owner",
+				rootTurn.session_id,
+				key,
+				expect.objectContaining({ version: 1 }),
 			);
 		});
 
