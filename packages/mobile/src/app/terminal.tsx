@@ -70,7 +70,10 @@ export default function TerminalScreen() {
 	const insets = useSafeAreaInsets();
 	const page = useRef<WebView<object>>(null);
 	const field = useRef<TextInputInstance>(null);
-	/** What the field held when it was last read, all of it already sent. */
+	/**
+	 * What the field held when it was last read, all of it already sent. It is
+	 * never emptied: Android may keep the text, and it would be sent again.
+	 */
 	const typed = useRef("");
 	const shell = useRef<ReturnType<typeof openTerminal> | null>(null);
 	const size = useRef<TerminalSize | null>(null);
@@ -131,26 +134,18 @@ export default function TerminalScreen() {
 		else shell.current?.resize(size.current);
 	};
 
-	/** The line is no longer only what was typed: the field starts over. */
-	const startOver = () => {
-		typed.current = "";
-		field.current?.clear();
-	};
 	const press = (keys: string) => {
 		haptic("tap");
-		startOver();
 		shell.current?.send(keys);
 	};
 	const onChangeText = (text: string) => {
 		const keys = typedKeys(typed.current, text);
 		if (!keys) return;
+		typed.current = text;
 		if (control && keys.length === 1) {
 			setControl(false);
-			startOver();
 			return shell.current?.send(withControl(keys));
 		}
-		typed.current = text;
-		if (keys.endsWith("\r")) startOver();
 		shell.current?.send(keys);
 	};
 
@@ -224,7 +219,6 @@ export default function TerminalScreen() {
 						shell.current?.send("\x7f");
 				}}
 				onSubmitEditing={() => {
-					startOver();
 					shell.current?.send("\r");
 				}}
 				ref={field}
@@ -272,7 +266,6 @@ export default function TerminalScreen() {
 						key={title}
 						onPress={() => {
 							haptic("tap");
-							startOver();
 							tell(`terminal.arrow("${letter}")`);
 						}}
 						style={styles.key}
@@ -286,7 +279,6 @@ export default function TerminalScreen() {
 						const text = await Clipboard.getStringAsync();
 						if (!text) return;
 						haptic("tap");
-						startOver();
 						tell(`terminal.paste(${JSON.stringify(text)})`);
 					}}
 					style={styles.key}

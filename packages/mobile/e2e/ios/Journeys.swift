@@ -219,6 +219,11 @@ final class Journeys: XCTestCase {
 		app.buttons["Control C"].firstMatch.tap()
 		usleep(700_000)
 		XCTAssertEqual(try ran(), ["echo hello", "^C", "^C"])
+		app.typeText("echo x")
+		app.typeText(XCUIKeyboardKey.delete.rawValue)
+		app.typeText("y\n")
+		usleep(700_000)
+		XCTAssertEqual(try ran().last, "echo y")
 		keep("setup-t2-control")
 	}
 

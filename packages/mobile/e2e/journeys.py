@@ -383,6 +383,11 @@ def terminal():
     until(lambda: ran() == ["echo hello", "^C"], "Ctrl and C")
     tap("Control C")
     until(lambda: ran()[-2:] == ["^C", "^C"], "the ^C key")
+    write("echo x")
+    adb("shell", "input", "keyevent", "67")
+    write("y")
+    adb("shell", "input", "keyevent", "66")
+    until(lambda: ran()[-1] == "echo y", "the next line was run")
 
 
 def older():

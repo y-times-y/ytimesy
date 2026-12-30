@@ -16,6 +16,10 @@ describe("typing into the terminal", () => {
 	it("sends pasted lines as Enter", () => {
 		expect(typedKeys("", "a\nb")).toBe("a\rb");
 	});
+	it("sends only the new line's keys after Enter", () => {
+		expect(typedKeys("echo hello", "echo hello\n")).toBe("\r");
+		expect(typedKeys("echo hello\n", "echo hello\nc")).toBe("c");
+	});
 	it("holds Ctrl for one key", () => {
 		expect(withControl("c")).toBe("\x03");
 		expect(withControl("D")).toBe("\x04");
