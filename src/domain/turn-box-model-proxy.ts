@@ -1,11 +1,12 @@
 import { readBoundedRequestBody } from "./bounded-request-body";
+import { DIRECT_MODEL_ENDPOINTS } from "./browse-models";
 import { MODEL_PROVIDERS, type ModelProvider } from "./model-connection";
 import {
 	presentedTurnBoxToken,
 	type TurnBoxGrant,
 	verifyTurnBoxGrant,
 } from "./turn-box-grant";
-import { TURN_BOX_PATHS } from "./turn-box-protocol";
+import { MODEL_ENDPOINT_REFUSED, TURN_BOX_PATHS } from "./turn-box-protocol";
 import {
 	SUBSCRIPTION_ERROR_HEADER,
 	subscriptionRefusalOf,
@@ -19,18 +20,20 @@ import {
  * of `<edge>/box/v1/model` and the turn's grant as its API key); the edge
  * checks the grant's turn and lease, decrypts the turn's own connection,
  * and streams the request to the provider's OFFICIAL origin with the real
- * key. Codex and Claude subscriptions, xAI subscriptions and custom or
- * "compatible" endpoints are refused: only the origins below are reachable,
+ * key. Codex and Claude subscriptions, xAI subscriptions and a person's own
+ * endpoint are refused: only the origins below are reachable,
  * so a box (or a prompt-injected model) cannot aim the key at another host.
  * Bodies stream both ways; nothing here logs a key, a grant or a body.
  */
 const MAX_REQUEST_BYTES = 32 * 1024 * 1024;
 const MAX_PATH_LENGTH = 200;
 
-/** The only upstream origins: each provider's official API (not `compatible`). */
+/** The only upstream origins: each provider's official API, and the makers' own APIs a direct key uses (not a person's own endpoint). */
 export const TURN_BOX_MODEL_ORIGINS: ReadonlySet<string> = new Set(
-	Object.values(MODEL_PROVIDERS)
-		.map((provider) => provider.baseUrl)
+	[
+		...Object.values(MODEL_PROVIDERS).map((provider) => provider.baseUrl),
+		...Object.values(DIRECT_MODEL_ENDPOINTS),
+	]
 		.filter((url): url is string => Boolean(url))
 		.map((url) => new URL(url).origin),
 );
@@ -226,7 +229,7 @@ export async function proxyTurnBoxModel(
 		origin = base.origin;
 	} catch {
 		await drop();
-		return refusal(403, "That model endpoint is not allowed.");
+		return refusal(403, MODEL_ENDPOINT_REFUSED);
 	}
 	if (
 		!TURN_BOX_MODEL_ORIGINS.has(origin) &&
@@ -236,7 +239,7 @@ export async function proxyTurnBoxModel(
 			provider: authorization.provider,
 		});
 		await drop();
-		return refusal(403, "That model endpoint is not allowed.");
+		return refusal(403, MODEL_ENDPOINT_REFUSED);
 	}
 	if (options.reserve) {
 		if (!request.headers.has("content-length") || !(length > 0)) {
@@ -319,7 +322,7 @@ async function proxySubscription(
 		base = new URL(authorization.baseUrl);
 	} catch {
 		await input.drop();
-		return refusal(403, "That model endpoint is not allowed.");
+		return refusal(403, MODEL_ENDPOINT_REFUSED);
 	}
 	if (
 		base.origin !== allowedOrigin ||
@@ -332,7 +335,7 @@ async function proxySubscription(
 			subscription: authorization.subscription,
 		});
 		await input.drop();
-		return refusal(403, "That model endpoint is not allowed.");
+		return refusal(403, MODEL_ENDPOINT_REFUSED);
 	}
 	let body: string;
 	try {

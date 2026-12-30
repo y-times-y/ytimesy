@@ -19,6 +19,7 @@ import {
 	TURN_NOT_STARTED,
 	TURN_NOT_STARTED_MESSAGE,
 	turnFailureCause,
+	UnsupportedEdgeModelEndpoint,
 	visibleErrorDetail,
 	visibleErrorMessage,
 	Y_SQUARED_NO_WORKSPACE,
@@ -41,6 +42,7 @@ import {
 	PROJECT_SECRETS_PREPARATION_FAILED,
 	ProjectSecretsPreparationFailure,
 } from "./project-secret";
+import { MODEL_ENDPOINT_REFUSED } from "./turn-box-protocol";
 
 it("words a lost runner process without recommending a blind retry", () => {
 	const error = new ClaudeCodeRunInterrupted();
@@ -285,6 +287,21 @@ it.each([
 		expect(message).not.toContain("sk-fixture-do-not-show");
 	},
 );
+
+it("says a person's own endpoint does not work in the cloud, not that their key is wrong", () => {
+	// As the box got it from the edge (turn 6c6568cb, 2026-12-29).
+	const refused = new APICallError({
+		message: MODEL_ENDPOINT_REFUSED,
+		url: "https://edge.ytimesy.com/box/v1/model/chat/completions",
+		requestBodyValues: {},
+		statusCode: 403,
+		responseBody: `{"error":{"type":"permission_error","message":"${MODEL_ENDPOINT_REFUSED}"}}`,
+	});
+	const message = apiTurnFailureMessage("model", refused);
+	expect(message).toBe(new UnsupportedEdgeModelEndpoint().message);
+	expect(message).toContain("Your own model endpoint");
+	expect(message).not.toMatch(/API key|Cloudflare/);
+});
 
 it("uses structured provider codes when HTTP 400 is too broad", () => {
 	const error = providerFailure(400, {
