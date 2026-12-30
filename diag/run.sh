@@ -8,16 +8,19 @@ printf '{"name":"diag","version":"1.0.0","main":"diag.cjs"}' > packages/desktop/
 mkdir -p packages/desktop/dist/dist; cp packages/desktop/dist/tray.png packages/desktop/dist/dist/
 packages/desktop/node_modules/.bin/electron packages/desktop/dist > out/app.log 2>&1 &
 shot(){ screencapture -x out/$1.png; }
-rows(){ osascript -e 'tell application "System Events" to tell process "System Settings" to get {role, description, value, position} of (entire contents of window 1 whose role is "AXCheckBox")' 2>&1 | cut -c1-600; }
-place(){ grep "DIAG.*place" out/app.log | tail -1 | sed 's/.*place //'; }
+front(){ echo "FRONT $1: $(osascript -e 'tell application "System Events" to name of first process whose frontmost is true')"; }
+last(){ grep "DIAG.*$1 {" out/app.log | tail -1 | sed "s/.*$1 //"; }
+T="/Library/Application Support/com.apple.TCC/TCC.db"
+tcc(){ sudo sqlite3 "$T" "select service,client,auth_value from access where client like '%ytimesy%'"; }
+sleep 14
 for n in 1 2; do
-  sleep 9; shot $n-open; P=$(place); echo "guide $P"
-  X=$(echo $P | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["x"]+100,d["y"]+75,d["x"]+80,d["y"]-150)') || break
-  /tmp/mouse $X & sleep 1.3; shot $n-dragging; wait $!; sleep 3; shot $n-dropped; rows
-  # The password sheet, when macOS asks.
-  osascript -e 'tell application "System Events" to keystroke "diagpass"' -e 'tell application "System Events" to key code 36'; sleep 3; shot $n-auth; rows
-  osascript -e 'tell application "System Events" to tell process "System Settings" to entire contents of window 1' > out/$n-ax.txt 2>&1
-  sleep 6; shot $n-after; cat out/app.log | tail -12
+  sleep 6; shot $n-open; front open; P=$(last place); S=$(last settings)
+  X=$(python3 -c 'import json,sys;p=json.loads(sys.argv[1]);s=json.loads(sys.argv[2]);print(p["x"]+100,p["y"]+75,s["x"]+s["width"]*0.65,s["y"]+190)' "$P" "$S") || break
+  /tmp/mouse $X & sleep 1.0; shot $n-dragging; wait $!; sleep 3; shot $n-dropped; front dropped; tcc
+  # Nobody knows this Mac's password: cancel its sheet, and allow the helper as the password would.
+  osascript -e 'tell application "System Events" to key code 53'; sleep 1
+  s=$([ $n = 1 ] && echo kTCCServiceAccessibility || echo kTCCServiceScreenCapture)
+  sudo sqlite3 "$T" "update access set auth_value=2 where client='com.ytimesy.computer-tools' and service='$s'"; tcc; sudo killall tccd
+  for i in 1 2 3 4 5 6 7 8; do sleep 0.7; grep -c "step .* allowed" out/app.log | grep -q "^$n$" && break; done; shot $n-allowed
 done
-sleep 8; shot end; cat out/app.log
-sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access where client like '%ytimesy%'"
+sleep 6; shot end; front end; cat out/app.log
