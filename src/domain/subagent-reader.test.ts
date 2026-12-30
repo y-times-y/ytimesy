@@ -239,9 +239,10 @@ describe("reader Linux user", () => {
 			);
 			// Git accepts the builder's checkout although another user owns it.
 			expect(
-				run(
-					readerCommand("child-1", "git config --get-all safe.directory"),
-				).stdout.trim(),
+				run(readerCommand("child-1", "git config --get-all safe.directory"))
+					.stdout.trim()
+					.split("\n")
+					.at(-1),
 			).toBe("*");
 			// No namespace, no command.
 			stubs(dir, { unshare: "exit 1" });

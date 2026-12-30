@@ -155,7 +155,9 @@ function ec2StateOf(
 }
 
 /**
- * Read-only guess, used only by a new chat's prewarm, that placement at the
+ * Read-only guess, used by a new chat's prewarm and by the choice of where its
+ * first turn runs (`exact`: placement's own cap, without the prewarm's margin),
+ * that placement at the
  * first turn would NOT choose Freestyle: it reads the same observations and
  * limits as decideNewMachinePlacement and feeds the same placeWorkspace, but
  * reserves nothing, creates nothing and never throws. True only when EC2
@@ -169,6 +171,7 @@ export async function predictFreestyleSkipped(input: {
 	readonly ec2: Ec2PlacementSettings;
 	readonly reads: PlacementReads;
 	readonly now?: Date;
+	readonly exact?: boolean;
 }): Promise<boolean> {
 	const { userId, ec2, reads } = input;
 	if (!ec2.enabled || !ec2.userAllowed) return false;
@@ -201,12 +204,13 @@ export async function predictFreestyleSkipped(input: {
 	// Prewarm is only an optimization, so it stops earlier than placement overflows (see prewarmSkipRunning):
 	// when Freestyle is already moderately busy, ask placement as if it were at its soft cap.
 	const busy =
-		(platformRunning !== null &&
+		!input.exact &&
+		((platformRunning !== null &&
 			platformRunning >= PLATFORM_LIMITS.prewarmSkipRunning) ||
-		(load.totalMachines !== null &&
-			load.totalMachines >= PLATFORM_LIMITS.prewarmSkipMachines) ||
-		(load.storageFraction !== null &&
-			load.storageFraction >= PLATFORM_LIMITS.prewarmSkipStorageFraction);
+			(load.totalMachines !== null &&
+				load.totalMachines >= PLATFORM_LIMITS.prewarmSkipMachines) ||
+			(load.storageFraction !== null &&
+				load.storageFraction >= PLATFORM_LIMITS.prewarmSkipStorageFraction));
 	const placement = placeWorkspace({
 		platformRunning: busy
 			? Math.max(platformRunning ?? 0, WORKSPACE_OVERFLOW.freestyleSoftCap)

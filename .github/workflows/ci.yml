@@ -36,6 +36,11 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # What the machines have and the tests call; the runner has neither.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.15
+      - run: sudo apt-get install -y --no-install-recommends ripgrep
       # The benchmark harness's two slow files run in their own job (below).
       - name: Tests (shard ${{ matrix.shard }} of 6)
         run: |
