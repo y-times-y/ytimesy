@@ -242,6 +242,30 @@ export async function checkScenario(
 			.filter((child) => child.agent_role === role)
 			.flatMap((child) => child.items);
 
+	if (id.startsWith("machine-")) {
+		check(
+			"the machine's trouble really happened",
+			(data.vms.troubles.get(data.vm)?.struck ?? 0) > 0,
+		);
+		check(
+			"the message was answered with what the machine printed",
+			items.some(
+				(item) =>
+					item.kind === "agentMessage" &&
+					has(item.text, "The machine answered."),
+			),
+			clip(JSON.stringify(items.slice(-3)), 900),
+		);
+		check("one turn, never started twice", data.rootTurns.length === 1);
+		check(
+			"nothing is left saying that the machine is being recovered",
+			!items.some(
+				(item) =>
+					item.kind === "notice" && item.id?.endsWith(":machine-recovery"),
+			),
+		);
+	}
+
 	if (id === "builder") {
 		check(
 			"builder made its scripted model calls",

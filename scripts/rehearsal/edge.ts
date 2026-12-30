@@ -37,6 +37,11 @@ import type {
 	WorkflowStep,
 	WorkflowStepOutcome,
 } from "../../src/domain/model-workflow";
+import {
+	isTransientInfrastructureFailure,
+	shouldRetryStep,
+	stepRetryDelayMs,
+} from "../../src/domain/turn-interruption";
 import { modelConcurrencyLimits } from "../../src/server/adapters/agent-capacity";
 import {
 	type ApiTurn,
@@ -336,8 +341,12 @@ export class RehearsalEdge {
 		for (let index = 1; !this.stopped; index++) {
 			const step = { turnId: turn.id, leaseId, index };
 			let outcome: WorkflowStepOutcome | "unavailable";
-			try {
-				outcome = await executeModelStep(
+			let failures = 0;
+			let firstFailureAt = 0;
+			// As the edge (executor.ts advanceActiveTurn): a step that fails for an
+			// infrastructure reason is resumed after a wait, never failed at once.
+			const attempt = () =>
+				executeModelStep(
 					step,
 					this.input.machines,
 					{
@@ -348,14 +357,35 @@ export class RehearsalEdge {
 						},
 					},
 					AbortSignal.timeout(STEP_BUDGET_MS),
-					false,
+					failures > 0,
 					WAIT_BUDGET_MS,
 				);
-			} catch (error) {
-				this.errors.push(
-					`step ${index} of ${turn.id.slice(0, 8)}: ${(error as Error).stack ?? error}`,
-				);
-				return;
+			for (;;) {
+				try {
+					outcome = await attempt();
+					break;
+				} catch (error) {
+					failures++;
+					firstFailureAt ||= Date.now();
+					if (
+						!isTransientInfrastructureFailure(error) ||
+						!shouldRetryStep({
+							transient: true,
+							failures,
+							firstFailureAt,
+							now: Date.now(),
+						})
+					) {
+						this.errors.push(
+							`step ${index} of ${turn.id.slice(0, 8)}: ${(error as Error).stack ?? error}`,
+						);
+						return;
+					}
+					this.note("retry", `${turn.session_id.slice(0, 8)} #${index}`);
+					await new Promise((resolve) =>
+						setTimeout(resolve, stepRetryDelayMs(failures)),
+					);
+				}
 			}
 			this.note("step", `${turn.session_id.slice(0, 8)} #${index} ${outcome}`);
 			if (outcome !== "continue") break;
