@@ -78,6 +78,14 @@ export default function RootLayout() {
 								options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
 							/>
 							<Stack.Screen
+								name="add-project"
+								options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }}
+							/>
+							<Stack.Screen
+								name="plans"
+								options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }}
+							/>
+							<Stack.Screen
 								name="settings"
 								options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }}
 							/>

@@ -19,6 +19,8 @@ export class ApiError extends Error {
 	constructor(
 		readonly kind: ApiErrorKind,
 		message: string,
+		/** The HTTP status of a refusal, where a screen acts on it. */
+		readonly status?: number,
 	) {
 		super(message);
 	}
@@ -102,13 +104,15 @@ async function request(
 }
 
 const answered = (status: number) =>
-	new ApiError("server", `The server answered ${status}.`);
+	new ApiError("server", `The server answered ${status}.`, status);
 
 async function readJson<T>(response: Response): Promise<T> {
 	const text = await response.text();
 	if (!response.ok) {
 		const said = refusalText(text);
-		throw said ? new ApiError("server", said) : answered(response.status);
+		throw said
+			? new ApiError("server", said, response.status)
+			: answered(response.status);
 	}
 	try {
 		return JSON.parse(text) as T;

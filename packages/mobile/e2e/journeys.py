@@ -77,6 +77,15 @@ def gone(text):
     return until(lambda: not any(text in t for t in texts()), f"{text!r} gone")
 
 
+def sheet(title):
+    """A sheet is open and stands where it should: its title clear of the clock."""
+    see(title)
+    height = int(adb("shell", "wm", "size").decode().split("x")[-1])
+    def clear():
+        return any(i["text"] == title and i["y"] > height * 0.15 for i in screen())
+    until(clear, f"the sheet {title!r} in its place")
+
+
 def tap(text, last=False):
     """The control whose text or label is exactly this, else one that holds it."""
     def find():
@@ -351,6 +360,71 @@ def archive():
     gone("Upgrade dependencies")
 
 
+def setup():
+    """A brand-new account, with no computer: GitHub, a new repository, a plan, and a first message."""
+    server("reset?account=new")
+    launch("No projects yet")
+    shot("setup-empty")
+    tap("Add a project")
+    see("You choose which ones.")
+    tap("Connect GitHub", last=True)
+    see("New repository", 40)
+    assert server()["githubConnected"], "GitHub's answer did not reach the server"
+    shot("setup-repositories")
+    tap("New repository")
+    see("Private, on your GitHub.")
+    write("My first app")
+    shot("setup-create")
+    tap("Create")
+    until(lambda: server()["projects"] == ["test-person/My-first-app"], "repository made")
+    see("Project: My-first-app")
+    tap("Connect an AI plan to send")  # The keyboard is up.
+    sheet("AI plans")
+    shot("setup-plans")
+    tap("Connect ChatGPT")
+    see("WXYZ-1234")
+    shot("setup-code")
+    tap("Copy code and open ChatGPT")
+    until(lambda: server()["plans"] == ["codex"] or any("Code accepted" in t for t in texts()), "ChatGPT's page", 40)
+    back()
+    see("Connected", 20)
+    shot("setup-connected")
+    back()
+    gone("AI plans")
+    see("Model: GPT-6.1 Sol")
+    gone("Connect an AI plan to send")
+    compose("Build the first page")
+    tap("Send")
+    see("You said")
+    shot("setup-first-reply")
+
+
+def add_project():
+    """Another repository from a chat, and what is refused is said."""
+    tap("Project: web")
+    tap("Add a project")
+    see("Add acme/docs")
+    gone("Add acme/api")  # Already a project.
+    tap("Search repositories")
+    write("notes")
+    gone("Add acme/docs")
+    shot("add-project")
+    tap("Add test-person/notes")
+    see("Project: notes")
+    assert "test-person/notes" in server()["projects"], server()["projects"]
+    tap("Model:")
+    sheet("Model")
+    for _ in range(3):  # The first pulls the sheet up, the next scroll its list.
+        adb("shell", "input", "swipe", "540", "1900", "540", "700", "200")
+        time.sleep(0.6)
+    tap("Connect a plan")
+    see("AI plans")
+    until(lambda: sum("Connected" in t for t in texts()) == 2, "two plans connected")
+    tap("Connect Grok")
+    see("WXYZ-1234")
+    shot("plans")
+
+
 def settings():
     tap("Settings")
     see("test@example.test")
@@ -379,7 +453,7 @@ def delete_account():
     assert server()["deletions"] == 2, server()["deletions"]
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, sidebar, merge, older, archive, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, merge, older, archive, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]
@@ -387,7 +461,7 @@ if PACKAGE:
     JOURNEYS.insert(0, sign_in)
 only = [name for name in os.environ.get("ONLY", "").split(",") if name]
 # These begin on the first screen; the others on the sidebar's list.
-FROM_CHAT = (new_thread, sidebar)
+FROM_CHAT = (new_thread, sidebar, add_project)
 # These end signed out; an installed build then signs in through the browser again.
 SIGNS_OUT = (settings, delete_account)
 signed_out = False
@@ -402,7 +476,7 @@ for journey in JOURNEYS:
         if signed_out and PACKAGE:
             sign_in()
         signed_out = journey in SIGNS_OUT
-        if journey is not sign_in:
+        if journey not in (sign_in, setup):  # It starts from an account of its own.
             home()
         journey()
         print(f"PASS {journey.__name__} ({time.time() - started:.0f}s)", flush=True)

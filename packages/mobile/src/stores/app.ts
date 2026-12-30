@@ -205,6 +205,17 @@ async function readHome() {
 	}
 }
 
+/** A project made here: in the list at once, and in what the server says next. */
+export async function projectAdded(project: Project) {
+	// A read that began before it was made would take it off the list again.
+	await refreshing;
+	set(({ projects }) => ({
+		projects: [...projects.filter(({ id }) => id !== project.id), project],
+	}));
+	save();
+	void refresh();
+}
+
 let loop: ReturnType<typeof setTimeout> | null = null;
 
 /** Keeps the list current while the app is in front: often while something works. */

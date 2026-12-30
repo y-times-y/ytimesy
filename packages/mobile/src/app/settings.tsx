@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { ArrowUpRight } from "lucide-react-native";
+import { ArrowUpRight, ChevronRight } from "lucide-react-native";
 import { StyleSheet, View } from "react-native";
 import { openLink } from "@/components/markdown";
 import { confirm } from "@/components/menu";
@@ -10,9 +10,14 @@ import { color, space } from "@/lib/theme";
 import { signOut, useApp } from "@/stores/app";
 
 const LINKS = [
-	{ title: "Models, GitHub and usage", path: "/" },
+	{ title: "Usage and everything else", path: "/" },
 	{ title: "Privacy", path: "/privacy" },
 	{ title: "Terms", path: "/terms" },
+] as const;
+
+const SCREENS = [
+	{ title: "AI plans", path: "/plans" },
+	{ title: "Add a project", path: "/add-project" },
 ] as const;
 
 export default function SettingsSheet() {
@@ -25,6 +30,18 @@ export default function SettingsSheet() {
 				</Txt>
 			) : null}
 			<View>
+				{SCREENS.map(({ title, path }) => (
+					<Press
+						key={path}
+						onPress={() => router.replace(path)}
+						style={styles.row}
+					>
+						<Txt size="row" style={styles.grow}>
+							{title}
+						</Txt>
+						<Icon of={ChevronRight} size={16} tint={color.muted} />
+					</Press>
+				))}
 				{LINKS.map(({ title, path }) => (
 					<Press
 						accessibilityRole="link"

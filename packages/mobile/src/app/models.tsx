@@ -1,5 +1,5 @@
-import { useLocalSearchParams } from "expo-router";
-import { Check, Zap } from "lucide-react-native";
+import { router, useLocalSearchParams } from "expo-router";
+import { Check, Plus, Zap } from "lucide-react-native";
 import { StyleSheet, Switch, View } from "react-native";
 import { useStore } from "zustand";
 import { Sheet } from "@/components/sheet";
@@ -22,7 +22,9 @@ export default function ModelsSheet() {
 	const level = state.levelId ?? selected?.reasoning?.defaultLevelId;
 	const sections = state.sections.length
 		? state.sections
-		: [{ id: "chat", title: "Models", caption: "", models: state.models }];
+		: state.models.length
+			? [{ id: "chat", title: "Models", caption: "", models: state.models }]
+			: [];
 	return (
 		<Sheet testID="models-sheet" title="Model">
 			{levels.length > 1 ? (
@@ -114,6 +116,16 @@ export default function ModelsSheet() {
 					})}
 				</View>
 			))}
+			<Press
+				onPress={() => router.replace("/plans")}
+				style={styles.row}
+				testID="connect-plan"
+			>
+				<Icon of={Plus} tint={color.muted} />
+				<Txt size="row" tone="secondary">
+					Connect a plan
+				</Txt>
+			</Press>
 		</Sheet>
 	);
 }
