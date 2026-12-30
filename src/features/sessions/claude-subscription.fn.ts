@@ -10,6 +10,7 @@ import {
 	disconnectClaudeSubscription,
 	saveClaudeSubscriptionToken,
 } from "#/server/adapters/claude-subscription";
+import { noteConnectStep } from "#/server/adapters/connect-steps";
 import { claudeCodeYSquaredAvailable } from "#/server/adapters/y-mode";
 import { requireUser } from "#/server/auth/auth";
 import { requireSameOrigin } from "#/server/http";
@@ -69,7 +70,13 @@ export const saveClaudeSubscriptionFn = createServerFn({ method: "POST" })
 		const user = await requireUser(request.headers);
 		if (!claudeSubscriptionEnabled())
 			throw new Error("Claude Agent is not available.");
-		await saveClaudeSubscriptionToken(user.id, data.token);
+		try {
+			await saveClaudeSubscriptionToken(user.id, data.token);
+		} catch (error) {
+			noteConnectStep(user.id, "claude", "failed");
+			throw error;
+		}
+		noteConnectStep(user.id, "claude", "connected");
 		return readView(user.id);
 	});
 

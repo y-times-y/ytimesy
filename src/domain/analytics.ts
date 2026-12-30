@@ -51,6 +51,16 @@ const initialAttribution = z.object({
 		.regex(/^\/[A-Za-z0-9/._~-]{0,119}$/)
 		.optional(),
 });
+const connectSource = z.enum([
+	"claude",
+	"chatgpt",
+	"grok",
+	"api_key",
+	"custom_endpoint",
+]);
+export type ConnectSource = z.infer<typeof connectSource>;
+const connectStep = z.enum(["started", "connected", "failed"]);
+export type ConnectStep = z.infer<typeof connectStep>;
 export const serverAnalyticsEvents = {
 	harness_model_completed: harnessModelMetric.extend({
 		runtime,
@@ -120,6 +130,10 @@ export const serverAnalyticsEvents = {
 	repositories_listed: z.object({
 		repositories: z.number().int().nonnegative(),
 	}),
+	/** Connecting a plan or a key, step by step: where someone gives up before a first message. */
+	model_connect: z.object({ source: connectSource, step: connectStep }),
+	/** A computer paired for the first time (the desktop app or its command). */
+	computer_connected: z.object({}),
 	project_connected: z.object({ repositories: z.number().int().positive() }),
 	pull_request_created: z.object({}),
 };
@@ -139,6 +153,8 @@ const sendStopReason = z.enum([
 	"low_memory",
 ]);
 export type SendStopReason = z.infer<typeof sendStopReason>;
+const firstStep = z.enum(["typed", "model_picker_opened"]);
+export type FirstStep = z.infer<typeof firstStep>;
 export const analyticsEvents = {
 	app_viewed: z.object({
 		surface,
@@ -151,6 +167,8 @@ export const analyticsEvents = {
 	}),
 	/** Enter or Send went nowhere: what was missing. Sent once per reason and visit. */
 	send_stopped: z.object({ reason: sendStopReason }),
+	/** Before a first message: typed something, opened the model picker. Sent once per step and visit. */
+	first_step: z.object({ step: firstStep }),
 	inspector_opened: z.object({
 		panel: z.enum(["files", "diff", "terminal", "desktop"]),
 	}),
