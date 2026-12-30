@@ -460,6 +460,9 @@ def add_project():
     assert "test-person/notes" in server()["projects"], server()["projects"]
     tap("Model:")
     sheet("Model")
+    for _ in range(3):  # The first pulls the sheet up, the next scroll its list.
+        adb("shell", "input", "swipe", "540", "1900", "540", "700", "200")
+        time.sleep(0.6)
     tap("Connect a plan")
     see("AI plans")
     until(lambda: sum("Connected" in t for t in texts()) == 2, "two plans connected")
