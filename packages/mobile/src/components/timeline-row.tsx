@@ -172,7 +172,19 @@ function Item({
 				</View>
 			);
 		case "error":
-			return <ErrorNote message={item.message} />;
+			return (
+				<View style={styles.stack}>
+					<ErrorNote message={item.message} />
+					{isLast ? (
+						<Button
+							kind="quiet"
+							onPress={() => chat.send("Continue")}
+							testID="continue-failed"
+							title="Continue"
+						/>
+					) : null}
+				</View>
+			);
 		case "notice":
 			if (item.event) return <Line text={item.event.title} />;
 			return <Notice item={item} projectId={projectId} />;

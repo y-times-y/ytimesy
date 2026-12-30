@@ -310,6 +310,10 @@ final class Journeys: XCTestCase {
 		XCTAssertEqual(id("composer-input").value as? String, "please refuse this")
 		see("Upgrade all dependencies.")
 		keep("setup-r1-refused")
+		// The run that failed goes on with one tap.
+		id("continue-failed").tap()
+		see("Continue")
+		XCTAssertFalse(app.staticTexts["A turn is already running."].exists)
 	}
 
 	/// Every other screen, kept to look at.
