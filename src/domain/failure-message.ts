@@ -165,6 +165,11 @@ export function plainServerMessage(message: string): string {
 		)
 	)
 		return "The run stopped before it finished, maybe because the computer went to sleep or ytimesy quit. Check the files, then send your message again.";
+	// GitHub's own words end with a link to its API reference.
+	if (/^Bad credentials\b/.test(message))
+		return "GitHub access expired or was removed. Reconnect GitHub in Settings, then try again.";
+	if (/docs\.github\.com\/(?:[\w@.-]+\/)*rest\b/.test(message))
+		return "GitHub did not accept that. Check ytimesy's access to this repository, then try again.";
 	// The database's own words (a missing table or column, a constraint, a timeout) and a
 	// validator's list of issues mean nothing to a person: one plain line instead.
 	if (DATABASE_WORDS.test(message) || VALIDATION_BLOB.test(message))
