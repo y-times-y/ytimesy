@@ -164,7 +164,10 @@ describe("a Claude Code turn without a machine (Y²)", () => {
 	});
 
 	it("fails the launch, not the turn's machine, when the box cannot make its directory", async () => {
-		boxShell.mockResolvedValueOnce({ exitCode: 1, stdout: "", stderr: "" });
+		// The first command only looks at the box's memory.
+		boxShell
+			.mockResolvedValueOnce({ exitCode: 0, stdout: "", stderr: "" })
+			.mockResolvedValueOnce({ exitCode: 1, stdout: "", stderr: "" });
 		vi.mocked(runClaudeCodeStep).mockImplementationOnce(async (input) => {
 			await input.beforeLaunch?.();
 			return { messages: [], outcome: "completed" };
