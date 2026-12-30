@@ -1,0 +1,21 @@
+name: diag drag
+on: { push: { branches: [diag/drag-permission] } }
+permissions: { contents: read }
+jobs:
+  drag:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
+      - run: pnpm install --frozen-lockfile && cd packages/desktop && pnpm install --frozen-lockfile && node build.mjs && UNIVERSAL=0 sh computer-tools/build.sh
+      - run: sudo dscl . -passwd /Users/runner diagpass || sudo sysadminctl -resetPasswordFor runner -newPassword diagpass || true
+      - run: bash diag/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "drag-${{ matrix.os }}", path: out }
