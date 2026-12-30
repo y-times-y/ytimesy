@@ -39,6 +39,7 @@ const ROUTED = {
 	destroy: true,
 	ensureRunning: true,
 	isRunning: true,
+	runSeconds: true,
 	exposeHttp: true,
 	publishHttpRoute: true,
 	listHttpRoutes: true,
@@ -145,6 +146,10 @@ export function providerDispatchingWorkspaceMachines(input: {
 				provider,
 			);
 		},
+		...optional(
+			"runSeconds",
+			(own) => async (id) => ((await onEc2(id)) ? null : own(id)),
+		),
 		...optional(
 			"readFile",
 			(own) => async (id, path) =>

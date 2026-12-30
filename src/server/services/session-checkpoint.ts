@@ -187,6 +187,7 @@ async function captureSessionCheckpointStages(
 		const workspaceSha256 = createHash("sha256")
 			.update(workspace)
 			.digest("hex");
+		const runSeconds = await selected.runSeconds?.(vm).catch(() => null);
 		// Only legacy checkpoints carry runner state worth retaining, so only they
 		// are downloaded; the workspace comparison uses the stored hash.
 		const native = previous?.runner_id
@@ -218,7 +219,7 @@ async function captureSessionCheckpointStages(
 			return;
 		}
 		progress.stage = "upload";
-		const payload = JSON.stringify({ workspace, native });
+		const payload = JSON.stringify({ workspace, native, runSeconds });
 		// The guest's payload can be 20 MB; only its wrapped copy is needed from here.
 		workspace = null;
 		const path = await uploadCheckpoint(
@@ -323,6 +324,39 @@ export async function restoreSessionWorkspace(
 			throw new Error("Could not restore the repository remote.");
 	}
 	return restored;
+}
+
+/** The idle time after which a machine pauses, and a little: it ran no longer than that for the copy itself. */
+const RUN_AFTER_COPY_SECONDS = 70;
+
+/**
+ * The chat's saved work, when it is everything on the chat's machine: the copy
+ * is of this machine, which has not been used since (any use, a person typing
+ * in its terminal included, keeps it running past its idle time). Null when it
+ * cannot be told.
+ */
+export async function currentSavedWork(
+	machines: WorkspaceMachines,
+	userId: string,
+	sessionId: string,
+	vm: string,
+): Promise<((newMachine: string) => Promise<boolean>) | null> {
+	const [checkpoint, ran] = await Promise.all([
+		checkpointForSession(userId, sessionId),
+		machines.runSeconds?.(WorkspaceId(vm)) ?? null,
+	]);
+	if (!checkpoint || checkpoint.executor_id !== vm || ran === null) return null;
+	const { runSeconds } = JSON.parse(
+		await downloadCheckpoint(userId, sessionId, checkpoint.object_path),
+	) as { runSeconds?: number | null };
+	if (
+		typeof runSeconds !== "number" ||
+		ran - runSeconds > RUN_AFTER_COPY_SECONDS
+	)
+		return null;
+	return async (newMachine) =>
+		(await restoreSessionWorkspace(machines, userId, sessionId, newMachine))
+			.complete;
 }
 
 /** A checkout the machine came with has its remote; a rebuilt one has none. */

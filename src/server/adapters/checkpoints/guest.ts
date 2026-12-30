@@ -61,6 +61,8 @@ def left_out(base,names):
     found[key]=hashlib.sha256(file.read_bytes()).hexdigest()
  return found
 def ignored(path):
+ # A subagent's own checkout beside this one is in no copy.
+ if subprocess.check_output(['git','-C',str(path),'worktree','list','--porcelain']).decode().count('worktree ')>1: return None
  names=subprocess.check_output(['git','-C',str(path),'ls-files','--others','--ignored','--exclude-standard','--directory','-z']).decode().split('\\0')
  return left_out(pathlib.Path(path),[n.rstrip('/') for n in names if n and not regen.intersection(n.rstrip('/').split('/'))])
 def outside(home,paths):
