@@ -1261,6 +1261,142 @@ button.attachment-tile-body[data-state="open"] {
 	line-height: 18px;
 	min-height: 36px;
 }
+/* Waiting messages: a tray whose lower edge is tucked under the message box. */
+.queued-tray {
+	--queued-tuck: 16px;
+	--queued-row: 38px;
+	margin: 0 12px calc(-1 * var(--queued-tuck));
+	padding-bottom: var(--queued-tuck);
+	border-radius: 16px 16px 0 0;
+	background: rgba(255, 255, 255, 0.035);
+	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+	animation: queued-tray-in 160ms ease-out;
+}
+.queued-tray ul {
+	list-style: none;
+	margin: 0;
+	padding: 3px 4px 3px 14px;
+	/* Three and a half: the cut row says there are more. */
+	max-height: calc(3.5 * var(--queued-row));
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: none;
+	mask-image: linear-gradient(to bottom, transparent 1px, #000 12px);
+}
+.queued-tray:has(textarea) ul {
+	max-height: 40dvh;
+}
+@keyframes queued-tray-in {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+}
+.queued-tray li {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: var(--queued-row);
+}
+.queued-tray li[data-editing] {
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 4px 12px;
+	padding-block: 6px;
+}
+.queued-tray-text {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+	overflow: hidden;
+	color: rgba(255, 255, 255, 0.7);
+	font-size: 13px;
+	line-height: 20px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.queued-tray-text > svg {
+	display: inline;
+	margin-right: 6px;
+	vertical-align: -2px;
+}
+.queued-tray .session-queued-note {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 4px;
+	color: rgba(255, 255, 255, 0.5);
+	font-size: 12px;
+}
+.queued-tray .session-queued-note button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	height: 26px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: 13px;
+	background: none;
+	color: inherit;
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+}
+.queued-tray .session-queued-note button:hover {
+	color: #fff;
+	background: rgba(255, 255, 255, 0.08);
+}
+.queued-tray .session-queued-note button.session-queued-send {
+	padding: 0 12px;
+	background: rgba(255, 255, 255, 0.1);
+	color: #f2f2f2;
+}
+.queued-tray .session-queued-note button.session-queued-send:hover {
+	background: rgba(255, 255, 255, 0.16);
+}
+.queued-tray .session-queued-note button.session-queued-remove {
+	width: 26px;
+	padding: 0;
+}
+.queued-tray .session-queued-note button:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+@media (pointer: coarse) {
+	.queued-tray {
+		--queued-row: 46px;
+	}
+	.queued-tray .session-queued-note button {
+		height: 34px;
+		border-radius: 17px;
+	}
+	.queued-tray .session-queued-note button.session-queued-remove {
+		width: 34px;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.queued-tray {
+		animation: none;
+	}
+}
+.queued-tray textarea.session-queued-edit {
+	display: block;
+	box-sizing: border-box;
+	flex: 1 0 100%;
+	width: 100%;
+	max-height: 26dvh;
+	min-height: 20px;
+	margin: 0;
+	padding: 2px 0;
+	resize: none;
+	border: 0;
+	outline: none;
+	background: none;
+	color: #fff;
+	font: inherit;
+	font-size: 13px;
+	line-height: 20px;
+}
 .session-message[data-role="assistant"] {
 	max-width: 42em;
 }

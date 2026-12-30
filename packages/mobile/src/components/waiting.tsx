@@ -6,6 +6,7 @@ import {
 	Pencil,
 	Trash2,
 } from "lucide-react-native";
+import { type ComponentRef, useRef } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import type { UserMessageItem } from "#/domain/session-item";
@@ -18,7 +19,7 @@ import { Icon, IconButton, Press, Txt } from "./ui";
 /** How far the tray reaches under the message box, so the two are one piece. */
 const TUCKED = 16;
 const ROW = 46;
-/** Then the tray scrolls. */
+/** Then the tray scrolls, and says how many wait. */
 const MOST_ROWS = 3;
 
 /** What can be done with a message the agent has not taken. */
@@ -58,6 +59,7 @@ export function WaitingTray({
 	chat: ChatHandle;
 	items: readonly UserMessageItem[];
 }) {
+	const list = useRef<ComponentRef<typeof ScrollView>>(null);
 	if (!items.length) return null;
 	return (
 		<Animated.View
@@ -65,8 +67,18 @@ export function WaitingTray({
 			style={styles.tray}
 			testID="waiting-tray"
 		>
+			{items.length > MOST_ROWS ? (
+				<Txt size="tiny" style={styles.count} tone="muted" weight="600">
+					{items.length} waiting
+				</Txt>
+			) : null}
 			<ScrollView
 				keyboardShouldPersistTaps="always"
+				// The one just sent is the one to see.
+				onContentSizeChange={() =>
+					list.current?.scrollToEnd({ animated: false })
+				}
+				ref={list}
 				scrollEnabled={items.length > MOST_ROWS}
 				style={styles.rows}
 			>
@@ -150,6 +162,7 @@ const styles = StyleSheet.create({
 		marginHorizontal: space.md,
 		paddingBottom: TUCKED,
 	},
+	count: { paddingBottom: 2, paddingLeft: space.md + 2, paddingTop: 10 },
 	rows: { flexGrow: 0, maxHeight: ROW * MOST_ROWS },
 	row: {
 		alignItems: "center",

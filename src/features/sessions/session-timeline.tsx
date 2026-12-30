@@ -1,11 +1,4 @@
-import {
-	Check,
-	ChevronRight,
-	Clock3,
-	Copy,
-	LoaderCircle,
-	X,
-} from "lucide-react";
+import { Check, ChevronRight, Copy, LoaderCircle } from "lucide-react";
 import type { ReactNode } from "react";
 import {
 	createContext,
@@ -132,7 +125,6 @@ import {
 	SetupRequestItem,
 	SetupRequestRow,
 } from "#/features/projects/environment-build-progress";
-import { useAutoGrow } from "../app/use-auto-grow";
 import { CanvasCard, MemoCanvasCard } from "../canvas/canvas-card";
 import {
 	type CanvasFocus,
@@ -186,6 +178,7 @@ import {
 	type PushApprovalActions,
 	PushApprovalCard,
 } from "./push-approval-card";
+import { waitsInTray } from "./queued-tray";
 import type { FailureWayOn } from "./rejected-key";
 import {
 	type SecretRequestActions,
@@ -233,10 +226,6 @@ export function SessionTimeline({
 	onContinue,
 	wayOn,
 	memoryActions,
-	onRemoveQueued,
-	onEditQueued,
-	onSendQueued,
-	stopping = false,
 	helperLines,
 	senderName,
 	queuedSteering = [],
@@ -282,14 +271,6 @@ export function SessionTimeline({
 		readonly from: string;
 		readonly text: string;
 	}[];
-	/** The user pressed Stop and the turn has not settled yet: queued messages say so. */
-	stopping?: boolean;
-	/** Takes back a message still waiting behind the running turn. */
-	onRemoveQueued?: (messageId: string) => void;
-	/** Replaces a waiting message's text. */
-	onEditQueued?: (messageId: string, text: string) => void;
-	/** Delivers a waiting message after the current step, or now if the turn ended. */
-	onSendQueued?: (messageId: string, text?: string) => void;
 	/** Opens, undoes and checks the memory lines a turn recalled or saved. */
 	memoryActions?: MemoryMarkerActions;
 	/** Save or skip a secret the agent asked for; omitted where nobody can answer. */
@@ -338,9 +319,6 @@ export function SessionTimeline({
 	);
 	const openFile = useStableCallback(onOpenFile);
 	const openCanvas = useStableCallback(onOpenCanvas);
-	const removeQueued = useStableCallback(onRemoveQueued);
-	const editQueued = useStableCallback(onEditQueued);
-	const sendQueued = useStableCallback(onSendQueued);
 	const readPasted = useStableCallback(readPastedText);
 	const stableMemoryActions = useStableActions(memoryActions);
 	const stableSecretActions = useStableActions(secretActions);
@@ -611,21 +589,14 @@ export function SessionTimeline({
 		!queued.length
 			? { itemId: lastItem.id, run: onContinue }
 			: null;
-	for (const item of queued)
+	// The messages people wrote wait on the message box (queued-tray.tsx).
+	for (const item of queued.filter((item) => !waitsInTray(item)))
 		add({
 			key: item.id,
 			kind: "userMessage",
 			queued: true,
 			estimate: 60,
-			content: (
-				<QueuedMessage
-					item={item}
-					stopping={stopping}
-					onRemove={removeQueued}
-					onEdit={editQueued}
-					onSend={sendQueued}
-				/>
-			),
+			content: <QueuedLine item={item} />,
 		});
 	for (const message of queuedSteering)
 		add({
@@ -1168,133 +1139,11 @@ function MessageAttachments({
 	);
 }
 
-const QueuedMessage = memo(function QueuedMessage({
-	item,
-	stopping = false,
-	onRemove,
-	onEdit,
-	onSend,
-}: {
-	item: UserMessageItem;
-	stopping?: boolean;
-	onRemove?: (messageId: string) => void;
-	onEdit?: (messageId: string, text: string) => void;
-	onSend?: (messageId: string, text?: string) => void;
-}) {
-	const [draft, setDraft] = useState<string | null>(null);
-	const editField = useRef<HTMLTextAreaElement>(null);
-	useAutoGrow(editField, draft ?? "");
-	const editing = draft !== null;
-	const shown = (draft ?? item.text).trim();
-	// An event waiting behind the turn is nobody's message to edit or send.
+/** What waits that nobody wrote: an event, or the setup's request (one line, not its paragraph). */
+function QueuedLine({ item }: { item: UserMessageItem }) {
 	const event = chatEvent(item);
-	if (event) return <ChatEventLine event={event} />;
-	// The setup's request waiting its turn: one line, not its paragraph.
-	if (isSetupRequestMessage(item.text)) return <SetupRequestRow />;
-	return (
-		<div
-			className="session-message"
-			data-slot="message"
-			data-role="user"
-			data-queued="true"
-		>
-			<MessageAttachments attachments={item.attachments} />
-			{editing ? (
-				<textarea
-					ref={editField}
-					className="session-queued-edit"
-					aria-label="Edit queued message"
-					rows={Math.min(8, Math.max(2, draft.split("\n").length))}
-					value={draft}
-					onChange={(event) => setDraft(event.currentTarget.value)}
-				/>
-			) : (
-				<p>
-					<MentionText text={item.text} />
-				</p>
-			)}
-			<p className="session-queued-note" role="status">
-				<Clock3 size={14} strokeWidth={1.5} aria-hidden="true" />
-				<span>
-					{item.heldForSetup
-						? "Waiting for setup"
-						: stopping
-							? "Stopping…"
-							: item.released
-								? "Sending now (after any running tool)"
-								: "Queued in this chat"}
-				</span>
-				{/* A message in a computer's own queue: only what the app holding it takes. */}
-				{onEdit && (!item.onComputer || item.changeable) ? (
-					editing ? (
-						<>
-							<button
-								type="button"
-								className="session-queued-action"
-								onClick={() => {
-									if (!shown) return;
-									onEdit(item.id, shown);
-									setDraft(null);
-								}}
-							>
-								Save
-							</button>
-							<button
-								type="button"
-								className="session-queued-action"
-								onClick={() => setDraft(null)}
-							>
-								Cancel
-							</button>
-						</>
-					) : (
-						<button
-							type="button"
-							className="session-queued-action"
-							aria-label="Edit queued message"
-							onClick={() => setDraft(item.text)}
-						>
-							Edit
-						</button>
-					)
-				) : null}
-				{onSend &&
-				(!item.onComputer || item.changeable) &&
-				!item.heldForSetup &&
-				!item.released ? (
-					<button
-						type="button"
-						className="session-queued-action"
-						aria-label="Send queued message"
-						title={
-							item.released
-								? "Sending now, after any running tool"
-								: "Send now: the agent reads it right away, after any running tool"
-						}
-						disabled={!shown}
-						onClick={() => {
-							if (!shown) return;
-							onSend(item.id, editing ? shown : undefined);
-							setDraft(null);
-						}}
-					>
-						Send now
-					</button>
-				) : null}
-				{onRemove && item.changeable !== false ? (
-					<button
-						type="button"
-						aria-label="Remove queued message"
-						title="Remove this message before it is delivered"
-						onClick={() => onRemove(item.id)}
-					>
-						<X size={14} strokeWidth={1.5} aria-hidden="true" />
-					</button>
-				) : null}
-			</p>
-		</div>
-	);
-});
+	return event ? <ChatEventLine event={event} /> : <SetupRequestRow />;
+}
 
 const TimelineRowView = memo(function TimelineRowView({
 	row,

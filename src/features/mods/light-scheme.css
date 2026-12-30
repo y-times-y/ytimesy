@@ -899,6 +899,14 @@ html[data-app-scheme="light"] .attachment-tile-remove:focus-visible { outline: 1
 html[data-app-scheme="light"] .session-message[data-role="user"] p.session-queued-note { color: rgba(0, 0, 0, 0.45); }
 html[data-app-scheme="light"] .session-queued-note button:hover { color: #141414; background: rgba(0, 0, 0, 0.08); }
 html[data-app-scheme="light"] .session-message[data-role="user"] textarea.session-queued-edit { background: #f3f3f3; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); color: #141414; }
+html[data-app-scheme="light"] .queued-tray { background: rgba(0, 0, 0, 0.035); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); }
+html[data-app-scheme="light"] .queued-tray ul { mask-image: linear-gradient(to bottom, transparent 1px, #ffffff 12px); }
+html[data-app-scheme="light"] .queued-tray-text { color: rgba(0, 0, 0, 0.7); }
+html[data-app-scheme="light"] .queued-tray .session-queued-note { color: rgba(0, 0, 0, 0.5); }
+html[data-app-scheme="light"] .queued-tray .session-queued-note button:hover { color: #141414; background: rgba(0, 0, 0, 0.08); }
+html[data-app-scheme="light"] .queued-tray .session-queued-note button.session-queued-send { background: rgba(0, 0, 0, 0.1); color: #141414; }
+html[data-app-scheme="light"] .queued-tray .session-queued-note button.session-queued-send:hover { background: rgba(0, 0, 0, 0.16); }
+html[data-app-scheme="light"] .queued-tray textarea.session-queued-edit { color: #141414; }
 html[data-app-scheme="light"] .session-message[data-role="assistant"] p { color: #141414; }
 html[data-app-scheme="light"] .session-working { color: rgba(0, 0, 0, 0.45); }
 html[data-app-scheme="light"] .session-shimmer { background-image: linear-gradient( 90deg, rgba(0, 0, 0, 0.38) 0%, rgba(0, 0, 0, 0.38) 42%, rgba(0, 0, 0, 0.95) 50%, rgba(0, 0, 0, 0.38) 58%, rgba(0, 0, 0, 0.38) 100% ); }
