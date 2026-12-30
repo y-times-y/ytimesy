@@ -1,4 +1,5 @@
 import { ec2WorkspaceUsers, userListed } from "#/domain/machine-provider";
+import { storageLevel } from "#/domain/storage-retention";
 import { LOAD_USER_PREFIX, TEST_ACCOUNT_ID } from "#/domain/test-account";
 import {
 	type HostScalingEnv,
@@ -15,7 +16,6 @@ import {
 	instanceRoleCredentials,
 } from "../../../../infra/workspace-host/scaler.mjs";
 import { database } from "../database";
-import { storageLevel } from "#/domain/storage-retention";
 import {
 	FLEET_OBSERVATION_FRESH_MS,
 	latestRunningObservation,
@@ -31,6 +31,7 @@ async function freestyleStorageFull() {
 			storageLevel(observed.fraction) === "full",
 	);
 }
+
 import { alertOwner } from "../owner-alerts";
 import { checkpointForScaleDown } from "./host-scaling-checkpoint";
 import { ec2PlacementContext } from "./placement-live";
@@ -198,6 +199,16 @@ async function recentEc2Placements(windowMs: number) {
 	return result.rows[0]?.n ?? 0;
 }
 
+/**
+ * The users whose chats count as an owner trial's activity. Not the test
+ * account: every deploy's check writes chats as it, which kept a metal host up
+ * all day for nobody (2026-12-29: 17 hours, its chats the only ones on EC2).
+ * With no host up they start on Freestyle, as people's do.
+ */
+export const OWNER_TRIAL_ACTIVE_SQL = `/* hostScaling.ownerActive */ select distinct user_id from agent_session
+		 where user_id <> '${TEST_ACCOUNT_ID}'
+		   and (turn_status='running' or updated_at > now() - make_interval(secs => $1))`;
+
 /** Whether a user named in YTIMESY_EC2_PREFER_USERS has a chat running or written to within the window. */
 async function ownerTrialActive(
 	env: Settings,
@@ -206,8 +217,7 @@ async function ownerTrialActive(
 	const named = ec2WorkspaceUsers(env.YTIMESY_EC2_PREFER_USERS);
 	if (named.size === 0) return false;
 	const result = await database().query<{ user_id: string }>(
-		`/* hostScaling.ownerActive */ select distinct user_id from agent_session
-		 where turn_status='running' or updated_at > now() - make_interval(secs => $1)`,
+		OWNER_TRIAL_ACTIVE_SQL,
 		[withinMs / 1000],
 	);
 	return result.rows.some((row) => userListed(named, row.user_id));
