@@ -132,7 +132,7 @@ export function createPermissionGuide(deps: GuideDeps) {
 export type PermissionGuide = ReturnType<typeof createPermissionGuide>;
 
 /** Prints the frame of System Settings' largest window; macOS tells window frames without any permission. */
-export const SETTINGS_WINDOW_SCRIPT = `ObjC.import("CoreGraphics");ObjC.import("Foundation");
+export const SETTINGS_WINDOW_SCRIPT = `ObjC.import("CoreGraphics");ObjC.import("AppKit");
 const all=ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1|16,0)))||[];
 const pids=ObjC.deepUnwrap($.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.systempreferences").valueForKey("processIdentifier"))||[];
 const own=all.filter(w=>w.kCGWindowLayer===0&&pids.includes(w.kCGWindowOwnerPID)).map(w=>w.kCGWindowBounds).sort((a,b)=>b.Width*b.Height-a.Width*a.Height);

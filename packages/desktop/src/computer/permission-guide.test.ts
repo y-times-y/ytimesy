@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
 import type { ComputerPermissions } from "../../../../src/domain/local-computer.ts";
 import type { PermissionPane } from "./controller.ts";
@@ -6,6 +7,7 @@ import {
 	createPermissionGuide,
 	guidePlace,
 	parseSettingsWindow,
+	SETTINGS_WINDOW_SCRIPT,
 } from "./permission-guide.ts";
 
 const SETTINGS: Box = { x: 300, y: 100, width: 760, height: 600 };
@@ -116,3 +118,15 @@ it("reads the window's frame, and nothing from anything else", () => {
 	for (const other of ["null", "", "{}", '{"X":0,"Y":0,"Width":9,"Height":9}'])
 		expect(parseSettingsWindow(other)).toBeNull();
 });
+
+it.runIf(process.platform === "darwin")(
+	"the script runs on macOS: a frame, or null while Settings is closed",
+	() => {
+		const printed = execFileSync(
+			"/usr/bin/osascript",
+			["-l", "JavaScript", "-e", SETTINGS_WINDOW_SCRIPT],
+			{ encoding: "utf8" },
+		).trim();
+		expect(printed === "null" || parseSettingsWindow(printed)).toBeTruthy();
+	},
+);
