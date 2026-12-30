@@ -317,6 +317,15 @@ def sidebar():
     back()
     see("What should we build?")
     gone("Needs you")
+    # A small move is not a swipe; the way back is as short as the way in.
+    adb("shell", "input", "swipe", "540", "1000", "640", "1000", "600")
+    time.sleep(0.7)
+    assert not any("Needs you" in t for t in texts()), "a small move opened the sidebar"
+    adb("shell", "input", "swipe", "400", "1000", "860", "1000", "200")
+    see("Needs you")
+    time.sleep(0.5)
+    adb("shell", "input", "swipe", "860", "1000", "400", "1000", "200")
+    gone("Needs you")
     open_sidebar()
     tap("Search")
     write("router")
