@@ -12,6 +12,7 @@ import {
 	type ListedContextWindow,
 	listedContextWindow,
 } from "./context-window-option";
+import { customEndpointProblem } from "./custom-model-endpoint";
 import { knownModelLimits } from "./model-context-windows";
 import type { XaiSubscriptionStatus } from "./xai-subscription";
 
@@ -77,6 +78,12 @@ export const modelConnectionInput = z
 		baseUrl: z.string().trim().max(2048).optional(),
 	})
 	.strict()
+	.superRefine((input, context) => {
+		if (MODEL_PROVIDERS[input.provider].baseUrl) return;
+		const problem = customEndpointProblem(input.baseUrl ?? "");
+		if (problem)
+			context.addIssue({ code: "custom", message: problem, path: ["baseUrl"] });
+	})
 	.transform((input) => ({
 		...input,
 		baseUrl: publicModelEndpoint(

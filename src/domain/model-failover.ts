@@ -351,7 +351,7 @@ export function failoverCandidates(input: {
 	/** Connections that cannot serve this turn at all (refused, out of credit). */
 	readonly excludedConnections?: readonly string[];
 	readonly sameModelOnly?: boolean;
-	/** Custom endpoints are unreachable from the Cloudflare executor. */
+	/** Whether a person's own endpoint may take over; the edge does not offer it. */
 	readonly allowCustom?: boolean;
 }): FailoverCandidate[] {
 	const originalKey = routeConnectionKey(input.original);

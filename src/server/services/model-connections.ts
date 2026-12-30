@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { streamText, tool } from "ai";
 import { Effect } from "effect";
 import { z } from "zod";
+import { apiModelFailureMessage } from "#/domain/api-turn-failure";
 import {
 	availableConnectionModels,
 	modelConnectionInput,
 	modelRouteId,
 	type PublicModelConnection,
 } from "#/domain/model-connection";
+import { ModelConnectionProblem } from "#/domain/model-connection-problem";
 import { connectedLanguageModel } from "#/server/adapters/api-model";
 import { browseModels } from "#/server/adapters/browse-models";
 import { discoverConnectionModels } from "#/server/adapters/model-catalog";
@@ -61,14 +63,22 @@ function withEveryConnectedModel(
 
 export function connectApiModels(userId: string, raw: unknown) {
 	return Effect.tryPromise(async () => {
-		const input = modelConnectionInput.parse(raw);
+		const parsed = modelConnectionInput.safeParse(raw);
+		if (!parsed.success) {
+			const issue = parsed.error.issues.find(
+				(row) => row.path[0] === "baseUrl",
+			);
+			throw issue ? new ModelConnectionProblem(issue.message) : parsed.error;
+		}
+		const input = parsed.data;
 		if (input.id && !(await loadModelConnection(userId, input.id)))
 			throw new Error("Connection not available.");
 		const id = input.id ?? randomUUID();
 		const transport = modelEndpointTransport(input.baseUrl);
 		try {
 			const models = await discoverConnectionModels(input, transport.fetch);
-			if (!models.length) throw new Error("This provider returned no models.");
+			if (!models.length)
+				throw new ModelConnectionProblem("This endpoint lists no models.");
 			await saveModelConnection(
 				userId,
 				{
@@ -149,7 +159,7 @@ export function verifyApiModel(
 		if (!connection?.models.some((model) => model.id === modelId))
 			throw new Error("Model not available.");
 		if (!(await claimModelProbe(userId, connectionId, connection.revision)))
-			throw new Error("Wait before retrying model verification.");
+			throw new ModelConnectionProblem("Wait 30 seconds, then test again.");
 		const transport = modelEndpointTransport(connection.baseUrl);
 		try {
 			const access = await connectionModelAccess(
@@ -180,7 +190,10 @@ export function verifyApiModel(
 			});
 			let valid = false;
 			for await (const event of result.fullStream) {
-				if (event.type === "error") throw new Error("Model stream failed.");
+				if (event.type === "error")
+					throw new ModelConnectionProblem(
+						apiModelFailureMessage(event.error) ?? "The model didn't answer.",
+					);
 				if (
 					event.type === "tool-call" &&
 					event.toolName === "connection_check" &&
@@ -189,7 +202,9 @@ export function verifyApiModel(
 					valid = true;
 			}
 			if (!valid)
-				throw new Error("Model did not return a valid streamed tool call.");
+				throw new ModelConnectionProblem(
+					"The model answered but can't use tools, which coding needs. Try another model.",
+				);
 			if (
 				!(await markModelVerified(
 					userId,

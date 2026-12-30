@@ -189,7 +189,7 @@ export async function planModelFailover(input: {
 	readonly reason: FailoverReason;
 	readonly evaluation: boolean;
 	readonly child: boolean;
-	/** Custom endpoints are unreachable from the Cloudflare executor. */
+	/** Whether a person's own endpoint may take over; the edge does not offer it. */
 	readonly allowCustom: boolean;
 }): Promise<FailoverPlan> {
 	const { turn } = input;

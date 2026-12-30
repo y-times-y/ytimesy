@@ -25,6 +25,7 @@ import {
 } from "./project-secret";
 import { redactSecrets } from "./redact-secrets";
 import { VerificationPolicyFailure } from "./task-integration-checks";
+import { MODEL_ENDPOINT_REFUSED } from "./turn-box-protocol";
 import {
 	Y_SQUARED_CLAUDE_RUNNER_REFUSAL,
 	Y_SQUARED_CLAUDE_RUNNER_UNREACHABLE,
@@ -597,7 +598,7 @@ export class SafeApiModelFailure extends Error {
 export class UnsupportedEdgeModelEndpoint extends Error {
 	constructor() {
 		super(
-			"Custom model endpoints are not supported by the Cloudflare executor. Select an official provider connection.",
+			"Cloud chats can't call this model endpoint's address. Change it in Settings > Agents, or pick another model.",
 		);
 		this.name = "UnsupportedEdgeModelEndpoint";
 	}
@@ -1086,6 +1087,8 @@ export function apiModelFailureMessage(error: unknown): string {
 			error.statusCode === 400 ||
 			error.statusCode === 413 ||
 			error.statusCode === 422;
+		if (error.statusCode === 403 && detail.includes(MODEL_ENDPOINT_REFUSED))
+			return new UnsupportedEdgeModelEndpoint().message;
 		if (error.statusCode === 403 && /18\+ age confirmation/i.test(detail))
 			return "OpenRouter requires a one-time 18+ age confirmation for this model. Open Meta in the model selector and choose Confirm 18+, complete it in OpenRouter, then retry. Your work is preserved. No fallback was used.";
 		if (error.statusCode === 400 && rejectsAssistantPrefill(detail))
