@@ -39,6 +39,8 @@ export type LocalServerModel = LocalPlanModel & {
 	readonly maxContext?: number;
 	/** Tokens it is loaded with now (LM Studio keeps the person's own setting). */
 	readonly loadedContext?: number;
+	/** LM Studio only: its roomiest loaded copy, or null when it has to be loaded. */
+	readonly copy?: string | null;
 };
 
 const record = (value: unknown): Row =>
@@ -64,7 +66,9 @@ async function read(login: LocalServerLogin, url: string, fetch: Fetch) {
 	if (!response.ok)
 		throw new LocalModelProblem(
 			response.status === 401 || response.status === 403
-				? "The server refused this key."
+				? login.key
+					? "The server refused this key."
+					: "This server needs a key."
 				: `The server answered with an error (HTTP ${response.status}).`,
 		);
 	return record(await response.json());
@@ -75,6 +79,8 @@ async function readModels(
 	login: LocalServerLogin,
 	fetch: Fetch,
 ): Promise<LocalServerModel[]> {
+	const lmStudioRows = async () =>
+		rows((await read(login, `${root(login.url)}/api/v1/models`, fetch)).models);
 	if (server === "ollama")
 		return rows(
 			(await read(login, `${root(login.url)}/api/tags`, fetch)).models,
@@ -92,25 +98,13 @@ async function readModels(
 					...(max ? { maxContext: max } : {}),
 				};
 			});
-	if (server === "lm-studio")
-		return rows(
-			(await read(login, `${root(login.url)}/api/v1/models`, fetch)).models,
-		)
-			.filter((row) => text(row.key) && (row.type ?? "llm") === "llm")
-			.map((row) => {
-				const can = record(row.capabilities);
-				const loaded = size(
-					record(rows(row.loaded_instances)[0]?.config).context_length,
-				);
-				const max = size(row.max_context_length);
-				return {
-					id: row.key as string,
-					label: text(row.display_name) ?? (row.key as string),
-					...(typeof can.vision === "boolean" ? { images: can.vision } : {}),
-					...(max ? { maxContext: max } : {}),
-					...(loaded ? { loadedContext: loaded } : {}),
-				};
-			});
+	if (server === "lm-studio") return lmStudioModels(await lmStudioRows());
+	// LM Studio can be named by its address too: with a key, another port, or on
+	// another computer. Its OpenAI list says neither a model's size nor its kind.
+	const named = (await lmStudioRows().catch(() => [])).filter(
+		(row) => text(row.key) && Array.isArray(row.loaded_instances),
+	);
+	if (named.length) return lmStudioModels(named);
 	return rows((await read(login, `${login.url}/models`, fetch)).data)
 		.filter((row) => text(row.id))
 		.map((row) => {
@@ -124,6 +118,33 @@ async function readModels(
 				id: row.id as string,
 				label: (row.id as string).split("/").at(-1) ?? (row.id as string),
 				...(loaded ? { loadedContext: loaded } : {}),
+			};
+		});
+}
+
+/**
+ * `trained_for_tool_use: false` does not leave a model out: LM Studio still
+ * runs it with tools, and Test says whether it uses them.
+ */
+function lmStudioModels(found: Row[]): LocalServerModel[] {
+	return found
+		.filter((row) => text(row.key) && (row.type ?? "llm") === "llm")
+		.map((row) => {
+			const can = record(row.capabilities);
+			const [roomiest] = rows(row.loaded_instances)
+				.map((copy) => ({
+					id: text(copy.id) ?? (row.key as string),
+					context: size(record(copy.config).context_length) ?? 0,
+				}))
+				.sort((a, b) => b.context - a.context);
+			const max = size(row.max_context_length);
+			return {
+				id: row.key as string,
+				label: text(row.display_name) ?? (row.key as string),
+				copy: roomiest?.id ?? null,
+				...(typeof can.vision === "boolean" ? { images: can.vision } : {}),
+				...(max ? { maxContext: max } : {}),
+				...(roomiest?.context ? { loadedContext: roomiest.context } : {}),
 			};
 		});
 }
@@ -192,29 +213,87 @@ export async function openLocalModel(input: {
 				? `${model.label} is loaded with only ${model.loadedContext.toLocaleString("en-US")} tokens of context. Load it with at least ${LOCAL_CONTEXT_TARGET.toLocaleString("en-US")}, then send again.`
 				: `${model.label} can hold only ${model.maxContext?.toLocaleString("en-US")} tokens, too few for coding. Pick another model.`,
 		);
-	if (input.server === "lm-studio" && !model.loadedContext) {
-		// Its default size is often too small, and a chat request cannot raise it.
-		const loaded = await fetch(`${root(input.login.url)}/api/v1/models/load`, {
+	const answer = { id: model.id, label: model.label, contextWindow };
+	if (input.server === "ollama")
+		return {
+			model: answer,
+			fetch: ollamaChatFetch({
+				contextWindow,
+				images: model.images !== false,
+				fetch,
+			}),
+		};
+	if (model.copy === undefined) return { model: answer, fetch };
+	const copy =
+		model.copy ?? (await loadOnce({ ...input, fetch, model, contextWindow }));
+	return { model: answer, fetch: chatWithCopy(copy, fetch) };
+}
+
+/** Loads under way, so chats that start together share one copy in memory. */
+const loading = new Map<string, Promise<string>>();
+
+/**
+ * Has LM Studio load the model with room for an agent, and returns the copy's
+ * id. Left to itself it loads at its default (8,192 tokens), a chat request
+ * cannot raise that, and every load request makes one more copy.
+ */
+function loadOnce(input: {
+	readonly server: LocalServer;
+	readonly login: LocalServerLogin;
+	readonly fetch: Fetch;
+	readonly model: LocalServerModel;
+	readonly contextWindow: number;
+}): Promise<string> {
+	const { login, fetch, model } = input;
+	const place = `${root(login.url)} ${model.id}`;
+	const load = async () => {
+		// A load that ended since the first look left its copy there.
+		const now = await readModels(input.server, login, fetch).catch(() => []);
+		const there = now.find((row) => row.id === model.id);
+		if (there?.copy && localModelContext(there)) return there.copy;
+		const loaded = await fetch(`${root(login.url)}/api/v1/models/load`, {
 			method: "POST",
-			headers: { "content-type": "application/json", ...auth(input.login) },
-			body: JSON.stringify({ model: model.id, context_length: contextWindow }),
+			headers: { "content-type": "application/json", ...auth(login) },
+			body: JSON.stringify({
+				model: model.id,
+				context_length: input.contextWindow,
+			}),
 			redirect: "error",
 		}).catch(() => null);
 		if (!loaded?.ok)
 			throw new LocalModelProblem(
 				`LM Studio could not load ${model.label}. It may need more memory.`,
 			);
-	}
-	return {
-		model: { id: model.id, label: model.label, contextWindow },
-		fetch:
-			input.server === "ollama"
-				? ollamaChatFetch({
-						contextWindow,
-						images: model.images !== false,
-						fetch,
-					})
-				: fetch,
+		const said = record(await loaded.json().catch(() => null));
+		return text(said.instance_id) ?? model.id;
+	};
+	const running =
+		loading.get(place) ?? load().finally(() => loading.delete(place));
+	loading.set(place, running);
+	return running;
+}
+
+/**
+ * Names the copy in every chat request: a model's name can reach any of its
+ * loaded copies, a small one too. Also asks for a streamed answer's token
+ * counts, which LM Studio leaves out otherwise.
+ */
+function chatWithCopy(copy: string, fetch: Fetch): Fetch {
+	return (input, init) => {
+		const url = String(input instanceof Request ? input.url : input);
+		if (!url.endsWith("/chat/completions") || typeof init?.body !== "string")
+			return fetch(input, init);
+		const body = record(JSON.parse(init.body));
+		return fetch(input, {
+			...init,
+			body: JSON.stringify({
+				...body,
+				model: copy,
+				...(body.stream === true
+					? { stream_options: { include_usage: true } }
+					: {}),
+			}),
+		});
 	};
 }
 
@@ -504,6 +583,7 @@ export async function testLocalModel(input: {
 		const body = record(await response.json().catch(() => null));
 		if (!response.ok)
 			return (
+				text(body.error) ??
 				text(record(body.error).message) ??
 				`The server answered with an error (HTTP ${response.status}).`
 			);

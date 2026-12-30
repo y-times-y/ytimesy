@@ -7,6 +7,7 @@ import {
 	localServerModels,
 	ollamaChatFetch,
 	openLocalModel,
+	testLocalModel,
 } from "./device-local-models";
 
 const URL_ = "http://127.0.0.1:11434/v1";
@@ -148,6 +149,204 @@ it("has LM Studio load a model with room for an agent", async () => {
 		path: "/api/v1/models/load",
 		body: { model: "m", context_length: 32_768 },
 	});
+});
+
+/** Rows as LM Studio answered them (llmster 0.1.6, 2026-12-29). */
+const lmModel = (loaded: [id: string, context: number][] = []) => ({
+	type: "llm",
+	key: "qwen3-1.7b",
+	display_name: "Qwen3 1.7B",
+	loaded_instances: loaded.map(([id, context_length]) => ({
+		id,
+		engine: "llama.cpp",
+		config: { context_length, parallel: 4 },
+	})),
+	max_context_length: 32_768,
+	capabilities: { vision: false, trained_for_tool_use: true },
+});
+const lmEmbedding = {
+	type: "embedding",
+	key: "text-embedding-nomic-embed-text-v1.5",
+	loaded_instances: [],
+	max_context_length: 2_048,
+};
+const listed = (...models: unknown[]) => ({ json: { models } });
+const lmLoaded = {
+	json: {
+		type: "llm",
+		instance_id: "qwen3-1.7b:2",
+		load_time_seconds: 7.114,
+		status: "loaded",
+	},
+};
+const lmOpen = (
+	fetch: typeof globalThis.fetch,
+	server: "lm-studio" | "local-server" = "lm-studio",
+) =>
+	openLocalModel({
+		server,
+		login: { url: URL_ },
+		modelId: "qwen3-1.7b",
+		fetch,
+	});
+const say = (fetch: typeof globalThis.fetch) =>
+	fetch(`${URL_}/chat/completions`, {
+		method: "POST",
+		body: JSON.stringify({ model: "qwen3-1.7b", messages: [] }),
+	});
+
+it("runs on LM Studio's roomiest loaded copy and names that copy in the chat", async () => {
+	const { fetch, asked } = server({
+		"/api/v1/models": listed(
+			lmModel([
+				["qwen3-1.7b", 4_096],
+				["qwen3-1.7b:2", 32_768],
+			]),
+		),
+		"/v1/chat/completions": { json: {} },
+	});
+	const opened = await lmOpen(fetch);
+	expect(opened.model.contextWindow).toBe(32_768);
+	await say(opened.fetch);
+	expect(asked.map(({ path }) => path)).toEqual([
+		"/api/v1/models",
+		"/v1/chat/completions",
+	]);
+	expect(asked.at(-1)?.body.model).toBe("qwen3-1.7b:2");
+});
+
+it("chats with the copy LM Studio just loaded", async () => {
+	const { fetch, asked } = server({
+		"/api/v1/models": listed(lmModel()),
+		"/api/v1/models/load": lmLoaded,
+		"/v1/chat/completions": { json: {} },
+	});
+	await say((await lmOpen(fetch)).fetch);
+	expect(asked.at(-1)?.body.model).toBe("qwen3-1.7b:2");
+});
+
+it("asks LM Studio to report the tokens of a streamed answer: it does not by itself", async () => {
+	const { fetch, asked } = server({
+		"/api/v1/models": listed(lmModel([["qwen3-1.7b", 32_768]])),
+		"/v1/chat/completions": { json: {} },
+	});
+	const opened = await lmOpen(fetch);
+	const send = (body: object) =>
+		opened.fetch(`${URL_}/chat/completions`, {
+			method: "POST",
+			body: JSON.stringify(body),
+		});
+	await send({ stream: true });
+	expect(asked.at(-1)?.body.stream_options).toEqual({ include_usage: true });
+	await send({});
+	expect(asked.at(-1)?.body).toEqual({ model: "qwen3-1.7b" });
+});
+
+it("loads a model once when two chats start on it together", async () => {
+	let loads = 0;
+	const fetch = (async (input: unknown) => {
+		if (String(input).endsWith("/load")) {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			loads++;
+			return Response.json(lmLoaded.json);
+		}
+		return Response.json({
+			models: [lmModel(loads ? [["qwen3-1.7b:2", 32_768]] : [])],
+		});
+	}) as typeof globalThis.fetch;
+	await Promise.all([lmOpen(fetch), lmOpen(fetch)]);
+	await lmOpen(fetch);
+	expect(loads).toBe(1);
+});
+
+it("treats an LM Studio named by its address as LM Studio", async () => {
+	const answers = () => ({
+		"/api/v1/models": listed(lmModel(), lmEmbedding),
+		"/api/v1/models/load": lmLoaded,
+		"/v1/models": {
+			json: { data: [{ id: "qwen3-1.7b" }, { id: lmEmbedding.key }] },
+		},
+	});
+	expect(
+		await localServerModels(
+			"local-server",
+			{ url: URL_ },
+			server(answers()).fetch,
+		),
+	).toEqual([{ id: "qwen3-1.7b", label: "Qwen3 1.7B", contextWindow: 32_768 }]);
+	const { fetch, asked } = server(answers());
+	await lmOpen(fetch, "local-server");
+	expect(asked.at(-1)).toEqual({
+		path: "/api/v1/models/load",
+		body: { model: "qwen3-1.7b", context_length: 32_768 },
+	});
+});
+
+it("still lists what any other named server serves", async () => {
+	const { fetch } = server({
+		"/v1/models": { json: { data: [{ id: "org/m", max_model_len: 40_000 }] } },
+	});
+	expect(await localServerModels("local-server", { url: URL_ }, fetch)).toEqual(
+		[{ id: "org/m", label: "m", contextWindow: 40_000 }],
+	);
+});
+
+it("keeps a model LM Studio does not call trained for tools: Test says whether it works", async () => {
+	const row = {
+		...lmModel([["qwen3-1.7b", 32_768]]),
+		capabilities: { vision: false, trained_for_tool_use: false },
+	};
+	const { fetch } = server({
+		"/api/v1/models": listed(row),
+		"/v1/chat/completions": {
+			json: {
+				choices: [{ message: { content: "echo ok", tool_calls: [] } }],
+			},
+		},
+	});
+	const login = { url: URL_ };
+	expect(await localServerModels("lm-studio", login, fetch)).toHaveLength(1);
+	expect(
+		await testLocalModel({
+			server: "lm-studio",
+			login,
+			modelId: "qwen3-1.7b",
+			fetch,
+		}),
+	).toContain("didn't use the tool");
+});
+
+it("passes on LM Studio's own words, which it sends as plain text", async () => {
+	const { fetch } = server({
+		"/api/v1/models": listed(lmModel([["qwen3-1.7b", 32_768]])),
+		"/v1/chat/completions": {
+			status: 400,
+			json: { error: "The model has crashed." },
+		},
+	});
+	expect(
+		await testLocalModel({
+			server: "lm-studio",
+			login: { url: URL_ },
+			modelId: "qwen3-1.7b",
+			fetch,
+		}),
+	).toBe("The model has crashed.");
+});
+
+it("tells a missing key from a wrong one", async () => {
+	const { fetch } = server({
+		"/api/v1/models": { status: 401, json: {} },
+		"/v1/models": { status: 401, json: {} },
+	});
+	for (const kind of ["lm-studio", "local-server"] as const) {
+		await expect(localServerModels(kind, { url: URL_ }, fetch)).rejects.toThrow(
+			"This server needs a key.",
+		);
+		await expect(
+			localServerModels(kind, { url: URL_, key: "wrong" }, fetch),
+		).rejects.toThrow("The server refused this key.");
+	}
 });
 
 it("runs a tool and an answer through Ollama's own API with the context set", async () => {
