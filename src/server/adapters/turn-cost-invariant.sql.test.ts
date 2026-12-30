@@ -1,9 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import type { ModelMessage } from "ai";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { SessionItem } from "#/domain/session-item";
+import {
+	migratedDatabase,
+	seedProject,
+	seedUsers,
+} from "../../../tests/support/migrated-database";
 
 /**
  * THE INVARIANT for a turn's own writes (docs/transcript-storage.md): the bytes
@@ -67,33 +71,17 @@ beforeAll(async () => {
 	vi.spyOn(console, "info").mockImplementation(() => {});
 	vi.spyOn(console, "warn").mockImplementation(() => {});
 	vi.stubEnv("YTIMESY_MODEL_EXECUTION_TARGET", "durable-object");
-	db = new PGlite();
-	await db.exec(
-		"create role anon; create role authenticated; create role service_role;",
-	);
-	const directory = "supabase/migrations";
-	for (const file of readdirSync(directory)
-		.filter((name) => /^\d{14}_.+\.sql$/.test(name))
-		.sort())
-		await db.exec(readFileSync(`${directory}/${file}`, "utf8"));
+	// Whole-page images depend on which pages a random id lands on, not on what
+	// a turn writes: without them the measurement is the writes themselves.
+	db = await migratedDatabase({ postgresqlconf: ["full_page_writes=off"] });
 	holder.query.mockImplementation(run);
 	holder.connect.mockImplementation(async () => ({
 		query: (sql: string, values?: unknown[]) =>
 			values ? run(sql, values) : db.exec(sql),
 		release: () => {},
 	}));
-	await db.query(
-		`insert into auth_user(id,name,email,"emailVerified") values($1,$1,$1||'@invariant.invalid',true)`,
-		[user],
-	);
-	await db.query(
-		"insert into project(id,user_id,repository_id,installation_id,full_name,branch) values($1,$2,1,1,'invariant/repo','main')",
-		[project, user],
-	);
-	await db.query(
-		"insert into workspace(id,user_id,project_id,status) values($1,$2,$3,'ready')",
-		[workspace, user, project],
-	);
+	await seedUsers(db, user);
+	await seedProject(db, user, { id: project, workspaceId: workspace });
 	await db.query(
 		"insert into model_connection(id,user_id,provider,label,base_url,sealed_credential,revision) values($1,$2,'openai','x','https://api.invalid/v1','sealed',$3)",
 		[connection, user, revision],
@@ -185,11 +173,10 @@ const rowIds = async (id: string) =>
 	).rows.map((row) => row.item_id);
 const bytes = (values: number[]) => values.map(Math.round);
 const independent = (values: number[]) => {
-	// A 10,000x longer chat costs no more than ~2x (a checkpoint before each
-	// measurement makes every touched page a full-page image, and a deeper
-	// index touches more pages) plus a few KB; the legacy writes were x1,000.
-	expect(values[2]).toBeLessThan(values[0] * 2 + 8_000);
-	for (const value of values) expect(value).toBeLessThan(131_072);
+	// A 10,000x longer chat costs about the same: no more than 2x plus a little
+	// for a deeper index; the legacy writes were x1,000.
+	expect(values[2]).toBeLessThan(values[0] * 2 + 2_000);
+	for (const value of values) expect(value).toBeLessThan(16_384);
 };
 
 it("enqueue, recovery point, progress, checkpoint and finalize write O(the turn's data) on chats of 10, 1,000 and 100,000 items", async () => {

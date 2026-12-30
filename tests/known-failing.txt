@@ -5,8 +5,6 @@
 # Added 2026-12-11 (failing on main when CI was switched on, not looked into yet):
 #   packages/desktop/src/local/agent-sessions.test.ts, src/local-sessions/import-items.test.ts:
 #     the Cursor fixture sessions are not found on Linux (they pass on macOS).
-#   src/server/adapters/turn-cost-invariant.sql.test.ts: a migration runs
-#     DROP INDEX CONCURRENTLY inside the test's transaction.
 packages/desktop/src/local/agent-sessions.test.ts > listing the sessions on this computer finds a session for every supported agent, with the fields the list shows
 packages/desktop/src/local/agent-sessions.test.ts > listing the sessions on this computer shows folders under the home as ~/ and gives the page only opaque ids
 packages/ytimesy-cli/src/repo-snapshot.test.ts > snapshotRepository commits staged, unstaged, deleted and allowed untracked files without touching the checkout
@@ -14,22 +12,7 @@ src/domain/subagent-reader.test.ts > reader Linux user runs a command as the rea
 src/features/landing/preview/preview-drift.test.tsx > the generated preview is what the product's components render today
 src/local-sessions/import-items.test.ts > every agent's session becomes the cards the timeline renders cursor-agent: marked as imported, user message first, a command card, nothing left running
 src/local-sessions/import-items.test.ts > every agent's session becomes the cards the timeline renders cursor: marked as imported, user message first, a command card, nothing left running
-src/server/adapters/agent-session-egress.test.ts > regression guard: hot-path functions do not select the transcript column
-src/server/adapters/agent-session-egress.test.ts > regression guard: hot-path reads never return a chat's `items`
-src/server/adapters/agent-session-items.test.ts > lists chats and a parent's child without their transcripts
-src/server/adapters/agent-session-pages.test.ts > lists each chat with what it waits on, not its items
-src/server/adapters/held-for-setup.test.ts > keeps a held message in its chat, listed in the sidebar as waiting for setup
-src/server/adapters/held-for-setup.test.ts > no turn end, Send or step takes a held message; the ready environment releases it once
-src/server/adapters/turn-cost-invariant.sql.test.ts
-src/server/jobs/api-turn-y-squared-matrix.test.ts > Y² on the Claude Code route starts Claude with no workspace, no machines and Y²'s prompt and tools
 src/server/services/command-output-artifacts.test.ts > waits without model polling and retrieves complete background output beyond the initial page
 src/server/services/lean-helpers.test.ts > conversation history files writes them to ~/.ytimesy/history/ and cites that path in the compacted summary
 src/server/services/lean-tools.test.ts > files go through one reader, writer and edit engine Glob and Grep search with ripgrep
-src/server/sockets/desktop-session.test.ts > tells the viewer the desktop is still starting instead of the runtime's abort text
-tests/claude-code-send.test.ts > lists Claude Code beside API keys only when switched on and connected
-tests/model-conversation-turn-loop.test.ts > renews the lease and chat coordination before resuming
-tests/model-conversation-turn-loop.test.ts > resumes a step whose previous attempt was interrupted, then gives up after repeated interruptions
-tests/model-conversation-turn-loop.test.ts > serves cached history and reloads after cache failure (active view: false)
-tests/project-environment.test.ts > does not touch a VM for an unchanged environment and records preflight failures
 tests/rigkit-engine.test.ts > executes the pinned Rigkit engine under Bun and reuses task outputs
-tests/y-squared-crew-wake.test.ts > admits the turn a crew wake queues in the same alarm

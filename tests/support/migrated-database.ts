@@ -7,11 +7,18 @@ import { applyAllMigrations } from "./apply-migrations";
  * fall behind the product's. It takes seconds: build it once per file, in
  * beforeAll with MIGRATED_DATABASE_TIMEOUT.
  */
-export async function migratedDatabase(range?: { before: string }) {
-	const db = new PGlite();
+export async function migratedDatabase({
+	before,
+	postgresqlconf,
+}: {
+	/** Stop before this migration's timestamp. */
+	before?: string;
+	postgresqlconf?: string[];
+} = {}) {
+	const db = new PGlite({ postgresqlconf });
 	for (const role of ["anon", "authenticated", "service_role"])
 		await db.exec(`create role ${role} nologin`);
-	await applyAllMigrations(db, range);
+	await applyAllMigrations(db, { before });
 	return db;
 }
 
