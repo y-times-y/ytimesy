@@ -63,6 +63,7 @@ describe("recorder", () => {
 
 const calm: RunFacts = {
 	writeP95Worst: { kind: "checkpoint", ms: 80 },
+	finalizeP95Ms: 90,
 	connectionWaitMaxMs: 40,
 	cpuShareMean: 0.4,
 	memoryShareMax: 0.6,
@@ -83,9 +84,10 @@ describe("thresholds", () => {
 			evaluate({ ...calm, ...facts }, DEFAULT_THRESHOLDS)
 				.filter((check) => !check.pass)
 				.map((check) => check.name);
-		expect(failing({ writeP95Worst: { kind: "finalize", ms: 200 } })).toEqual([
+		expect(failing({ writeP95Worst: { kind: "progress", ms: 200 } })).toEqual([
 			"write p95",
 		]);
+		expect(failing({ finalizeP95Ms: 300 })).toEqual(["last write p95"]);
 		expect(failing({ connectionWaitMaxMs: 1_000 })).toEqual([
 			"connection wait",
 		]);

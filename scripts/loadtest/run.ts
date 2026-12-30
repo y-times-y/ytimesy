@@ -355,11 +355,15 @@ export async function runCell(
 		.filter((kind) => WRITE_KINDS.has(kind))
 		.map((kind) => ({ kind, ...ops.summary(kind) }))
 		.filter((entry) => entry.count > 0);
-	const worst = writeSummaries.reduce<{ kind: string; ms: number } | null>(
-		(best, entry) =>
-			!best || entry.p95 > best.ms ? { kind: entry.kind, ms: entry.p95 } : best,
-		null,
-	);
+	const worst = writeSummaries
+		.filter((entry) => entry.kind !== "finalize")
+		.reduce<{ kind: string; ms: number } | null>(
+			(best, entry) =>
+				!best || entry.p95 > best.ms
+					? { kind: entry.kind, ms: entry.p95 }
+					: best,
+			null,
+		);
 	const waits = statements.values("wait");
 	const loadAvg = cpuUsed.user / 1000 + cpuUsed.system / 1000;
 	const generatorShare = loadAvg / (elapsedSeconds * 1000);
@@ -369,6 +373,8 @@ export async function runCell(
 		.reduce((sum, kind) => sum + ops.summary(kind).errors, 0);
 	const facts: RunFacts = {
 		writeP95Worst: worst,
+		finalizeP95Ms:
+			writeSummaries.find((entry) => entry.kind === "finalize")?.p95 ?? null,
 		connectionWaitMaxMs: waits.length ? largest(waits) : 0,
 		cpuShareMean: mean(cpuSamples),
 		memoryShareMax: memorySamples.length ? largest(memorySamples) : 0,
