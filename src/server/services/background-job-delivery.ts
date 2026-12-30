@@ -92,6 +92,7 @@ import {
 import {
 	CHECKPOINT_MAX_ACTIVE_RUNS,
 	captureSessionCheckpoint,
+	checkpointOrder,
 	pausingAgainAfterCapture,
 	runSessionCheckpoints,
 	runSessionCheckpointWaves,
@@ -111,7 +112,7 @@ import type { WorkspaceMachines } from "./workspace-machines";
 async function captureCheckpoints(
 	machines: WorkspaceMachines,
 	sessions: readonly { user_id: string; id: string }[],
-	/** The eviction pass: waves up to the fleet-wide cap, not the backstop's 2 per tick. */
+	/** The eviction pass: waves up to the fleet-wide cap, not the backstop's starts per tick. */
 	waves = false,
 ) {
 	const inWorker = process.env.YTIMESY_CHECKPOINT_IN_WORKER !== "false";
@@ -209,7 +210,7 @@ export async function deliverBackgroundJob(
 					if (checkpointStorageConfigured())
 						await captureCheckpoints(
 							machines,
-							await sessionsAwaitingCheckpoint(),
+							checkpointOrder(await sessionsAwaitingCheckpoint()),
 						);
 					break;
 				case "refresh":

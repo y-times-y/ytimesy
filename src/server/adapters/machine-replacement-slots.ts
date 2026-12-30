@@ -1,7 +1,7 @@
 import { database } from "./database";
 
 /** Replacement machines made at once, across all isolates. */
-export const MAX_CONCURRENT_REPLACEMENTS = 2;
+export const MAX_CONCURRENT_REPLACEMENTS = 6;
 const SLOT_SECONDS = 180;
 
 /**
