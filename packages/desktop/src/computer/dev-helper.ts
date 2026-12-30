@@ -4,6 +4,7 @@
  * two apps, so a journey can turn computer use on and watch the agent use it on
  * any system. Nothing on the computer is looked at or driven.
  */
+import { readFileSync } from "node:fs";
 import type { StartedHelper } from "./launchd.ts";
 import type { LineTransport } from "./mcp-client.ts";
 
@@ -16,6 +17,22 @@ export const DEV_HELPER_APPS = [
 	},
 	{ displayName: "Notes", id: "com.apple.Notes", isRunning: true, pid: 102 },
 ] as const;
+
+/** What "macOS" allows: everything, or what the journey's file says now (YTIMESY_DEV_COMPUTER_ALLOWED). */
+function devPermissions() {
+	const file = process.env.YTIMESY_DEV_COMPUTER_ALLOWED;
+	if (!file) return { accessibility: true, screen_recording: true };
+	let allowed = "";
+	try {
+		allowed = readFileSync(file, "utf8");
+	} catch {
+		// Nothing allowed yet.
+	}
+	return {
+		accessibility: allowed.includes("accessibility"),
+		screen_recording: allowed.includes("screen"),
+	};
+}
 
 export async function startDevHelper(): Promise<StartedHelper> {
 	let onLine: (line: string) => void = () => undefined;
@@ -33,10 +50,7 @@ export async function startDevHelper(): Promise<StartedHelper> {
 				tool === "permissions"
 					? {
 							content: [],
-							structuredContent: {
-								accessibility: true,
-								screen_recording: true,
-							},
+							structuredContent: devPermissions(),
 						}
 					: tool === "list_apps"
 						? {

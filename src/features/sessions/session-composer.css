@@ -2583,6 +2583,52 @@ code.session-tool-target {
 .plan-proposal-approve:hover:not(:disabled) {
 	background: #ffffff;
 }
+/* What macOS still has to allow, in the computer use card. */
+.computer-permissions {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 0 14px 8px;
+	list-style: none;
+}
+.computer-permissions li {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-height: 48px;
+	border-top: 1px solid #ffffff14;
+}
+.computer-permissions li > span:first-child {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+.computer-permissions strong {
+	font-size: 13px;
+	line-height: 18px;
+	font-weight: 500;
+}
+.computer-permissions small {
+	color: #888;
+	font-size: 12px;
+}
+.computer-permissions button {
+	flex: none;
+	height: 28px;
+	padding: 0 12px;
+	border-radius: 8px;
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+}
+.computer-permission-allowed {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: #4ade80;
+	font-size: 12px;
+}
 /* app_customize's card: one line; Undo and Keep only in the desktop app. */
 .app-change-card p {
 	display: flex;

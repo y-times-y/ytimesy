@@ -133,6 +133,7 @@ import {
 	withLiveFolders,
 } from "#/domain/local-capabilities";
 import { isLocalProjectId } from "#/domain/local-chat-reads";
+import { COMPUTER_USE_ON_TEXT } from "#/domain/local-computer";
 import { localConnection } from "#/domain/local-connection";
 import { localOnlyActive } from "#/domain/local-first-active";
 import { newChatFolderProject } from "#/domain/local-projects";
@@ -3039,6 +3040,7 @@ export function SessionLauncher({
 					helperLines={helperLines}
 					memoryActions={memoryActions}
 					onContinue={() => sendText("Continue where you left off.")}
+					onComputerReady={() => sendText(COMPUTER_USE_ON_TEXT)}
 					items={timelineItems}
 					turnStatus={turnStatus}
 					connection={localConnection(localChats, modelPlaces.chatIsLocal)}

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
@@ -80,7 +80,8 @@ test("Claude Code: with computer use off the agent asks for it, the card turns i
 			await app.addProjectFromFolder();
 			const wrong: string[] = [];
 			const ask = "Reopen the Effects panel in Premiere and screenshot it";
-			const second = "Computer use is on now, go on";
+			// What the card sends by itself (COMPUTER_USE_ON_TEXT).
+			const second = "Computer use is on. Carry on.";
 			app.model.script = (request) => {
 				if (request.lastUser.includes(second)) {
 					if (request.toolsSince === 0)
@@ -124,11 +125,36 @@ test("Claude Code: with computer use off the agent asks for it, the card turns i
 				async () => /On/.test((await cardState(app)).status),
 				"the card to say it is on",
 			).catch((error: Error) => wrong.push(error.message));
-			const after = await cardState(app);
-			if (after.button) wrong.push("the button stays after computer use is on");
 
-			// The next message has the desktop: the agent reads the app.
-			await app.send(second);
+			// macOS has allowed nothing yet: each permission has its own Allow,
+			// and the agent does not go on before both are there.
+			const rows = () =>
+				app.c.eval<string[]>(
+					`[...document.querySelectorAll('${CARD} [data-permission]')].map(e => e.dataset.permission + ': ' + (e.querySelector('button')?.textContent ?? e.lastElementChild.textContent).trim())`,
+					false,
+				);
+			const allow = async (what: string) => {
+				writeFileSync(join(app.dir, "computer-allowed"), what);
+				await app.c.eval("window.dispatchEvent(new Event('focus'))", false);
+			};
+			await waitUntil(
+				async () =>
+					(await rows()).join() === "accessibility: Allow,screen: Allow",
+				"both permissions to allow",
+			);
+			await app.shot("computer-use-permissions");
+			await allow("accessibility");
+			await waitUntil(
+				async () =>
+					(await rows()).join() === "accessibility: Allowed,screen: Allow",
+				"the first one allowed",
+			);
+			if (app.model.requestsFor(second).length)
+				wrong.push("the agent went on before macOS allowed the screen");
+			app.model.sent.add(second);
+			await allow("accessibility screen");
+
+			// It goes on by itself, with the desktop: the agent reads the app.
 			await app.waitForReply(chatId, second, 90_000);
 			const result = app.model.requestsFor(second).at(-1)?.lastToolResult ?? "";
 			if (!/Effects panel/.test(result))
@@ -144,7 +170,10 @@ test("Claude Code: with computer use off the agent asks for it, the card turns i
 		{
 			repos: ["video-app"],
 			claudeCode: true,
-			env: computerEnv("once"),
+			env: (dir) => ({
+				...computerEnv("once")(dir),
+				YTIMESY_DEV_COMPUTER_ALLOWED: join(dir, "computer-allowed"),
+			}),
 		},
 	));
 
