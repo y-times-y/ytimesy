@@ -107,7 +107,7 @@ export function ComputerUseRequestCard({
 		>
 			<header className="plan-proposal-header">
 				<Monitor size={14} aria-hidden="true" />
-				<strong>Turn on computer use?</strong>
+				<strong>{on ? "Computer use" : "Turn on computer use?"}</strong>
 				<span className="plan-proposal-status">
 					{on ? (
 						<>
@@ -115,7 +115,7 @@ export function ComputerUseRequestCard({
 							{ready && onReady
 								? "On"
 								: missing
-									? "On. macOS asks for permission"
+									? "On. Allow both to continue"
 									: "On. Reply to continue."}
 						</>
 					) : offered ? (

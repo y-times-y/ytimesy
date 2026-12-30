@@ -2605,6 +2605,8 @@ code.session-tool-target {
 	min-width: 0;
 }
 .computer-permissions strong {
+	font-size: 13px;
+	line-height: 18px;
 	font-weight: 500;
 }
 .computer-permissions small {
