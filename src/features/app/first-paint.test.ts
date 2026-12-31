@@ -402,11 +402,24 @@ describe("composer draft script", () => {
 		style: Record<string, string> = {};
 		dataset: Record<string, string> = { draftKey: "chat-1" };
 		listeners: Record<string, () => void> = {};
+		caret: number[] = [];
+		focused: unknown;
 		addEventListener(type: string, listener: () => void) {
 			this.listeners[type] = listener;
 		}
+		focus(options: unknown) {
+			this.focused = options;
+		}
+		setSelectionRange(...range: number[]) {
+			this.caret = range;
+		}
 	}
-	function run(stored: string | null, typed = "") {
+	const body = {};
+	function run(
+		stored: string | null,
+		typed = "",
+		page: { phone?: boolean; activeElement?: unknown } = {},
+	) {
 		const input = new FakeTextarea();
 		input.value = typed;
 		runInNewContext(COMPOSER_DRAFT_SCRIPT, {
@@ -415,8 +428,13 @@ describe("composer draft script", () => {
 					getItem: (key: string) =>
 						key === COMPOSER_DRAFTS_KEY ? stored : null,
 				},
+				matchMedia: () => ({ matches: !page.phone }),
 			},
-			document: { currentScript: { previousElementSibling: input } },
+			document: {
+				currentScript: { previousElementSibling: input },
+				body,
+				activeElement: page.activeElement ?? body,
+			},
 			HTMLTextAreaElement: FakeTextarea,
 			Date,
 		});
@@ -436,6 +454,14 @@ describe("composer draft script", () => {
 		expect(input.style.height).toBe("80px");
 		expect(input.dataset.expanded).toBe("true");
 		expect(input.dataset.hasText).toBe("");
+	});
+
+	it("puts the cursor after the draft on a computer, not on a phone or over another focus", () => {
+		const input = run(saved);
+		expect(input.focused).toEqual({ preventScroll: true });
+		expect(input.caret).toEqual([17, 17]);
+		expect(run(saved, "", { phone: true }).focused).toBeUndefined();
+		expect(run(saved, "", { activeElement: {} }).focused).toBeUndefined();
 	});
 
 	it("marks the textarea while it holds text, as typed before hydration", () => {
