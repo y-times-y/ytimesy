@@ -408,6 +408,8 @@ if (
 		later: () => ipcRenderer.send(CHANNELS.updateLater),
 		installWhenIdle: () => ipcRenderer.send(CHANNELS.updateInstallWhenIdle),
 		cancelWait: () => ipcRenderer.send(CHANNELS.updateCancelWait),
+		setChannel: (channel) =>
+			ipcRenderer.invoke(CHANNELS.updateSetChannel, channel),
 	};
 	const mods: NonNullable<DesktopBridge["mods"]> = {
 		read: () => ipcRenderer.invoke(CHANNELS.modsRead),

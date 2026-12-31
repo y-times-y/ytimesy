@@ -1,19 +1,15 @@
 import { useEffect, useState } from "react";
 import { type DesktopAbout, desktopBridge } from "#/domain/desktop-bridge";
 import { type AppUpdateView, updateStatusLine } from "#/domain/desktop-update";
-import { desktopChannelName } from "#/domain/desktop-version";
+import { desktopVersionLine } from "#/domain/desktop-version";
 import { startDesktopUpdate } from "#/features/workspace/desktop-updating";
-
-/** `0.2.0-beta.1 (early access, a1b2c3d)`: the version, channel and build, as copied. */
-export function aboutLine(about: DesktopAbout): string {
-	return `${about.version} (${desktopChannelName(about.channel)}, ${about.commit})`;
-}
+import { SettingsSwitch } from "#/features/workspace/settings-switch";
 
 /**
  * Settings › This computer › App updates: the app's version, channel and
  * build (copyable), what the last check found ("You're up to date",
  * "Downloading update", "Update ready", "Update failed. Try again") and a
- * manual "Check for updates". Updates check by themselves; this is the only
+ * manual "Check for updates", then the Early access switch. Updates check by themselves; this is the only
  * place a failure is shown. Where the app does not update itself (an
  * unpackaged run) only the version row shows ("About"); nothing in an older
  * app. Lazy: loaded only inside the desktop app.
@@ -39,22 +35,28 @@ export default function AppUpdatesSection() {
 		void updates.state().then((state) => {
 			if (live) setUpdate(state);
 		});
-		const off = updates.onState((state) => setUpdate(state));
+		const off = updates.onState((state) => {
+			setUpdate(state);
+			// The channel can also change in the menu (Help > Updates).
+			void bridge?.about?.().then((value) => {
+				if (live) setAbout(value);
+			});
+		});
 		return () => {
 			live = false;
 			off();
 		};
-	}, [updates]);
+	}, [updates, bridge]);
 	if (!bridge) return null;
 	const live = updates && update && update.kind !== "off" ? update : null;
 	// Where the app does not update itself the version still shows.
 	if (!live && !about) return null;
-	const line = about ? aboutLine(about) : bridge.appVersion;
+	const line = about ? desktopVersionLine(about) : bridge.appVersion;
 	const busy =
 		live?.kind === "checking" ||
 		live?.kind === "downloading" ||
 		live?.kind === "installing";
-	const status = live ? updateStatusLine(live) : null;
+	const status = live ? updateStatusLine(live, about?.channel ?? null) : null;
 	return (
 		<section className="settings-section" data-kind="app-updates">
 			<header className="settings-section-head">
@@ -137,6 +139,30 @@ export default function AppUpdatesSection() {
 						)}
 					</div>
 				</li>
+				{live && about && updates?.setChannel ? (
+					<li className="settings-row" aria-label="Early access">
+						<div className="settings-row-main">
+							<div className="settings-row-text">
+								<span className="settings-row-title">Early access</span>
+								<span className="settings-row-meta">
+									Get new versions first
+								</span>
+							</div>
+						</div>
+						<div className="settings-row-actions">
+							<SettingsSwitch
+								aria-label="Early access"
+								checked={about.channel === "beta"}
+								disabled={live.kind === "installing"}
+								onCheckedChange={(on) => {
+									const channel = on ? "beta" : "stable";
+									setAbout({ ...about, channel });
+									void updates.setChannel?.(channel).then(setAbout);
+								}}
+							/>
+						</div>
+					</li>
+				) : null}
 			</ul>
 		</section>
 	);

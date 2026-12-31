@@ -5,7 +5,11 @@
  * Shown in the app menu's About panel, in Settings and in diagnostics.
  */
 
-import { desktopChannelName } from "../../../src/domain/desktop-version.ts";
+import {
+	desktopChannelName,
+	desktopVersionLine,
+	shownDesktopVersion,
+} from "../../../src/domain/desktop-version.ts";
 
 declare const __YTIMESY_COMMIT__: string | undefined;
 
@@ -23,18 +27,19 @@ export type AppVersionInfo = {
 	readonly signed: boolean | null;
 };
 
-/** The copyable line: `0.2.0-beta.1 (early access, a1b2c3d)`. */
-export function versionLine(info: AppVersionInfo): string {
-	return `${info.version} (${desktopChannelName(info.channel)}, ${info.commit})`;
-}
+/** The copyable line (desktopVersionLine). */
+export const versionLine: (info: AppVersionInfo) => string = desktopVersionLine;
 
 /** The options of Electron's About panel (the macOS app menu's "About ytimesy"). */
 export function aboutPanelOptions(info: AppVersionInfo) {
 	return {
 		applicationName: "ytimesy",
-		applicationVersion: info.version,
+		applicationVersion: shownDesktopVersion(info.version, info.channel),
 		// Shown after the version in parentheses on macOS: the build.
-		version: `${desktopChannelName(info.channel)} ${info.commit}`,
+		version:
+			info.channel === "stable"
+				? info.commit
+				: `${desktopChannelName(info.channel)} ${info.commit}`,
 		copyright: "ytimesy",
 	};
 }

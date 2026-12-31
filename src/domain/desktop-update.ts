@@ -7,6 +7,8 @@
  * full-window "Updating…" from the click until the app quits.
  */
 
+import { shownDesktopVersion } from "./desktop-version";
+
 /** The updater's state as the page sees it (`off`: unpackaged or updates disabled). */
 export type AppUpdateView =
 	| { readonly kind: "off" }
@@ -78,6 +80,16 @@ export type UpdatePrompt = {
 export const MANUAL_UPDATE_NOTE =
 	"Updates need a signed build; download the new version from the website.";
 
+/** The same state with its version as this person reads it (shownDesktopVersion). */
+function withShownVersion<T extends AppUpdateView | null>(
+	update: T,
+	channel: "stable" | "beta" | null,
+): T {
+	return update && "version" in update
+		? { ...update, version: shownDesktopVersion(update.version, channel) }
+		: update;
+}
+
 /**
  * The single prompt, or null. `asking`: the person pressed Restart to update while
  * a local chat runs, so the question about waiting is on screen.
@@ -85,8 +97,11 @@ export const MANUAL_UPDATE_NOTE =
 export function updatePrompt(input: {
 	readonly update: AppUpdateView | null;
 	readonly asking: boolean;
+	/** The channel this app follows; null while it has not said. */
+	readonly channel?: "stable" | "beta" | null;
 }): UpdatePrompt | null {
-	const { update, asking } = input;
+	const { update: raw, asking } = input;
+	const update = withShownVersion(raw, input.channel ?? null);
 	if (update?.kind === "required") return requiredPrompt(update);
 	if (update?.kind === "manual") {
 		if (update.snoozed) return null;
@@ -165,7 +180,11 @@ function requiredPrompt(
 }
 
 /** The one line Settings shows next to "Check for updates"; null says nothing. */
-export function updateStatusLine(update: AppUpdateView | null) {
+export function updateStatusLine(
+	raw: AppUpdateView | null,
+	channel: "stable" | "beta" | null = null,
+) {
+	const update = withShownVersion(raw, channel);
 	switch (update?.kind) {
 		case "current":
 			return "You're up to date";

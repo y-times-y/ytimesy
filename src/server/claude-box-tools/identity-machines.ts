@@ -111,6 +111,7 @@ export function identityWorkspaceMachines(input: {
 		stdin?: string,
 	): Promise<CommandOutput> => {
 		let result: Awaited<ReturnType<GuestExec>>;
+		const startedAt = Date.now();
 		try {
 			result = await input.exec({
 				command: withDiskReserve(
@@ -126,6 +127,7 @@ export function identityWorkspaceMachines(input: {
 			throw error;
 		}
 		input.onRan?.();
+		const tookMs = Date.now() - startedAt;
 		const output = {
 			// Null: killed by its time limit, reported as timeout(1) does.
 			exitCode: result.statusCode ?? 124,
@@ -136,12 +138,20 @@ export function identityWorkspaceMachines(input: {
 		// No marker: the filter did not run or was cut off (a provider time
 		// limit), so nothing it sent is known to be redacted.
 		const redacted = unwrapVmRedaction(output.stderr);
-		if (!redacted)
+		if (!redacted) {
+			// Say what happened: a time limit is not a broken filter.
+			if (typeof result.statusCode !== "number" || tookMs >= timeoutMs)
+				return {
+					exitCode: 124,
+					stdout: "",
+					stderr: `The command was stopped at its time limit (${Math.round(timeoutMs / 1000)} s). Its output is not shown.`,
+				};
 			throw new Error(
 				output.stderr.includes(VM_COMMAND_NOT_RUN)
 					? VM_COMMAND_NOT_RUN
 					: VM_REDACTION_FAILED,
 			);
+		}
 		if (redacted.replaced > 0) redaction.onRedacted?.();
 		return { ...output, stderr: redacted.stderr };
 	};

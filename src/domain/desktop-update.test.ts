@@ -199,3 +199,15 @@ test("Updating goes away when the restart did not happen", () => {
 	expect(updatingAfter({ confirmed: true }, ready())).toBeNull();
 	expect(updatingAfter(clicked, null)).toBeNull();
 });
+
+test("says beta only to someone on early access", () => {
+	const update = ready({ version: "0.2.0-beta.16" });
+	expect(
+		updatePrompt({ update, asking: false, channel: "stable" })?.title,
+	).toBe("Update ready: ytimesy 0.2.0");
+	expect(updatePrompt({ update, asking: false, channel: "beta" })?.title).toBe(
+		"Update ready: ytimesy 0.2.0-beta.16",
+	);
+	// Before the app has said which: never "beta".
+	expect(updateStatusLine(update)).toBe("Update ready: 0.2.0");
+});

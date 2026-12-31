@@ -7,6 +7,22 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [0.2.0] - 2026-12-31
+
+The first stable version. From here on, versions are plain numbers.
+
+### New
+- Settings > This computer has an Early access switch: get new versions first.
+- A notification when a thread finishes, fails or needs you. Clicking it opens the thread.
+
+### Changed
+- The app starts faster.
+- The first word of a Claude Code answer comes sooner.
+- "Beta" shows in the version only with early access on. New installs start without it.
+
+### Fixed
+- A stopped message no longer says it "lost its place" after a reload.
+
 ## [0.2.0-beta.15] - 2026-12-29
 
 ### New

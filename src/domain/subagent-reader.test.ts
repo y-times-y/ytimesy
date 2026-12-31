@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	mkdirSync,
@@ -165,6 +165,52 @@ describe("reader Linux user", () => {
 			// loses what the walk granted it.
 			expect(calls.join("\n")).not.toMatch(/rw|R\/leak/);
 			expect(granted("R/.env", "-x u:ytimesy-reader ")).toBe(true);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("readers started together share a pass over the checkout, and a later one still hides a new dotenv file", async () => {
+		const { root, repo, tool } = umask077Checkout();
+		try {
+			for (const name of ["find", "chmod", "mkdir", "cksum", "cut", "cat"])
+				tool(name);
+			// Linux's date and flock, on any machine.
+			tool(
+				"date",
+				`exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/local/bin perl -MTime::HiRes=time -e 'printf "%d", time*1e9'`,
+			);
+			tool(
+				"flock",
+				`exec /usr/bin/perl -e 'open(my $f, ">&=", 9); flock($f, 2)'`,
+			);
+			tool("setfacl", `echo "$*" >> "${root}/calls"; /bin/sleep 0.2`);
+			const start = () =>
+				new Promise<number | null>((resolve) => {
+					const child = spawn(
+						"/bin/bash",
+						["-c", `set -e\n${readerCheckoutAccessScript(repo)}`],
+						{ env: { PATH: join(root, "bin"), HOME: root }, stdio: "ignore" },
+					);
+					child.on("close", resolve);
+				});
+			const passes = () =>
+				readFileSync(join(root, "calls"), "utf8")
+					.split("\n")
+					.filter((line) => line.startsWith("-m") && line.includes(",d:"))
+					.length;
+			expect(await Promise.all([start(), start(), start(), start()])).toEqual([
+				0, 0, 0, 0,
+			]);
+			// The first, and one for everyone who asked while it ran.
+			expect(passes()).toBeLessThanOrEqual(2);
+			const before = passes();
+			writeFileSync(join(repo, ".env.local"), "SECRET=2");
+			expect(await start()).toBe(0);
+			expect(passes()).toBe(before + 1);
+			expect(readFileSync(join(root, "calls"), "utf8")).toMatch(
+				/-x u:ytimesy-reader .*\.env\.local/,
+			);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

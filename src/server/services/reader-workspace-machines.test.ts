@@ -77,6 +77,14 @@ describe("read-only subagent machines", () => {
 			command.includes("chmod o-rw,o+x"),
 		);
 		expect(preparations).toHaveLength(1);
+		// It touches every file, slowly on a machine that just woke.
+		expect(
+			vi
+				.mocked(machines.exec)
+				.mock.calls.find(([, command]) =>
+					command.includes("chmod o-rw,o+x"),
+				)?.[2],
+		).toBe(300_000);
 		expect(preparations[0]).toContain("'/home/ubuntu/repo'");
 		const runs = commands.filter(
 			(command) => !command.includes("chmod o-rw,o+x"),

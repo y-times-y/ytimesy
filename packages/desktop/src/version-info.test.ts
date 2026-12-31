@@ -16,8 +16,10 @@ const info = {
 it("says the version, channel and commit in one copyable line", () => {
 	expect(versionLine(info)).toBe("0.2.0-beta.1 (early access, a1b2c3d)");
 	expect(versionLine({ ...info, channel: "stable", version: "0.2.0" })).toBe(
-		"0.2.0 (stable, a1b2c3d)",
+		"0.2.0 (a1b2c3d)",
 	);
+	// Without early access a pre-release reads as its plain number.
+	expect(versionLine({ ...info, channel: "stable" })).toBe("0.2.0 (a1b2c3d)");
 });
 
 it("gives the About panel the version and the build", () => {
@@ -26,6 +28,10 @@ it("gives the About panel the version and the build", () => {
 		applicationVersion: "0.2.0-beta.1",
 		version: "early access a1b2c3d",
 		copyright: "ytimesy",
+	});
+	expect(aboutPanelOptions({ ...info, channel: "stable" })).toMatchObject({
+		applicationVersion: "0.2.0",
+		version: "a1b2c3d",
 	});
 });
 

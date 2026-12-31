@@ -64,10 +64,9 @@ What it does:
    more; only the rehearsal runs chats on a real Intel Mac.
 3. **Promote** (Actions › Desktop › Run workflow › `promote`, version, channel):
    copies that version's update files to the channel's feed release,
-   `desktop-stable` or `desktop-beta`. A pre-release version (one with a
-   suffix, like `0.2.0-beta.2`) goes to both feeds, whatever channel is chosen:
-   a fresh install of a beta build follows Beta, an app saved on Stable follows
-   Stable, and a feed left behind would silently miss the release. Installed apps on that channel see it
+   `desktop-stable` or `desktop-beta`. `beta` reaches only early access. `stable`
+   reaches everyone: it writes both feeds, unless early access already serves
+   something newer (`scripts/desktop-feeds.mjs`). Installed apps on that channel see it
    within about four hours (or at their next start) and install it when they
    quit.
 
@@ -134,7 +133,7 @@ new version from the website").
 
 - Each installed app reads its channel's feed (`src/updates.ts`):
   `https://github.com/y-times-y/ytimesy/releases/download/desktop-<channel>/latest*.yml`.
-  People choose Stable or Early access (the `beta` feed) in Help › Updates.
+  People turn on Early access (the `beta` feed) in Settings › This computer, or in Help › Updates.
 - **When it checks** (`src/updates.ts`): 15 seconds after launch, every hour,
   and 15 seconds after the computer wakes from sleep (several wakes make one
   check), so an app left open or minimized still finds a release. A failed check

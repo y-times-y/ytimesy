@@ -256,6 +256,8 @@ export interface AppUpdatesBridge {
 	installWhenIdle?(): void;
 	/** Takes back installWhenIdle. */
 	cancelWait?(): void;
+	/** Follows early access ("beta") or not, and checks at once; absent in older apps. */
+	setChannel?(channel: "stable" | "beta"): Promise<DesktopAbout>;
 }
 
 /** What the page hands the app to send (text only; a send with files goes the server's way). */

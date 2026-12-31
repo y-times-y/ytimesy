@@ -1,14 +1,13 @@
 import fs from "node:fs";
 import { expect, it } from "vitest";
-import { aboutLine } from "./app-updates-section";
+import { desktopVersionLine } from "#/domain/desktop-version";
 
 it("writes the version, channel and build as one copyable line", () => {
 	expect(
-		aboutLine({
+		desktopVersionLine({
 			version: "0.2.0-beta.1",
 			channel: "beta",
 			commit: "a1b2c3d",
-			signed: true,
 		}),
 	).toBe("0.2.0-beta.1 (early access, a1b2c3d)");
 });

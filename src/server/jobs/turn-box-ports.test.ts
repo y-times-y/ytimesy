@@ -458,6 +458,17 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 		await expect(committed?.publish?.()).resolves.toEqual({});
 	});
 
+	it("hands an imported session's date over as a date, not the JSON's text", async () => {
+		const { ports, served } = await setup();
+		served("importedSessions", [
+			{ id: "i1", sourceUpdatedAt: new Date("2026-12-30T00:00:00Z") },
+		]);
+		const [session] = await ports.projectImportedSessions(USER, "p1");
+		expect(session?.sourceUpdatedAt.toISOString()).toBe(
+			"2026-12-30T00:00:00.000Z",
+		);
+	});
+
 	it("rejects a stale lease on every op, before any data is returned", async () => {
 		const { edge, session } = await setup();
 		for (const op of boxPortOps)

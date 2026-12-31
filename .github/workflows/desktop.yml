@@ -56,10 +56,10 @@ on:
         description: "promote: the version, e.g. 0.2.0 (its release desktop-v0.2.0 must be published)"
         required: false
       channel:
-        description: "promote: the channel"
+        description: "promote: stable reaches everyone, beta only early access"
         type: choice
         options: [stable, beta]
-        default: stable
+        default: beta
       run_id:
         description: "rehearse: the Desktop run whose signed macOS build to update to"
         required: false
@@ -535,11 +535,15 @@ jobs:
           set -euo pipefail
           case "$VERSION" in ''|*[!0-9A-Za-z.-]*) echo "Give a version like 0.2.0"; exit 1 ;; esac
           source="desktop-v${VERSION}"
-          # A pre-release (0.2.0-beta.2) goes to both feeds: a fresh install of
-          # one follows Beta, an app saved on Stable follows Stable, and a
-          # feed left behind would silently miss the release. Only a release
-          # without a suffix goes to the one channel asked for.
-          case "$VERSION" in *-*) channels="stable beta" ;; *) channels="$CHANNEL" ;; esac
+          # A stable version goes to early access too, unless that has something
+          # newer; an early access one goes only there (scripts/desktop-feeds.mjs).
+          beta_serves=""
+          if gh release view desktop-beta --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            mkdir beta-now
+            gh release download desktop-beta --repo "$GITHUB_REPOSITORY" --pattern latest-mac.yml --dir beta-now
+            beta_serves=$(sed -n 's/^version: *//p' beta-now/latest-mac.yml)
+          fi
+          channels=$(node scripts/desktop-feeds.mjs "$VERSION" "$CHANNEL" "$beta_serves")
           if [ "$(gh release view "$source" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != "false" ]; then
             echo "Publish the release $source first."; exit 1
           fi

@@ -214,16 +214,26 @@ describe("the runner box's identity machines", () => {
 	it("with runtime secrets, refuses output the filter did not finish, and writes the caller refuses", async () => {
 		const machines = identityWorkspaceMachines({
 			vmId: "vm-1",
-			exec: async () => ({ statusCode: null, stdout: "", stderr: "" }),
+			exec: async () => ({ statusCode: null, stdout: "key", stderr: "key" }),
 			redactOnVm: {
 				beforeWrite: () => {
 					throw new BoxRedactedWrite();
 				},
 			},
 		});
-		await expect(machines.exec(VM, "sleep 999")).rejects.toThrow(
-			VM_REDACTION_FAILED,
-		);
+		// Ended by its time limit: said as such, with nothing it printed.
+		expect(await machines.exec(VM, "sleep 999", 30_000)).toEqual({
+			exitCode: 124,
+			stdout: "",
+			stderr:
+				"The command was stopped at its time limit (30 s). Its output is not shown.",
+		});
+		const broken = identityWorkspaceMachines({
+			vmId: "vm-1",
+			exec: async () => ({ statusCode: 0, stdout: "key", stderr: "" }),
+			redactOnVm: {},
+		});
+		await expect(broken.exec(VM, "ls")).rejects.toThrow(VM_REDACTION_FAILED);
 		await expect(
 			machines.writeTextFile(VM, "/tmp/x", "a"),
 		).rejects.toBeInstanceOf(BoxRedactedWrite);

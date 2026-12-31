@@ -209,7 +209,7 @@ describe("Y²'s selection policy", () => {
 		expect(text).toContain("research, read-only work, summaries");
 		expect(text).toContain("nearly used");
 		expect(text).toContain("never use an unusable one");
-		expect(text).toContain("Say a non-default choice in one line");
+		expect(text).toContain("One line per started thread: link, model, why");
 		expect(text).toContain("never retry another model unasked");
 	});
 
