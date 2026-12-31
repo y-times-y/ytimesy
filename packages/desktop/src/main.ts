@@ -1222,6 +1222,10 @@ function registerBridge() {
 		const window = BrowserWindow.fromWebContents(event.sender);
 		if (window) focus(window);
 	});
+	ipcMain.handle(CHANNELS.idleSeconds, (event) => {
+		fromApp(event);
+		return powerMonitor.getSystemIdleTime();
+	});
 	ipcMain.handle(CHANNELS.updateState, (event) => {
 		fromApp(event);
 		return updateView();

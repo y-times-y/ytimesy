@@ -608,6 +608,16 @@ describe("the chat-changed notice", () => {
 			{ userId: USER, chatId: CHAT },
 			{ userId: USER, chatId: other.replace(/3/g, "4") },
 		]);
+		// A thread's end is passed on right behind a change, once; a word this
+		// server does not know is no end, and costs no connection.
+		d.send({ t: "changed", chatId: CHAT, n: 0, ended: "finished" });
+		d.send({ t: "changed", chatId: CHAT, n: 0, ended: "finished" });
+		d.send({ t: "changed", chatId: other, n: 0, ended: "later" as never });
+		await d.waitFor(() => harness.state.ended.length >= 1);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(harness.state.ended).toEqual([
+			{ userId: USER, deviceId: DEVICE, chatId: CHAT, end: "finished" },
+		]);
 		// A bad notice (not a chat id) is a bad frame, never trusted.
 		d.send({ t: "changed", chatId: "not-a-chat", n: 1 });
 		expect((await d.waitForClose()).code).toBe(4010);

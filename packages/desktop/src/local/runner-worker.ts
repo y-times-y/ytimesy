@@ -69,6 +69,7 @@ import { createLocalHooks } from "./store-chats/local-turn-session.ts";
 import { ChatSearchIndex, searchSourceOf } from "./store-chats/search-index.ts";
 import { accountIdFromIdentity } from "./store-chats/setup.ts";
 import { ChatStore } from "./store-chats/store.ts";
+import { threadEndOf } from "./store-chats/thread-end.ts";
 import { storeY2Wakes } from "./store-chats/y2-wakes.ts";
 
 // run_code's QuickJS loads from the WebAssembly this bundle carries.
@@ -822,6 +823,12 @@ const runner = startDeviceRunner({
 						: {}),
 				},
 			}),
+	...(local
+		? {
+				threadEnd: (event) =>
+					threadEndOf(local.store, event.sessionId, event.settled),
+			}
+		: {}),
 	onLocalProgress: (event) => {
 		parentPort?.postMessage({
 			type: "turn-progress",

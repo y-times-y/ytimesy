@@ -1,5 +1,9 @@
 import { useEffect, useRef } from "react";
-import { noticeBody, noticeShows } from "#/domain/thread-notices";
+import {
+	noticeBody,
+	noticeSetting,
+	noticeShows,
+} from "#/domain/thread-notices";
 import {
 	finishedChats,
 	type SeenChat,
@@ -16,6 +20,7 @@ import {
 	noticeSettings,
 	pageInFront,
 } from "./notice-settings-store";
+import { noteShownThread, ringsHere } from "./say-here";
 
 /**
  * A thread that finishes, fails or needs the person shows a desktop
@@ -29,6 +34,7 @@ export function useTurnFinishAlerts(
 	shownChatId: string | null,
 ) {
 	useEffect(() => announceLooking(shownChatId), [shownChatId]);
+	useEffect(() => noteShownThread(shownChatId), [shownChatId]);
 	const seen = useRef<ReadonlyMap<string, SeenChat>>(new Map());
 	const openChat = useRef(onOpenChat);
 	openChat.current = onOpenChat;
@@ -50,6 +56,9 @@ export function useTurnFinishAlerts(
 		if (told.length === 0) return;
 		if (!inFront) document.title = tabTitle(document.title, true);
 		for (const chat of told) {
+			// Away from this computer: their phone rings.
+			const onlyHere = chats.find(({ id }) => id === chat.id)?.onlyHere;
+			if (!onlyHere && !ringsHere(noticeSetting(chat.outcome))) continue;
 			showNotification(
 				chat.title,
 				{

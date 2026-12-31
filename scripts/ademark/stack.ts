@@ -238,6 +238,20 @@ const work = await mkdtemp(join(tmpdir(), "ademark-stack-"));
 const databaseUrl = await freshDatabase(root, `ademark_${port}`);
 const before = { ...process.env };
 applyRehearsalEnvironment(databaseUrl);
+// No phone is ever rung from here: what would go out is written down.
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+	if (
+		!String(input instanceof Request ? input.url : input).startsWith(
+			"https://exp.host/",
+		)
+	)
+		return realFetch(input, init);
+	const messages = JSON.parse(String(init?.body)) as unknown[];
+	for (const message of messages)
+		appendFileSync(join(out, "phone.jsonl"), `${JSON.stringify(message)}\n`);
+	return Response.json({ data: messages.map(() => ({ status: "ok" })) });
+};
 const { startHubHarness } = await import(
 	"../../src/server/edge/device-hub/test-harness"
 );
@@ -285,6 +299,18 @@ const hubOps = async (
 		);
 		const { hubTopic } = await import("../../src/domain/user-hub");
 		await noteHubSignals(userId, [hubTopic.local(String(input.chatId))]);
+		return {};
+	}
+	if (op === "ended") {
+		const { tellPhonesOfComputerThread } = await import(
+			"../../src/server/adapters/phone-notifications"
+		);
+		await tellPhonesOfComputerThread({
+			userId,
+			deviceId,
+			chatId: String(input.chatId),
+			end: input.end as never,
+		});
 		return {};
 	}
 	if (op === "inbox-list") return { rows: await listInbox(userId, deviceId) };

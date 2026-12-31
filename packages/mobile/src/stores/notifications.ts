@@ -114,6 +114,8 @@ function openFrom(response: Notifications.NotificationResponse | null) {
 	const thread = response && threadOf(response.notification);
 	if (!thread) return;
 	Notifications.clearLastNotificationResponse();
+	// A computer's thread: the tap opens the app.
+	if (!("projectId" in thread)) return;
 	if (router.canDismiss()) router.dismissAll();
 	openChat({ id: thread.sessionId, projectId: thread.projectId });
 	void refresh();

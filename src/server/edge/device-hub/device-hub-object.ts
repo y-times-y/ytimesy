@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import type { ComputerThreadEnd } from "../../../domain/computer-thread-end";
 import {
 	type DeviceToHub,
 	deviceToHub,
@@ -61,6 +62,13 @@ export type DeviceHubOps = {
 	offline(userId: string, deviceId: string): Promise<void>;
 	/** A chat on this computer changed: the user's open pages are told (no content, the chat id only). */
 	changed?(userId: string, chatId: string): Promise<void>;
+	/** A thread only this computer knows ended: the person's phones are told. */
+	ended?(
+		userId: string,
+		deviceId: string,
+		chatId: string,
+		end: ComputerThreadEnd,
+	): Promise<void>;
 };
 
 /** How long a closed socket may stay closed before the database says offline. */
@@ -247,7 +255,13 @@ export abstract class DeviceHubObject<
 		if (!attached) return this.drop(socket, HUB_CLOSE.badFrame, "no identity");
 		if (frame.t === "hello" || frame.t === "presence")
 			return this.presence(socket, attached, frame);
-		if (frame.t === "changed") return this.changed(attached, frame.chatId);
+		if (frame.t === "changed") {
+			await Promise.all([
+				this.changed(attached, frame.chatId),
+				frame.ended && this.ended(attached, frame.chatId, frame.ended),
+			]);
+			return;
+		}
 		const pending = this.pending.get(frame.reqId);
 		// A frame for a request this connection does not own (or one already
 		// finished) is ignored, never trusted.
@@ -286,6 +300,27 @@ export abstract class DeviceHubObject<
 			await this.ops().changed?.(attached.userId, chatId);
 		} catch {
 			// A notice lost: the page's own short poll covers a running chat.
+		}
+	}
+
+	/** A turn's end is said even right behind a change; a second one that fast is no turn. */
+	private readonly told = new Map<string, number>();
+	private async ended(
+		attached: Attachment,
+		chatId: string,
+		end: ComputerThreadEnd,
+	) {
+		const now = this.now();
+		if (now - (this.told.get(chatId) ?? 0) < HUB_CHANGED_MIN_GAP_MS) return;
+		if (this.told.size > 200) this.told.clear();
+		this.told.set(chatId, now);
+		try {
+			await this.ops().ended?.(attached.userId, attached.deviceId, chatId, end);
+		} catch (error) {
+			console.warn("Phones were not told a computer's thread ended.", {
+				chatId,
+				error: error instanceof Error ? error.message : String(error),
+			});
 		}
 	}
 

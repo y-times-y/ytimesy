@@ -110,6 +110,7 @@ export const CHANNELS = {
 	localCliToolsProgress: "ytimesy:local-cli-tools-progress",
 	/** A page's notification was clicked: bring its window back (even from the tray). */
 	focusWindow: "ytimesy:focus-window",
+	idleSeconds: "ytimesy:idle-seconds",
 	/** macOS: a press on the empty top bar starts moving the window until the page ends it. */
 	/** Whether anyone can see the window (window-seen.ts), main to the page. */
 	windowSeen: "ytimesy:window-seen",

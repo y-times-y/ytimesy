@@ -18,6 +18,8 @@ export type WatchedChat = {
 	readonly updatedAt?: string | null | undefined;
 	readonly turnStatus?: SessionTurnStatus;
 	readonly waitingOn?: ChatWaitingOn | null;
+	/** Its end never reaches the phone, so this computer always rings. */
+	readonly onlyHere?: boolean;
 };
 
 export type FinishedChat = {
@@ -103,6 +105,23 @@ export function endedTurnOutcome(
 	return chat.turnStatus === "failed" || chat.waitingOn === "failed"
 		? "failed"
 		: "finished";
+}
+
+/**
+ * Whether a turn's end is nobody's news: more follows at once, or a Super
+ * agent woke by itself. What needs the person is always said.
+ */
+export function turnGoesUnsaid(
+	ended: Pick<WatchedChat, "turnStatus" | "waitingOn"> & {
+		readonly goesOn: boolean;
+		readonly superAgent: boolean;
+		readonly asked: boolean;
+	},
+): boolean {
+	return (
+		endedTurnOutcome(ended) !== "needs-you" &&
+		(ended.goesOn || (ended.superAgent && !ended.asked))
+	);
 }
 
 const UNSEEN_MARK = "● ";

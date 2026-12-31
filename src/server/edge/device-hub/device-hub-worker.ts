@@ -10,6 +10,7 @@ import {
 	markDeviceOffline,
 	touchLocalDevice,
 } from "../../adapters/local-devices";
+import { tellPhonesOfComputerThread } from "../../adapters/phone-notifications";
 import { noteHubSignals } from "../../adapters/user-hub-store";
 import type { EdgeExecutorEnvironment } from "../environment";
 import { turnBoxEdgeConfig } from "../turn-box-routes";
@@ -46,6 +47,10 @@ function databaseHubOps(env: EdgeExecutorEnvironment): DeviceHubOps {
 				return;
 			await scope(() => noteHubSignals(userId, [hubTopic.local(chatId)]));
 		},
+		ended: (userId, deviceId, chatId, end) =>
+			scope(() =>
+				tellPhonesOfComputerThread({ userId, deviceId, chatId, end }),
+			),
 	};
 }
 

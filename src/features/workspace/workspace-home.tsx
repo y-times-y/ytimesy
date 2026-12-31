@@ -525,6 +525,7 @@ import {
 import type { PullRequestChat } from "./pull-request-marks";
 import { referenceClick } from "./reference-click";
 import { referenceRepository } from "./reference-repository";
+import { notePhones, sayHere } from "./say-here";
 import { chatRemoval, projectRemoval } from "./sidebar-removals";
 import { readCloudConsentFn } from "./training-consent.fn";
 import { UsageWarningBanner } from "./usage-warning-banner";
@@ -3763,9 +3764,12 @@ export function WorkspaceHome({
 			onState: (message) => onHubState.current(message),
 			onOpen: () => userHubStore.setOpen(true),
 			onDrop: () => userHubStore.setOpen(false),
+			onPhones: notePhones,
 		});
+		const stopSaying = sayHere(hub.send);
 		userHubStore.setRetry(hub.retryNow);
 		const stopClosing = closeOnPageHide(() => {
+			stopSaying();
 			hub();
 			userHubStore.setOpen(false);
 		});
@@ -3800,6 +3804,14 @@ export function WorkspaceHome({
 	useImportFinishAlert();
 	// New coding sessions on this computer appear by themselves (the desktop app, after a first import).
 	useSessionSyncNudges();
+	// An older app does not tell the server when a thread only it knows ends.
+	const untoldThreads = new Set(
+		desktopBridge()?.tellsThreadEnds
+			? []
+			: localEntries
+					?.filter((entry) => entry.localOnly)
+					.map((entry) => entry.id),
+	);
 	// Every project's threads and this computer's own, each once: the person
 	// waits on all of them, not only the project that is open.
 	const watchedChats = [
@@ -3832,6 +3844,7 @@ export function WorkspaceHome({
 					: chat.waitingOn,
 			role: chat.role ?? chat.chatRole,
 			updatedAt: chat.updatedAt,
+			onlyHere: untoldThreads.has(chat.id),
 			open: chat.id === activeSessionId,
 			sending: busyChatIds.includes(chat.id),
 			sends: sendsByChat.current.get(chat.id) ?? 0,

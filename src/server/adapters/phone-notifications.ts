@@ -1,4 +1,7 @@
+import type { ComputerThreadEnd } from "#/domain/computer-thread-end";
+import { type Here, phonesRing } from "#/domain/person-presence";
 import {
+	computerPhoneNotice,
 	type EndedThread,
 	PHONE_NOTIFICATION_CHANNEL,
 	type PhoneNotice,
@@ -55,9 +58,18 @@ export function notifyPhones(ended: EndedTurn) {
 	);
 }
 
-type EndedRow = EndedThread & {
+type Person = {
 	readonly phones: { token: string; needsYou: boolean; finished: boolean }[];
+	/** Where they last were at a computer (person-presence.ts). */
+	readonly here: (Here & { agoMs: number }) | null;
 };
+type EndedRow = EndedThread & Person;
+
+const PHONES_JSON =
+	"(select jsonb_agg(jsonb_build_object('token',token,'needsYou',needs_you,'finished',finished)) from phones) as phones";
+const hereJson = (userId: string) =>
+	`(select jsonb_build_object('chatId',p.chat_id,'needsYou',p.needs_you,'finished',p.finished,
+	   'agoMs',extract(epoch from now()-p.at)*1000) from person_presence p where p.user_id=${userId}) as here`;
 
 /** Nothing is read of the thread when no phone is registered. */
 const ENDED_THREAD_SQL = `with phones as (
@@ -74,7 +86,7 @@ const ENDED_THREAD_SQL = `with phones as (
 	   order by i.position desc limit 1),'person')<>all($2::text[]) end as asked,
 	 exists(select 1 from api_turn t where t.session_id=s.id and t.state in ('queued','running'))
 	  or exists(select 1 from agent_peer_inbox q where q.recipient_id=s.id and not q.accepted) as "goesOn",
-	 (select jsonb_agg(jsonb_build_object('token',token,'needsYou',needs_you,'finished',finished)) from phones) as phones
+	 ${PHONES_JSON},${hereJson("s.user_id")}
 	from agent_session s where s.id=$1 and exists(select 1 from phones)`;
 
 /** Exported for its test; everything else goes through notifyPhones. */
@@ -85,9 +97,46 @@ export async function tellPhones(sessionId: string) {
 	]);
 	const ended = rows[0];
 	const notice = ended && phoneNotice(ended);
-	if (!notice) return;
-	const tokens = ended.phones
-		.filter((phone) => phone[notice.setting])
+	if (notice) await ring(ended, notice);
+}
+
+const COMPUTER_SQL = `with phones as (
+	 select d.token,d.needs_you,d.finished from phone_push_device d
+	 join auth_session a on a.id=d.session_id and a."expiresAt">now()
+	 where d.user_id=$1 limit ${MOST_PHONES})
+	select c.platform,${PHONES_JSON},${hereJson("c.user_id")}
+	from local_device c where c.user_id=$1 and c.id=$2 and c.revoked_at is null
+	 and exists(select 1 from phones)`;
+
+/** The same for a thread the server never sees: its computer says it ended. */
+export async function tellPhonesOfComputerThread(ended: {
+	readonly userId: string;
+	readonly deviceId: string;
+	readonly chatId: string;
+	readonly end: ComputerThreadEnd;
+}) {
+	const { rows } = await database().query<Person & { platform: string | null }>(
+		COMPUTER_SQL,
+		[ended.userId, ended.deviceId],
+	);
+	const person = rows[0];
+	if (!person) return;
+	await ring(
+		person,
+		computerPhoneNotice({
+			deviceId: ended.deviceId,
+			platform: person.platform,
+			sessionId: ended.chatId,
+			end: ended.end,
+		}),
+	);
+}
+
+async function ring({ here, phones }: Person, notice: PhoneNotice) {
+	const { setting } = notice;
+	if (!phonesRing({ here, chatId: notice.thread.sessionId, setting })) return;
+	const tokens = phones
+		.filter((phone) => phone[setting])
 		.map(({ token }) => token);
 	if (tokens.length) await send(tokens, notice);
 }
