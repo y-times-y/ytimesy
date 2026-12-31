@@ -410,8 +410,17 @@ export function claudeAutoUpdateFirstCheck(
  * and never in an installed build; nothing else can redirect that request.
  */
 export function devCliRegistry(input: { packaged: boolean; env: Env }) {
-	if (input.packaged) return undefined;
-	const value = input.env.YTIMESY_DEV_CLI_REGISTRY?.trim();
+	return devLoopback(input.packaged, input.env.YTIMESY_DEV_CLI_REGISTRY);
+}
+
+/** Where a driven run's list of what each Claude model needs is served instead of the app's own site. */
+export function devClaudeNeedsOrigin(input: { packaged: boolean; env: Env }) {
+	return devLoopback(input.packaged, input.env.YTIMESY_DEV_CLAUDE_NEEDS_ORIGIN);
+}
+
+function devLoopback(packaged: boolean, set: string | undefined) {
+	if (packaged) return undefined;
+	const value = set?.trim();
 	if (!value) return undefined;
 	let url: URL;
 	try {

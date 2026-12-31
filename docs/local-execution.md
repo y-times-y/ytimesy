@@ -546,7 +546,13 @@ states it still reports are ignored.
     `DISABLE_AUTOUPDATER` or `DISABLE_UPDATES`, in the environment or in the `env` of
     `~/.claude/settings.json`. An unpackaged app never does it unless
     `YTIMESY_DEV_CLAUDE_AUTO_UPDATE_MS` is set.
-  - *Limits.* What is too old is compiled into the app. Claude Code's stable
+  - *Models listed later.* The app also reads `claudeCodeNeeds` from
+    `GET /api/version` (`claude-needs.ts`, every four hours at most): the version each
+    model the website lists today needs. Data only, model ids and plain versions;
+    anything else is left out. It adds to the list built into the app and never lowers
+    it, a version npm does not have yet asks for nothing, and it never says what to
+    run or from where. No answer means the built-in list alone.
+  - *Limits.* Claude Code's stable
     channel can trail the newest release, so an update may not reach the version
     needed; it is tried again the next day.
 

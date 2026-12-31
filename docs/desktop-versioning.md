@@ -67,6 +67,9 @@ each channel, at `GET /api/version`:
 { "build": "…", "minDesktopVersion": "0.2.0", "latestStable": "0.2.0", "latestBeta": "0.3.0-beta.1" }
 ```
 
+(`claudeCodeNeeds` is there too: the Claude Code version each listed model needs,
+docs/local-execution.md, "Command line tools".)
+
 They come from settings on the web Worker (and the AWS origin):
 `YTIMESY_DESKTOP_MIN_VERSION`, `YTIMESY_DESKTOP_LATEST_STABLE`,
 `YTIMESY_DESKTOP_LATEST_BETA`. A value that is not a version counts as unset.

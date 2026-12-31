@@ -63,17 +63,74 @@ export const CLAUDE_CODE_KNOWS_ALL_SINCE = Object.values(
 	(compareVersions(version, newest) ?? 0) > 0 ? version : newest,
 );
 
+/** The Claude Code version each listed model needs: to start, and to get its own window. */
+export type ClaudeCodeNeeds = Readonly<Record<string, string>>;
+
+const MODEL_ID = /^claude-[a-z0-9-]{1,64}$/;
+const RELEASE = /^\d{1,4}\.\d{1,4}\.\d{1,6}$/;
+
+/** What this build of ytimesy knows. The website serves it (/api/version), so an app older than a model learns of it. */
+export const CLAUDE_CODE_NEEDS: ClaudeCodeNeeds = Object.fromEntries(
+	[
+		...new Set([
+			...Object.keys(CLAUDE_CODE_MODEL_MINIMUMS),
+			...Object.keys(CLAUDE_CODE_MODEL_KNOWN_SINCE),
+		]),
+	].flatMap((id) => {
+		const known = CLAUDE_CODE_MODEL_KNOWN_SINCE[id];
+		const starts = CLAUDE_CODE_MODEL_MINIMUMS[id];
+		const versions = [known, starts].filter(
+			(version): version is string => !!version && version !== "unknown",
+		);
+		return versions.length
+			? [
+					[
+						id,
+						versions.reduce((a, b) =>
+							(compareVersions(a, b) ?? 0) < 0 ? b : a,
+						),
+					],
+				]
+			: [];
+	}),
+);
+
+/** The served list as an app reads it: model ids and plain versions, anything else left out. */
+export function parseClaudeCodeNeeds(value: unknown): ClaudeCodeNeeds {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+	return Object.fromEntries(
+		Object.entries(value)
+			.slice(0, 200)
+			.filter(
+				(entry): entry is [string, string] =>
+					MODEL_ID.test(entry[0]) &&
+					typeof entry[1] === "string" &&
+					RELEASE.test(entry[1]),
+			),
+	);
+}
+
 /**
  * Whether an installed Claude Code is too old for a model the route lists: it
  * cannot start one, or gives one the wrong window. The app then updates it by
  * itself (cli-tools/auto-update.ts). An unreadable version is not too old.
+ *
+ * `served` is the website's list. It only adds to the built-in one, never
+ * lowers it, and a version npm does not have yet asks for nothing.
  */
-export function claudeCodeTooOld(installed: string): boolean {
+export function claudeCodeTooOld(
+	installed: string,
+	served: { readonly needs: ClaudeCodeNeeds; readonly newest: string } = {
+		needs: {},
+		newest: "0.0.0",
+	},
+): boolean {
 	const older = (than: string) => (compareVersions(installed, than) ?? 0) < 0;
 	return (
-		older(CLAUDE_CODE_KNOWS_ALL_SINCE) ||
-		Object.values(CLAUDE_CODE_MODEL_MINIMUMS).some(
-			(minimum) => minimum !== "unknown" && older(minimum),
+		Object.values(CLAUDE_CODE_NEEDS).some(older) ||
+		Object.values(served.needs).some(
+			(version) =>
+				older(version) && (compareVersions(version, served.newest) ?? 1) <= 0,
 		)
 	);
 }

@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { CLAUDE_CODE_NEEDS } from "#/domain/cli-model-requirements";
 import { versionBody } from "./version-body";
 
 it("keeps the build and adds the desktop policy, null when unset", () => {
@@ -7,6 +8,7 @@ it("keeps the build and adds the desktop policy, null when unset", () => {
 		minDesktopVersion: null,
 		latestStable: null,
 		latestBeta: null,
+		claudeCodeNeeds: CLAUDE_CODE_NEEDS,
 	});
 });
 
@@ -22,6 +24,7 @@ it("names the minimum and the latest of each channel from settings", () => {
 		minDesktopVersion: "0.2.0",
 		latestStable: "0.2.1",
 		latestBeta: "0.3.0-beta.2",
+		claudeCodeNeeds: CLAUDE_CODE_NEEDS,
 	});
 });
 

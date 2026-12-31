@@ -1,10 +1,14 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { OFFERED_API_MODELS } from "./api-model-list";
 import {
+	CLAUDE_CODE_KNOWS_ALL_SINCE,
 	CLAUDE_CODE_MODEL_KNOWN_SINCE,
 	CLAUDE_CODE_MODEL_MINIMUMS,
+	CLAUDE_CODE_NEEDS,
+	claudeCodeTooOld,
 	modelCliMinimum,
 	modelNeedsCliUpdate,
+	parseClaudeCodeNeeds,
 } from "./cli-model-requirements";
 import {
 	cliToolStatus,
@@ -82,4 +86,33 @@ it("says up to date, update available, unknown or not installed", () => {
 	expect(cliToolStatus("1.0.0", "1.0.1")).toBe("update-available");
 	expect(cliToolStatus("1.0.1", "1.0.1")).toBe("up-to-date");
 	expect(cliToolStatus("1.0.2", "1.0.1")).toBe("up-to-date");
+});
+
+describe("what the website's list may do", () => {
+	const old = CLAUDE_CODE_KNOWS_ALL_SINCE;
+	const tooOld = (
+		installed: string,
+		needs: Record<string, string>,
+		newest = "2.1.400",
+	) => claudeCodeTooOld(installed, { needs, newest });
+
+	it("raises what is needed, up to the newest version npm has", () => {
+		expect(claudeCodeTooOld(old)).toBe(false);
+		expect(tooOld(old, { "claude-opus-6": "2.1.390" })).toBe(true);
+		expect(tooOld("2.1.390", { "claude-opus-6": "2.1.390" })).toBe(false);
+		expect(tooOld(old, { "claude-opus-6": "2.1.400" })).toBe(true);
+		expect(tooOld(old, { "claude-opus-6": "2.1.401" })).toBe(false);
+		expect(tooOld(old, { "claude-opus-6": "9.0.0" })).toBe(false);
+	});
+
+	it("never lowers the built-in list", () => {
+		expect(tooOld("2.1.300", {})).toBe(true);
+		expect(tooOld("2.1.300", { "claude-opus-5-6": "1.0.0" })).toBe(true);
+	});
+
+	it("is served exactly as an app reads it", () => {
+		expect(CLAUDE_CODE_NEEDS["claude-opus-5-6"]).toBe("2.1.354");
+		expect(CLAUDE_CODE_NEEDS["claude-mythos-5-2"]).toBe("2.1.321");
+		expect(parseClaudeCodeNeeds(CLAUDE_CODE_NEEDS)).toEqual(CLAUDE_CODE_NEEDS);
+	});
 });
