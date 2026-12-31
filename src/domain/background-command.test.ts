@@ -185,3 +185,18 @@ describe("background commands", () => {
 		expect(foreground[0]).not.toHaveProperty("background");
 	});
 });
+
+it("tells the agent that memory most likely ran out when the system killed its command", () => {
+	const notice = (exitCode: number) =>
+		backgroundCommandNotice({
+			id,
+			label: "pnpm test",
+			exitCode,
+			startedAt: 0,
+			endedAt: 1000,
+			outputPath: "/tmp/o",
+			lastLines: "Killed",
+		} as Parameters<typeof backgroundCommandNotice>[0]);
+	expect(notice(137)).toContain("ran out of memory");
+	expect(notice(1)).not.toContain("memory");
+});

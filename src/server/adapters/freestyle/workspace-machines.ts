@@ -1,10 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { Freestyle, FreestyleApiError, type VmData } from "freestyle";
 import { nextAgentSessionMachineSlug } from "#/domain/agent-session";
+import { MachineUsageLimitReached } from "#/domain/api-turn-failure";
 import { withoutComputerWorkspaces } from "#/domain/computer-workspace";
 import { type AuthSnapshotId, WorkspaceId } from "#/domain/ids";
 import {
+	UsageCeilingReached,
+	UsageWindowExhausted,
+} from "#/domain/infrastructure-usage";
+import {
 	effectiveMachineResources,
+	type MachineChange,
 	machineSize,
 	machineSizeId,
 } from "#/domain/machine-size";
@@ -81,10 +87,12 @@ import {
 } from "./recent-guest-state";
 import { SCRUB_VM_TOKENS, scrubAgentSecrets } from "./scrub-agent-secrets";
 import { chatOfSlugVerdict } from "./slug-chat-exists";
+import { assertUserMayGrow, MachineGrowthOverLimit } from "./storage-guard";
 import { prepareTemplateSnapshot } from "./template-snapshot";
 import {
 	admitVmCreate,
 	admitVmResume,
+	growAdmittedVm,
 	infrastructureAdmissionEnabled,
 	recentAdmissionCovers,
 	startAdmittedVm,
@@ -408,6 +416,22 @@ export function createFreestyleWorkspaceMachines(
 				return data.state === "running";
 			} catch {
 				return false;
+			}
+		},
+
+		async growMachine(workspaceId, sizeId, userId) {
+			const vm = freestyle.vms.ref(workspaceId);
+			try {
+				return await growMachineInPlace(vm, machineSize(sizeId), userId);
+			} catch (cause) {
+				console.warn("A chat's machine could not grow.", {
+					vmId: workspaceId,
+					size: sizeId,
+					error: machineFailureDetail(cause),
+				});
+				return growthFailure(cause);
+			} finally {
+				forgetRunningGuest(workspaceId);
 			}
 		},
 
@@ -792,8 +816,9 @@ export async function resizeLands(
 			setTimeout(resolve, ms);
 		}),
 	now = () => Date.now(),
+	limitMs = RESIZE_LAND_WAIT_MS,
 ) {
-	const deadline = now() + RESIZE_LAND_WAIT_MS;
+	const deadline = now() + limitMs;
 	for (let pause = 200; ; pause = Math.min(Math.round(pause * 1.5), 2_000)) {
 		const resources = (await vm.data().catch(() => null))?.resources;
 		if (
@@ -808,6 +833,90 @@ export async function resizeLands(
 	}
 }
 const RESIZE_LAND_WAIT_MS = 60_000;
+/** Shorter: it runs under the machine's usage lease (90 s), after the provider's own timeout. */
+const GROW_LAND_WAIT_MS = 30_000;
+
+/**
+ * Gives a chat's own machine at least `requested`. CPU and memory are added
+ * to a running machine without a reboot, and to a paused one from its next
+ * start; the disk only grows while the machine runs
+ * (docs/research/freestyle-auto-sizing.md).
+ */
+async function growMachineInPlace(
+	vm: ReturnType<Freestyle["vms"]["ref"]>,
+	requested: ReturnType<typeof machineSize>,
+	userId: string,
+): Promise<MachineChange> {
+	const data = await vm.data();
+	const current = data.resources;
+	const running = data.state === "running";
+	if (!running && data.state !== "paused" && data.state !== "stopped")
+		throw new MachineChangingState();
+	const target = {
+		...effectiveMachineResources(current, requested),
+		...(running ? {} : { storage: current.storage }),
+	};
+	const memoryGiB = target.memory / 1024;
+	if (target.cpu === current.cpu && target.memory === current.memory)
+		return {
+			kind:
+				requested.cpu < current.cpu || requested.memory < current.memory
+					? "cannot-shrink"
+					: "same",
+			memoryGiB,
+		};
+	await assertUserMayGrow(
+		userId,
+		running ? current : { cpu: 0, memory: 0 },
+		target,
+	);
+	await growAdmittedVm(vm, target, async () => {
+		await vm
+			.resize(running ? target : { cpu: target.cpu, memory: target.memory })
+			.catch(async (error) => {
+				// As at create: a 5xx often means the resize is still finishing.
+				if (
+					!(error instanceof FreestyleApiError && error.status >= 500) ||
+					!(await resizeLands(
+						vm,
+						target,
+						undefined,
+						undefined,
+						GROW_LAND_WAIT_MS,
+					))
+				)
+					throw error;
+			});
+	});
+	return { kind: "grown", memoryGiB };
+}
+
+class MachineChangingState extends Error {}
+
+/** Why a machine kept its size, in words the Super agent can pass on; "unconfirmed" when nobody knows. */
+function growthFailure(cause: unknown): MachineChange {
+	const refused = (reason: string): MachineChange => ({
+		kind: "refused",
+		reason,
+	});
+	if (cause instanceof MachineGrowthOverLimit) return refused(cause.message);
+	// Each is thrown before the provider is asked for anything.
+	if (
+		cause instanceof MachineUsageLimitReached ||
+		cause instanceof UsageWindowExhausted ||
+		cause instanceof UsageCeilingReached
+	)
+		return refused("the person's machine time for now is used up");
+	if (cause instanceof MachineChangingState)
+		return refused(
+			"the machine is starting or pausing right now; try again in a minute",
+		);
+	return cause instanceof FreestyleApiError &&
+		cause.status >= 400 &&
+		cause.status < 500
+		? refused("the machine provider refused the larger size")
+		: { kind: "unconfirmed" };
+}
 
 /**
  * A chat's copy found by its slug before it was bound: one an earlier attempt

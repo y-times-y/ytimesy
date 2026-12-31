@@ -1,7 +1,7 @@
 import type { AuthSnapshotId, WorkspaceId } from "#/domain/ids";
 import type { LocalBrowserPort } from "#/domain/local-browser";
 import type { LocalComputerPort } from "#/domain/local-computer";
-import type { MachineSizeId } from "#/domain/machine-size";
+import type { MachineChange, MachineSizeId } from "#/domain/machine-size";
 import type { VmEdgeRoute, VmEdgeRouteKind } from "#/domain/vm-edge-routes";
 import type { VmNetworkPolicy } from "#/domain/vm-network-policy";
 
@@ -126,6 +126,16 @@ export interface WorkspaceMachines {
 	readonly destroy: (workspaceId: WorkspaceId) => Promise<void>;
 	readonly ensureRunning: (workspaceId: WorkspaceId) => Promise<WorkspaceId>;
 	readonly isRunning: (workspaceId: WorkspaceId) => Promise<boolean>;
+	/**
+	 * Gives the machine at least this size in place: its files and what runs on
+	 * it stay. A paused one stays paused. Providers without it make a machine
+	 * at one size for good.
+	 */
+	readonly growMachine?: (
+		workspaceId: WorkspaceId,
+		size: MachineSizeId,
+		userId: string,
+	) => Promise<MachineChange>;
 	/** Seconds the machine has run in its whole life; null when its provider does not say. */
 	readonly runSeconds?: (workspaceId: WorkspaceId) => Promise<number | null>;
 	readonly exposeHttp: (

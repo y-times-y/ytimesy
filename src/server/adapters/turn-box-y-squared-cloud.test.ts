@@ -80,9 +80,13 @@ function chain(options: { edge?: "old" | "down" | "junk" } = {}) {
 					sent.push(args);
 					return { turnStatus: "running", delivery: "started" };
 				},
-				setMachineSize: async (...args: unknown[]) => {
-					sizes.push(args);
-					return true;
+				changeMachine: async (
+					_machines: unknown,
+					thread: { userId: string; id: string },
+					size: string,
+				) => {
+					sizes.push([thread.userId, thread.id, size]);
+					return { kind: "grown", memoryGiB: 16 };
 				},
 			} as never,
 			machines: () => ({}) as never,
@@ -177,14 +181,19 @@ describe("the Super agent on a turn server", () => {
 			machine: "large",
 		});
 		expect(c.sizes).toEqual([["u1", CLOUD, "large"]]);
-		expect(answer).toContain("Its machine is large");
+		expect(answer).toContain("Its machine now has 16 GiB of memory");
 		for (const args of [
 			["u1", ELSEWHERE, "large"],
 			["someone-else", CLOUD, "large"],
 			["u1", CLOUD, "enormous"],
 		])
-			await expect(c.port("setMachineSize" as never, args)).rejects.toThrow();
+			for (const dep of ["changeMachine", "setMachineSize"])
+				await expect(c.port(dep as never, args)).rejects.toThrow();
 		expect(c.sizes).toHaveLength(1);
+		// A turn server that has not updated yet takes a yes or no.
+		expect(
+			await c.port("setMachineSize" as never, ["u1", CLOUD, "large"]),
+		).toBe(true);
 	});
 
 	it("leaves none of the tools' operations to the database a turn server does not have", () => {

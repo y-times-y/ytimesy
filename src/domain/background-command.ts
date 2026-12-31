@@ -86,6 +86,15 @@ export function startedBackgroundRecord(
 }
 
 /**
+ * What an agent reads beside exit 137. It passes it on in its reply, which is
+ * how the Super agent learns that the thread needs a larger machine.
+ */
+export const outOfMemoryNote = (exitCode: number | "interrupted" | null) =>
+	exitCode === 137
+		? " (killed, most likely because the machine ran out of memory: say so in your reply if you cannot do it with less)"
+		: "";
+
+/**
  * The exit code of a command somebody ended: Ctrl-C (130), or `kill` and the
  * like (143). 137 is not one: the system does that when memory runs out.
  */
@@ -267,7 +276,7 @@ export function backgroundCommandNotice(exit: BackgroundCommandExit): string {
 	const status =
 		exit.exitCode === "interrupted"
 			? "was interrupted (no exit status)"
-			: `finished with exit ${exit.exitCode}${exit.stopped === "timeout" ? " (stopped at its time limit)" : exit.stopped === "output_limit" ? " (stopped: output limit)" : ""}`;
+			: `finished with exit ${exit.exitCode}${exit.stopped === "timeout" ? " (stopped at its time limit)" : exit.stopped === "output_limit" ? " (stopped: output limit)" : outOfMemoryNote(exit.exitCode)}`;
 	const tail = exit.lastLines.trim();
 	const lastLines = tail
 		? tail.length > NOTICE_TAIL_CHARACTERS

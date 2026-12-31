@@ -64,6 +64,44 @@ export function effectiveMachineResources(
 	};
 }
 
+/** What asking for another size did to a thread's machine. */
+export type MachineChange =
+	/** No machine yet: its first one is made at this size. */
+	| { readonly kind: "first-start" }
+	/** It has the size now, files and processes kept. */
+	| { readonly kind: "grown" | "same"; readonly memoryGiB: number }
+	/** A machine only grows: it keeps what it has. */
+	| { readonly kind: "cannot-shrink"; readonly memoryGiB: number }
+	/** An overflow machine keeps the size it was made with. */
+	| { readonly kind: "fixed-size" }
+	/** The thread works on a person's computer. */
+	| { readonly kind: "on-computer" }
+	| { readonly kind: "refused"; readonly reason: string }
+	/** No clear answer: the larger size may still land. */
+	| { readonly kind: "unconfirmed" };
+
+/** The change in one sentence for the Super agent: what the machine is now, never what was hoped. */
+export function machineChangeText(size: MachineSizeId, change: MachineChange) {
+	switch (change.kind) {
+		case "first-start":
+			return `Its machine will be ${size} from its first start.`;
+		case "grown":
+			return `Its machine now has ${change.memoryGiB} GiB of memory (files kept).`;
+		case "same":
+			return `Its machine already had ${change.memoryGiB} GiB of memory.`;
+		case "cannot-shrink":
+			return `Its machine was not changed: a machine cannot shrink, it keeps ${change.memoryGiB} GiB of memory.`;
+		case "fixed-size":
+			return "Its machine was not changed: it is an overflow machine, whose size is fixed. Start a new thread for a larger one.";
+		case "on-computer":
+			return "No machine was changed: this thread works on a computer, not in the cloud.";
+		case "refused":
+			return `Its machine was not changed: ${change.reason}. The thread works on at its old size.`;
+		case "unconfirmed":
+			return `It is not confirmed that its machine is ${size} now; it may still have its old size.`;
+	}
+}
+
 /** "Large · 4 vCPU · 16 GiB RAM · 32 GiB disk": a machine size in words, for a hover card. */
 export function machineSpecText(id?: MachineSizeId | null) {
 	const size = machineSize(id ?? DEFAULT_MACHINE_SIZE);
