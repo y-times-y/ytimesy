@@ -2094,14 +2094,15 @@ export class Desktop {
 				const look = () => this.c.eval<string>(`JSON.stringify({value: ${COMPOSER}?.value, focused: document.activeElement === ${COMPOSER}, active: document.activeElement?.outerHTML.slice(0,160), disabled: ${COMPOSER}?.disabled, readOnly: ${COMPOSER}?.readOnly, rows: [...document.querySelectorAll('button[aria-label="Send queued message"]')].length, log: (window.__keys||[]).slice(-12)})`, false).catch((e) => String(e));
 				await this.c.eval(`if(!window.__keys){window.__keys=[];const t0=performance.now();for(const k of ["keydown","input","submit","focusin","focusout"])addEventListener(k,(e)=>window.__keys.push([Math.round(performance.now()),k,e.key||"",e.target.tagName,e.defaultPrevented]),true);addEventListener("keydown",(e)=>{const x=e;setTimeout(()=>window.__keys.push([Math.round(performance.now()),"after",x.key,x.defaultPrevented]),0)},true);}`, false);
 				const before = await look();
+				await this.c.eval(`(()=>{const t0=performance.now();let last="",prev=t0;window.__trace=[];clearInterval(window.__sampler);window.__sampler=setInterval(()=>{const now=performance.now();if(now-prev>300)window.__trace.push([Math.round(prev-t0),"STALL",Math.round(now-prev)]);prev=now;const c=${COMPOSER};const state=JSON.stringify([c&&c.value,c&&c.getAttribute("aria-busy"),document.activeElement===c,document.querySelector('#session-harness-select')?.textContent?.trim(),[...document.querySelectorAll('[data-queued]')].map((e)=>e.innerText.replace(/\\s+/g," ")),[...document.querySelectorAll('[role=alert],[role=status]')].map((e)=>e.textContent.trim()).filter(Boolean).slice(0,8),!!document.querySelector('button[aria-label^="Stop"]')]);if(state!==last){last=state;window.__trace.push([Math.round(now-t0),state]);}if(now-t0>12000)clearInterval(window.__sampler);},50)})()`, false);
 				await enter();
 				const seen = await waitFor(
 					this.c,
 					`document.body.innerText.includes(${JSON.stringify(text)})`,
 					4000,
 				);
-				if (!seen || attempt > 0)
-					console.info(`LOSTENTER | ${text} | attempt ${attempt} | seen ${seen} | ${Date.now() - at} ms | before ${before} | after ${await look()}`);
+				if (!seen || attempt > 0 || Date.now() - at > 800)
+					console.info(`LOSTENTER | ${text} | attempt ${attempt} | seen ${seen} | ${Date.now() - at} ms | before ${before} | after ${await look()} | trace ${await this.c.eval<string>("JSON.stringify(window.__trace||[])", false)}`);
 				if (seen) return;
 			} catch (error) {
 				console.info(`LOSTENTER | ${text} | attempt ${attempt} | threw ${String(error).slice(0, 200)}`);
