@@ -10,6 +10,7 @@ import {
 import Animated, { FadeIn, SlideInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { create } from "zustand";
+import { pressedControl } from "@/lib/pressed";
 import { color, radius, space } from "@/lib/theme";
 import { Icon, Press, Txt } from "./ui";
 
@@ -36,6 +37,7 @@ export function showMenu(menu: OpenMenu) {
 	ActionSheetIOS.showActionSheetWithOptions(
 		{
 			title: menu.title,
+			anchor: pressedControl(),
 			options: [...menu.items.map((item) => item.title), "Cancel"],
 			cancelButtonIndex: menu.items.length,
 			disabledButtonIndices: menu.items.flatMap((item, index) =>

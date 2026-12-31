@@ -15,6 +15,7 @@ import { Empty, Icon, Loading, Press, Txt } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
 import { projectName } from "@/lib/chats";
 import { color, space } from "@/lib/theme";
+import { column } from "@/lib/wide";
 import { readOpenPulls, useApp } from "@/stores/app";
 
 type Listed = { projectId: string; name: string; pull: RepositoryPullRequest };
@@ -97,7 +98,7 @@ function PullRow({ projectId, name, pull }: Listed) {
 				})
 			}
 			sink={0.985}
-			style={styles.row}
+			style={[styles.row, column]}
 			testID={`pull-${pull.number}`}
 		>
 			<Icon
