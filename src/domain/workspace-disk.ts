@@ -28,10 +28,18 @@ export function keepDiskReserveShell(file = DISK_RESERVE_FILE) {
 	);
 }
 
+/**
+ * ext4 keeps 5% of a disk for root (819 MB of 16 GB). A file root wrote, as
+ * that swap file was, fills this part too, and then the freed reserve goes to
+ * root alone. Without the hold it goes to the chat's user.
+ */
+const releaseReserve = (file: string) =>
+	`disk=$(findmnt -nvo SOURCE -T ${file}); rm -f ${file}; [ ${freeMegabytes(`"$(dirname ${file})"`)} -lt ${FREE_MB_COUNTED_AS_FULL} ] && sudo -n tune2fs -r 0 "$disk"`;
+
 /** `command`, run after giving the reserve back to a full disk. */
 export function withDiskReserve(command: string, file = DISK_RESERVE_FILE) {
 	return `${quietly(
-		`[ -e ${file} ] && [ ${freeMegabytes(file)} -lt ${FREE_MB_COUNTED_AS_FULL} ] && rm -f ${file}`,
+		`[ -e ${file} ] && [ ${freeMegabytes(file)} -lt ${FREE_MB_COUNTED_AS_FULL} ] && { ${releaseReserve(file)}; }`,
 	)}
 ${command}`;
 }

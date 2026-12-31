@@ -3,6 +3,7 @@ import {
 	chmodSync,
 	existsSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	statSync,
 	writeFileSync,
@@ -36,7 +37,13 @@ function guestWithFree(freeMb: number | "unknown") {
 		freeMb === "unknown" ? "exit 1" : `echo '${freeMb * 256}*4096'`;
 	writeFileSync(join(bin, "stat"), `#!/bin/sh\n${answer}\n`);
 	writeFileSync(join(bin, "fallocate"), '#!/bin/sh\necho "$2" > "$3"\n');
-	for (const name of ["stat", "fallocate"]) chmodSync(join(bin, name), 0o755);
+	writeFileSync(join(bin, "findmnt"), "#!/bin/sh\necho /dev/vda\n");
+	writeFileSync(
+		join(bin, "sudo"),
+		`#!/bin/sh\nprintf "%s\\n" "$*" >> ${join(directory, "as-root")}\n`,
+	);
+	for (const name of ["stat", "fallocate", "findmnt", "sudo"])
+		chmodSync(join(bin, name), 0o755);
 	return (command: string, input = "") =>
 		spawnSync("sh", ["-c", command], {
 			input,
@@ -71,6 +78,14 @@ describe("a machine's disk reserve", () => {
 		expect(ran.stdout).toBe("freed\n");
 	});
 
+	it("goes to the chat's user when a file of root's took root's part of the disk too", () => {
+		writeFileSync(reserve, "");
+		guestWithFree(0)(withDiskReserve(":", reserve));
+		expect(readFileSync(join(directory, "as-root"), "utf8")).toBe(
+			"-n tune2fs -r 0 /dev/vda\n",
+		);
+	});
+
 	it.each([300, "unknown"] as const)(
 		"stays with %s MB free, and the command keeps its input, output and status",
 		(free) => {
@@ -85,6 +100,7 @@ describe("a machine's disk reserve", () => {
 				stderr: "oops\n",
 			});
 			expect(existsSync(reserve)).toBe(true);
+			expect(existsSync(join(directory, "as-root"))).toBe(false);
 		},
 	);
 });
