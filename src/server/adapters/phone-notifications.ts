@@ -5,6 +5,7 @@ import {
 	type PhoneRegistration,
 	phoneNotice,
 } from "#/domain/phone-notifications";
+import { WAKE_SENDERS } from "#/domain/session-item";
 import { database } from "./database";
 import { trackInvocationTask } from "./invocation-tasks";
 
@@ -68,9 +69,9 @@ const ENDED_THREAD_SQL = `with phones as (
 	 s.chat_role is not distinct from 'y2' as "superAgent",
 	 s.turn_status as "turnStatus",s.waiting_on as "waitingOn",
 	 case when s.chat_role is distinct from 'y2' then true
-	  else coalesce((select i.item->>'wake' from agent_session_item i
+	  else coalesce((select i.item->>'sentBy' from agent_session_item i
 	   where i.session_id=s.id and i.kind='userMessage'
-	   order by i.position desc limit 1),'false')<>'true' end as asked,
+	   order by i.position desc limit 1),'person')<>all($2::text[]) end as asked,
 	 exists(select 1 from api_turn t where t.session_id=s.id and t.state in ('queued','running'))
 	  or exists(select 1 from agent_peer_inbox q where q.recipient_id=s.id and not q.accepted) as "goesOn",
 	 (select jsonb_agg(jsonb_build_object('token',token,'needsYou',needs_you,'finished',finished)) from phones) as phones
@@ -80,6 +81,7 @@ const ENDED_THREAD_SQL = `with phones as (
 export async function tellPhones(sessionId: string) {
 	const { rows } = await database().query<EndedRow>(ENDED_THREAD_SQL, [
 		sessionId,
+		WAKE_SENDERS,
 	]);
 	const ended = rows[0];
 	const notice = ended && phoneNotice(ended);

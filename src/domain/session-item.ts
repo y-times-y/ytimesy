@@ -55,6 +55,9 @@ export type MessageSender =
 	/** ytimesy's own message (a project's setup, a pull request's chat). */
 	| "app";
 
+/** The senders whose message starts a turn nobody asked for just now. */
+export const WAKE_SENDERS = ["wake", "helper"] as const;
+
 export type UserMessageItem = {
 	readonly contextUsage?: Pick<CodexUsage, "context" | "compacting">;
 	readonly apiUsage?: ApiTokenUsage;
