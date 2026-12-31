@@ -60,7 +60,10 @@ export type PhoneNotice = {
 /** What the person's phones say about it, or null for nothing. */
 export function phoneNotice(ended: EndedThread): PhoneNotice | null {
 	const outcome = endedTurnOutcome(ended);
-	if (outcome !== "needs-you" && (ended.goesOn || (ended.superAgent && !ended.asked)))
+	if (
+		outcome !== "needs-you" &&
+		(ended.goesOn || (ended.superAgent && !ended.asked))
+	)
 		return null;
 	return {
 		setting: noticeSetting(outcome),
