@@ -6,6 +6,7 @@ import {
 } from "./local-capabilities";
 import { parseLocalRouteId } from "./local-route";
 import { modelTier, SUBSCRIPTION_MODEL_EQUIVALENTS } from "./model-failover";
+import { routeLimitLines } from "./plan-limits";
 import type { ResolvedChildModel } from "./role-models";
 import type { SubagentBudget } from "./subagent";
 import {
@@ -25,7 +26,7 @@ import {
 export const SUBAGENT_MODELS_TOOL = "agent_models";
 
 export const SUBAGENT_MODELS_DESCRIPTION =
-	"The models an agent can run on right now, each with its id, cost class and reasoning levels: what to pick from when a helper's work suits a quicker, a stronger or simply a different model than the default.";
+	"The models an agent can run on right now, each with its id, cost class and reasoning levels, and your usage limits: how much of each plan is left and when it resets. What to pick from when a helper's work suits a quicker, a stronger or simply a different model than the default.";
 
 /** What choosing gains: said wherever an agent learns of the two fields. */
 export const SUBAGENT_MODEL_GAIN =
@@ -107,11 +108,12 @@ const COST: Record<NonNullable<ThreadModel["tier"]>, string> = {
 	fast: "cheap",
 };
 
-/** `agent_models` result: one line per usable model. */
+/** `agent_models` result: what is left of each plan (a used-up one too), then one line per usable model. */
 export function subagentModelListText(
 	pool: readonly ThreadModel[],
 	onComputer: boolean,
 	leadModelId?: string,
+	now = Date.now(),
 ) {
 	const usable = pool.filter((model) => model.usable || model.asksFirst);
 	if (!usable.length) return "No other model is usable right now.";
@@ -119,6 +121,8 @@ export function subagentModelListText(
 		onComputer
 			? "This computer's models only. Same limits as your own."
 			: "Same limits as your own.",
+		...routeLimitLines(pool, now),
+		"Models:",
 		...usable.map((model) =>
 			[
 				model.id,
@@ -127,6 +131,7 @@ export function subagentModelListText(
 				model.reasoning.length
 					? `reasoning ${model.reasoning.join("/")}${model.defaultReasoning ? ` (default ${model.defaultReasoning})` : ""}`
 					: "no reasoning setting",
+				onComputer ? "" : `on ${model.route}`,
 				model.nearlySpent ? "plan nearly used up" : "",
 				model.asksFirst ? "paid key: the person is asked first" : "",
 				model.id === leadModelId ? "your own model" : "",

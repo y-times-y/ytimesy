@@ -2370,7 +2370,9 @@ async function runApiTurnAttempt(
 			signal: abort.signal,
 			waitDeadlineAt: step?.waitDeadlineAt,
 			roleModels: variant.roleModels,
-			modelChoice: variant.subagentModel === "on",
+			// Only the Y that has no tools of its own goes without: a Claude Code
+			// chat in a Y project works itself.
+			modelChoice: variant.subagentModel === "on" && !yAgent,
 			personCanAnswer: rootChat,
 			helperMachine: sharedMachine ? "worktree" : "fork",
 			lead: variant.lead,

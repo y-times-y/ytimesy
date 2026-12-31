@@ -98,7 +98,7 @@ export function claudeCodeDelegation(
 		`Helpers get only your brief (goal, paths, findings, constraints, report format; what not to touch) and report back as messages that wake you: do not poll. Readers (role researcher, reviewer; checker for pass or fail) share your VM read-only: use them freely, one reader per file or question when a request names several, started together in one step.${reader ? " You may start only readers." : ` Writers edit ${sharedMachine ? SHARED_WRITER_PLACE : "on a fork of your VM"}: one writer per part when the work splits into independent edits, together, with the interfaces in the briefs; do your own part meanwhile, then integrate and run the final checks. Do dependent steps, one small lookup or one quick edit yourself.`}`,
 		...(toolNames.includes(SUBAGENT_MODELS_TOOL)
 			? [
-					`mcp__ytimesy__agent's ${SUBAGENT_MODEL_GAIN}. mcp__ytimesy__agent_models lists what can run now.`,
+					`mcp__ytimesy__agent's ${SUBAGENT_MODEL_GAIN}. mcp__ytimesy__agent_models lists what can run now and how much of each plan is left.`,
 				]
 			: []),
 		...(toolNames.includes(CHANGE_MODEL_TOOL)

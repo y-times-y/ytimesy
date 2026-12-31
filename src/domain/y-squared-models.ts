@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { AgentProviderId } from "./agent-provider";
+import { type PlanLimits, routeLimitLines } from "./plan-limits";
 
 /**
  * Which model a thread runs on is Y²'s call (docs/y.md, "Choosing a thread's
@@ -35,6 +36,8 @@ export type ThreadModel = {
 	readonly unavailable?: string;
 	/** A plan window is at 90% or more: usable, but close to the limit. */
 	readonly nearlySpent?: boolean;
+	/** What is left of its plan, as last read. Absent: not known, or no plan. */
+	readonly limits?: PlanLimits;
 	/** What a turn on it costs the person: a prepaid plan, or their API key's bill. Absent: not known. */
 	readonly billing?: "plan" | "key";
 	/**
@@ -125,7 +128,7 @@ export function modelChoiceLine(model: ThreadModel) {
 }
 
 /** The `list_models` result: every model with its route, strength note and whether it can run now. */
-export function modelListText(choices: ThreadModelChoices) {
+export function modelListText(choices: ThreadModelChoices, now = Date.now()) {
 	if (!choices.models.length)
 		return choices.noneReason ?? NO_ACCOUNT_MODEL_REASON;
 	return [
@@ -135,6 +138,8 @@ export function modelListText(choices: ThreadModelChoices) {
 		choices.failover
 			? "Automatic failover is ON: a turn whose plan runs out continues on another route by itself."
 			: "Automatic failover is OFF: a turn whose plan runs out stops, so never pick a route that is nearly used up.",
+		...routeLimitLines(choices.models, now),
+		"Models:",
 		...choices.models.map(modelChoiceLine),
 	].join("\n");
 }
@@ -287,7 +292,7 @@ export const setThreadModelInput = z.object({
 export const listModelsInput = z.object({});
 
 export const Y_SQUARED_LIST_MODELS_DESCRIPTION =
-	"The models you can start a thread on, or switch one to: each with its id, the route it runs on (Codex plan, Claude plan, an API key, Grok, Gemini, OpenRouter…), a one-line strength/speed/cost note, whether it is usable right now (not a plan that is used up), its reasoning levels and speeds, and whether automatic failover is on. Call it before choosing a model, and when a thread hit a limit.";
+	"The models you can start a thread on, or switch one to: each with its id, the route it runs on (Codex plan, Claude plan, an API key, Grok, Gemini, OpenRouter…), a one-line strength/speed/cost note, whether it is usable right now (not a plan that is used up), its reasoning levels and speeds, how much of each plan is left and when it resets, and whether automatic failover is on. Call it before choosing a model, and when a thread hit a limit.";
 export const Y_SQUARED_SET_THREAD_MODEL_DESCRIPTION =
 	"Change the model of one of this project's threads. It keeps its conversation and checkpoint; the new model takes over from the thread's NEXT turn, and one quiet line (\"Model changed to X by the Super agent\") is added to the thread. An idle thread changes at once. A working thread is refused (its running turn finishes on its current model) unless interrupt is true: that stops the running turn first, then switches. Messages already waiting in the thread move to the new model too. Refused for threads that are not this person's and for yourself. An unknown or unavailable model is an error that lists the valid choices; it never falls back to a different one. Pass the thread's id from the threads list and a model from list_models.";
 
