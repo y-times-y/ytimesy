@@ -109,6 +109,10 @@ export default function RootLayout() {
 								options={{ ...sheet, sheetAllowedDetents: [0.65, 1] }}
 							/>
 							<Stack.Screen
+								name="ai-permission"
+								options={{ ...sheet, sheetAllowedDetents: [0.65, 1] }}
+							/>
+							<Stack.Screen
 								name="step"
 								options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }}
 							/>

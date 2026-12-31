@@ -124,6 +124,8 @@ function seed() {
 		sessions: new Set(["test"]),
 		codes: new Map(),
 		requests: [],
+		strict: false,
+		training: null,
 		projects: [
 			{ id: web, name: "web", fullName: "acme/web", branch: "main", repositoryId: 1, installationId: 1, yEnabled: true, ySquaredId: "aaaaaaaa-0000-4000-8000-0000000000y2".replace("y2", "f2") },
 			{ id: api, name: "api", fullName: "acme/api", branch: "main", repositoryId: 2, installationId: 1 },
@@ -827,6 +829,18 @@ function callFunction(name, data) {
 		case "claudePlanUsageFn":
 			if (!state.plans.has("claude")) return null;
 			return { status: "allowed", resetsAt: null, readAt: Date.now(), windows: [{ id: "5h", usedPercent: 12, resetsAt: Date.now() + 9_000_000 }, { id: "7d", usedPercent: 44, resetsAt: Date.now() + 300_000_000 }] };
+		case "readPrivacyRegionFn":
+			return { strict: state.strict, analyticsOptIn: state.strict, replayConsent: false };
+		case "readCloudConsentFn":
+			return { answered: state.training !== null };
+		case "answerCloudConsentFn":
+			state.training ??= data.enabled;
+			return { enabled: state.training, policyVersion: data.policyVersion, changedAt: new Date().toISOString() };
+		case "readTrainingConsentFn":
+			return { enabled: state.training === true, policyVersion: null, changedAt: null };
+		case "saveTrainingConsentFn":
+			state.training = data.enabled;
+			return { enabled: data.enabled, policyVersion: data.policyVersion, changedAt: new Date().toISOString() };
 		default:
 			return null;
 	}
@@ -847,6 +861,7 @@ const server = createServer(async (request, response) => {
 		if (url.searchParams.get("account") === "new") seedNew();
 		else seed();
 		state.asleep = url.searchParams.get("machine") === "asleep";
+		state.strict = url.searchParams.get("region") === "strict";
 		state.creation = url.searchParams.get("creation") ?? "yes";
 		if (url.searchParams.has("computer")) seedComputer(url.searchParams.get("computer"));
 		for (const session of sessions) state.sessions.add(session);
@@ -859,6 +874,7 @@ const server = createServer(async (request, response) => {
 			merged: [...state.merged],
 			deletions: state.deletions,
 			phone: state.phone ?? null,
+			training: state.training ?? null,
 			projects: state.projects.map(({ fullName }) => fullName),
 			plans: [...state.plans],
 			githubConnected: state.githubConnected,

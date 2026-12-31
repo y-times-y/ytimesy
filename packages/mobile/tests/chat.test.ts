@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	projects: [] as unknown[],
 	askComputer: vi.fn(),
 	stored: new Map<string, unknown>(),
+	mayReachAi: vi.fn(),
 }));
 vi.mock("@/lib/api", () => {
 	class ApiError extends Error {
@@ -34,6 +35,7 @@ vi.mock("@/lib/storage", () => ({
 	writeStored: (key: string, value: unknown) => mocks.stored.set(key, value),
 }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `message-${++mocks.ids}` }));
+vi.mock("@/stores/ai-permission", () => ({ mayReachAi: mocks.mayReachAi }));
 vi.mock("@/stores/notifications", () => ({ offerNotifications: () => undefined }));
 vi.mock("@/stores/app", () => ({
 	noteChat: () => undefined,
@@ -70,10 +72,22 @@ const sent = () => mocks.call.mock.calls.filter(([name]) => name === "send").map
 beforeEach(() => {
 	mocks.stored.clear();
 	mocks.call.mockReset();
+	mocks.mayReachAi.mockReset().mockResolvedValue(true);
 	mocks.call.mockImplementation(async (name: string, data: never) => answers[name]?.(data));
 });
 
 describe("a thread on the phone", () => {
+	it("nothing leaves the phone without the permission, and the draft stays", async () => {
+		const { chat, state } = await opened();
+		mocks.mayReachAi.mockResolvedValue(false);
+		chat.setDraft("not yet");
+		await chat.sendDraft();
+		expect(await chat.send("Continue")).toBe(false);
+		expect(sent()).toEqual([]);
+		expect(state().draft).toBe("not yet");
+		expect(shown(state())).toEqual(["first"]);
+	});
+
 	it("a refusal inside an answer leaves the thread and the draft as they were", async () => {
 		const { chat, state } = await opened();
 		answers.send = () => ({ agentSessionId: null, items: [], connection: { status: "failed", message: "A turn is already running." } });
