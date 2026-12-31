@@ -359,6 +359,7 @@ import { SendBlockStep } from "./send-block-step";
 import { SessionControls } from "./session-controls";
 import {
 	computerChatDeviceId,
+	endReadyOnComputer,
 	isLiveComputer,
 	noteChatModel,
 	noteChatMovedToCloud,
@@ -2541,6 +2542,8 @@ export function SessionLauncher({
 		parseLocalRouteId(modelId)?.provider === "claude-code"
 			? session.agentSessionId
 			: null;
+	// A new chat has no turn to start it as: this computer is told the folder.
+	const readyIn = newChat && !side ? localFolder : null;
 	const readyVariant = resolveReasoningLevel(selectedModel, reasoningId)?.id;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: each change of the draft keeps the waiting CLI longer.
 	useEffect(() => {
@@ -2548,8 +2551,22 @@ export function SessionLauncher({
 			readyOnComputer(readyChat, {
 				modelId,
 				...(readyVariant ? { variant: readyVariant } : {}),
+				...(readyIn ? { newIn: readyIn } : {}),
 			});
-	}, [readyChat, modelId, readyVariant, draft]);
+	}, [readyChat, modelId, readyVariant, readyIn, draft]);
+	// The new chat goes elsewhere (the cloud, another provider): none waits for it.
+	// Never on a send, whose turn takes the one that waits.
+	const readiedNewChat = useRef<string | null>(null);
+	if (readyChat && readyIn) readiedNewChat.current = readyChat;
+	const goesElsewhere =
+		newChat &&
+		!(runsHere && parseLocalRouteId(modelId)?.provider === "claude-code");
+	useEffect(() => {
+		const readied = readiedNewChat.current;
+		if (!goesElsewhere || !readied) return;
+		readiedNewChat.current = null;
+		endReadyOnComputer(readied);
+	}, [goesElsewhere]);
 	// Start in the cloud: the message goes once the chat is placed there, through
 	// the cloud's own steps (its model, GitHub, the consent question).
 	const cloudProject = cloudProjectOfFolder(

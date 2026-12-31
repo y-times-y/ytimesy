@@ -168,6 +168,8 @@ export type ChatsRequest =
 			readonly chatId: string;
 			readonly modelId?: string;
 			readonly variant?: string;
+			/** The folder of a new chat, which has sent nothing yet. */
+			readonly newIn?: string;
 			readonly end?: true;
 	  }
 	| {
@@ -455,12 +457,14 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 			const chatId = id(raw.chatId);
 			const modelId = id(raw.modelId);
 			const variant = id(raw.variant, 40);
+			const newIn = id(raw.newIn, 4096);
 			if (!chatId || (!modelId && raw.end !== true)) return null;
 			return {
 				op: "ready",
 				chatId,
 				...(modelId ? { modelId } : {}),
 				...(variant ? { variant } : {}),
+				...(newIn ? { newIn } : {}),
 				...(raw.end === true ? { end: true as const } : {}),
 			};
 		}

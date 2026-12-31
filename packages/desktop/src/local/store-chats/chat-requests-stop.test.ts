@@ -40,3 +40,13 @@ it("answers false when no runner is there to stop anything", async () => {
 	const call = createChatsCall(() => null);
 	expect(await call({ op: "stop", chatId: "abc" })).toBe(false);
 });
+
+it("takes the folder of a new chat the person types in, and drops one that is not a path's length", () => {
+	const ready = { op: "ready", chatId: "abc", modelId: "m" };
+	expect(parseChatsRequest({ ...ready, newIn: "/work/app" })).toEqual({
+		...ready,
+		newIn: "/work/app",
+	});
+	for (const newIn of ["", 1, "a".repeat(4097)])
+		expect(parseChatsRequest({ ...ready, newIn })).toEqual(ready);
+});

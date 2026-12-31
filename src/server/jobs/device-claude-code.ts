@@ -127,6 +127,8 @@ import {
 import {
 	assertFolderAccess,
 	type ChatBranchRecord,
+	chatWorktreePlace,
+	dropPreparedWorktree,
 	ensureChatWorktree,
 	helperCheckout,
 	isFirstUserTurn,
@@ -134,6 +136,7 @@ import {
 	lastMessageConfirmsGitSetup,
 	localTurnCommit,
 	portCommitAuthor,
+	prepareChatWorktree,
 	git as runGit,
 } from "./device-workspace";
 import {
@@ -161,6 +164,7 @@ import {
 	claudeKey,
 	claudeProcess,
 	type KeptClaudes,
+	lastClaudeRecipe,
 	readClaudeRecipe,
 	saveClaudeRecipe,
 } from "./local-claude-kept";
@@ -577,26 +581,49 @@ const withMcpTimeout = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
  * servers and waits. No message is sent and no model is asked. It is started as
  * the chat's last turn started its own; the next turn takes it only when that
  * is still right (local-claude-kept.ts).
+ *
+ * A new chat has no turn before (`newIn`: the folder it will run in). It is
+ * started as that folder's last chat was, in the worktree its first turn would
+ * make; both go again when no message comes.
  */
 export async function startClaudeAhead(
 	chatId: string,
 	picked: { readonly model: string; readonly reasoning?: string },
 	options: Pick<
 		ClaudeCodeOnComputer,
-		"env" | "bin" | "allowed" | "background" | "kept"
-	>,
+		"env" | "bin" | "allowed" | "background" | "kept" | "chatBranch"
+	> & { readonly newIn?: string },
 ): Promise<boolean> {
-	const { background, kept } = options;
-	if (!background || !kept || kept.busy(chatId)) return false;
+	const { background, kept, newIn } = options;
+	if (!background || !kept) return false;
+	const pick = JSON.stringify([newIn, picked.model, picked.reasoning]);
+	kept.endOtherPick(chatId, pick);
+	if (kept.busy(chatId)) return false;
 	const base = { ...(options.env ?? process.env) };
-	const recipe = readClaudeRecipe(recipeFile(base, chatId));
+	const own = readClaudeRecipe(recipeFile(base, chatId));
+	const isNew = Boolean(newIn) && !own && !readSessionId(base, chatId);
+	const last = isNew
+		? lastClaudeRecipe(
+				path.dirname(recipeFile(base, chatId)),
+				(one, id) =>
+					one.folder === newIn &&
+					one.model === picked.model &&
+					effortOf(one.args) ===
+						localClaudeEffortArgs({ reasoning: picked.reasoning })[1] &&
+					// A chat of its own: not a side chat, which works in its lead's worktree.
+					one.cwd === chatWorktreePlace(one.repository, id).directory,
+			)
+		: null;
+	const recipe = own ?? last;
+	const sessionId = isNew ? null : (recipe?.sessionId ?? null);
+	let cwd = recipe?.cwd ?? "";
 	const usable = () =>
 		recipe !== null &&
 		!kept.busy(chatId) &&
 		!background.running(chatId).length &&
-		readSessionId(base, chatId) === recipe.sessionId &&
+		readSessionId(base, chatId) === sessionId &&
 		options.allowed(recipe.folder) &&
-		fs.existsSync(recipe.cwd);
+		(isNew || fs.existsSync(cwd));
 	const no = (why: string) => {
 		debugStep("claude:not-ahead", { why });
 		return false;
@@ -604,12 +631,20 @@ export async function startClaudeAhead(
 	if (!recipe) return no("never started here");
 	if (!usable()) return no("not now");
 	const effort = localClaudeEffortArgs({ reasoning: picked.reasoning })[1];
-	if (
-		recipe.model !== picked.model ||
-		recipe.args[recipe.args.indexOf("--effort") + 1 || -1] !== effort
-	)
+	if (recipe.model !== picked.model || effortOf(recipe.args) !== effort)
 		return no("another model or effort");
 	if (await kept.lowMemory()) return no("low memory");
+	const unused = () => void dropPreparedWorktree(chatId, base);
+	if (isNew) {
+		const made = await prepareChatWorktree(
+			recipe.folder,
+			chatId,
+			base,
+			options.chatBranch,
+		);
+		if (!made) return no("no worktree ahead");
+		cwd = made.directory;
+	}
 	const server = await startLoopbackMcp({
 		tools: {},
 		listed: recipe.tools,
@@ -619,8 +654,7 @@ export async function startClaudeAhead(
 	const env = { ...base, ...recipe.env };
 	const launch = claudeLaunch(bin, [
 		...recipe.args,
-		"--resume",
-		recipe.sessionId,
+		...(sessionId ? ["--resume", sessionId] : []),
 		"--mcp-config",
 		server.configFile,
 		"--append-system-prompt",
@@ -631,17 +665,19 @@ export async function startClaudeAhead(
 		args: recipe.args,
 		prompt: recipe.prompt,
 		tools: recipe.tools,
-		cwd: recipe.cwd,
+		cwd,
 		repository: recipe.repository,
 		env,
 	});
 	// The message may have been sent meanwhile: its turn starts its own.
 	if ("error" in launch || !usable()) {
 		void server.close();
+		// Its turn, if one began, took the worktree.
+		if (!kept.busy(chatId)) unused();
 		return false;
 	}
 	const child = spawn(launch.command, launch.args, {
-		cwd: recipe.cwd,
+		cwd,
 		env,
 		detached: process.platform !== "win32",
 		windowsHide: true,
@@ -654,15 +690,19 @@ export async function startClaudeAhead(
 		process: running,
 		server,
 		key,
-		sessionId: recipe.sessionId,
-		cwd: recipe.cwd,
+		sessionId,
+		cwd,
 		env,
 		memory: recipe.memory,
 		ahead: true,
+		...(isNew ? { newChat: { picked: pick, unused } } : {}),
 	});
 	debugStep("claude:started-ahead", {});
 	return true;
 }
+
+const effortOf = (args: readonly string[]) =>
+	args[args.indexOf("--effort") + 1 || -1];
 
 /** The appended system prompt with the list of the memory notes at its end. */
 const withNotes = (prompt: string, index: string) =>
@@ -1746,6 +1786,8 @@ async function runClaudeCodeTurn(
 	const words = createClaudeLiveWords(turn.id);
 	/** What it does while there are no words. */
 	const step = createClaudeLiveStep(turn.id);
+	/** Its first thinking, and its first words, were shown. */
+	const begunShowing = new Set<string>();
 	/** Every write stores the chat's items: the words go out in our own loop's windows. */
 	const live = turnProgressWriter(
 		async () => publish(),
@@ -1788,10 +1830,17 @@ async function runClaudeCodeTurn(
 		const at = String(offset);
 		offset += line.length + 1;
 		if (!settled) {
-			const written = words.line(step.line(items, line), line);
+			const stepped = step.line(items, line);
+			const written = words.line(stepped, line);
 			if (written !== items) {
 				items = [...written];
-				live.stream(items, live.window(items));
+				// The first ones go out at once: they do not wait for the window
+				// that the step before them opened.
+				const kind = written === stepped ? null : items.at(-1)?.kind;
+				if (kind && !begunShowing.has(kind)) {
+					begunShowing.add(kind);
+					live.offer(items);
+				} else live.stream(items, live.window(items));
 			}
 		}
 		trackTasks(line);

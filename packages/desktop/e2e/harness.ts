@@ -1826,6 +1826,8 @@ export class Desktop {
 			source?: string;
 			/** The first message is sent with the send timer on (`timedSend`); its timings are returned. */
 			timed?: boolean;
+			/** What happens between the last key and Enter. */
+			typed?: () => Promise<void>;
 		} = {},
 	) {
 		await this.openSidebar();
@@ -1840,6 +1842,10 @@ export class Desktop {
 		await this.inFolder(options.folder ?? this.options.repos?.[0]);
 		const model = await this.pickModel(options.model ?? 0, options.source);
 		let timing: SendTiming | null = null;
+		if (options.typed) {
+			await this.typeInComposer(text);
+			await options.typed();
+		}
 		if (options.timed) timing = await this.timedSend(text);
 		else await this.send(text);
 		await must(this.c, openedAfter(before), "the new chat to open", 30_000);

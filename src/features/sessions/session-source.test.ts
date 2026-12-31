@@ -489,3 +489,23 @@ describe("a read the server answered while this computer's store opened", () => 
 		expect(view.items).toHaveLength(0);
 	});
 });
+
+describe("typing in a chat here", () => {
+	it("names a new chat's folder, asks once while typing goes on, and again after it was ended", async () => {
+		const ready = vi.fn(async () => true);
+		bridge.current = { ready };
+		const { readyOnComputer, endReadyOnComputer } = await import(
+			"./session-source"
+		);
+		const chatId = "44444444-4444-4444-8444-444444444444";
+		const picked = { modelId: "local/claude-code/m", newIn: "/work/app" };
+		readyOnComputer(chatId, picked);
+		readyOnComputer(chatId, picked);
+		expect(ready.mock.calls).toEqual([[{ chatId, ...picked }]]);
+		readyOnComputer(chatId, { ...picked, newIn: "/work/other" });
+		expect(ready).toHaveBeenCalledTimes(2);
+		endReadyOnComputer(chatId);
+		readyOnComputer(chatId, picked);
+		expect(ready).toHaveBeenCalledTimes(4);
+	});
+});

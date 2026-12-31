@@ -62,6 +62,7 @@ import {
 	deviceApiTurnWorkspace,
 	localTurnCommit,
 	portCommitAuthor,
+	removeLeftWorktrees,
 } from "./device-workspace";
 import { createLocalBackgroundWake } from "./local-background-wake";
 import { createChangeNotice } from "./local-change-notice";
@@ -1480,6 +1481,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	// What a restart left: unregistered sends are registered, waiting ones start.
 	resumeSends();
 	claudeBackground?.recover();
+	if (claudeKept)
+		void removeLeftWorktrees(options.env ?? process.env).catch(() => undefined);
 	chatWakes?.start();
 	for (const helperId of helperLink?.waiting() ?? [])
 		backgroundWake?.watch(helperId);
@@ -1519,7 +1522,12 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		 */
 		readyClaude: async (
 			chatId: string,
-			picked: { readonly modelId: string; readonly variant?: string } | null,
+			picked: {
+				readonly modelId: string;
+				readonly variant?: string;
+				/** A new chat's folder: it has sent nothing yet. */
+				readonly newIn?: string;
+			} | null,
 		) => {
 			if (!claudeKept) return false;
 			if (!picked) {
@@ -1528,7 +1536,15 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			}
 			const route = parseLocalRouteId(picked.modelId);
 			if (stopped || route?.provider !== "claude-code") return false;
-			if (!chatSettled(ownSend?.chatState(chatId) ?? "")) return false;
+			const state = ownSend?.chatState(chatId) ?? null;
+			const newIn =
+				state === null &&
+				picked.newIn &&
+				options.allowed(picked.newIn) &&
+				!options.worksInPlace?.(picked.newIn)
+					? picked.newIn
+					: undefined;
+			if (!newIn && !chatSettled(state ?? "")) return false;
 			const reasoning = apiReasoningEffort(picked.variant);
 			return startClaudeAhead(
 				chatId,
@@ -1538,6 +1554,10 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					...(options.env ? { env: options.env } : {}),
 					...(claudeBackground ? { background: claudeBackground } : {}),
 					kept: claudeKept,
+					...(options.local?.chatBranch
+						? { chatBranch: options.local.chatBranch }
+						: {}),
+					...(newIn ? { newIn } : {}),
 				},
 			).catch(() => false);
 		},
