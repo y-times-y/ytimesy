@@ -55,10 +55,6 @@ import {
 	isDirectTranscriptPath,
 	MAX_DIRECT_TRANSCRIPT_BYTES,
 } from "#/domain/direct-transcript";
-import {
-	CLAUDE_AGENT_SDK_MODULE,
-	claudeAgentSdkOnBox,
-} from "#/domain/guest-cli-pin";
 import type { LeanToolShape } from "#/domain/harness-model-profile";
 import {
 	HTML_PREVIEW_TOOL,
@@ -1314,6 +1310,7 @@ async function launchRun(
 				redact: input.redact,
 				sleep: input.sleep,
 				...(input.remote ? { boxHome: home } : {}),
+				older: { modelId: input.modelId, turnDirectory },
 			}),
 		),
 		input.reader
@@ -1451,7 +1448,7 @@ async function launchRun(
 	const argv = [
 		"/usr/local/bin/node",
 		`${inputs}/runner.mjs`,
-		input.remote ? claudeAgentSdkOnBox(home).module : CLAUDE_AGENT_SDK_MODULE,
+		sdk.module,
 		inputs,
 		input.cwd,
 	];

@@ -10,7 +10,7 @@ export function pinnedCodexInstallCommand(): string {
 
 /**
  * The Claude Agent SDK that Claude Code chats run on the chat's VM. The SDK
- * starts the Claude Code build bundled with its release: 0.3.358 bundles
+ * starts the Claude Code build bundled with its release: 0.3.358, say, bundles
  * Claude Code 2.1.358. A build must know every model the route lists: 0.3.321
  * did not know Opus 5.6 and Sonnet 5.6 (first in 2.1.354) and gave them a 200K
  * window instead of 1M (verified on 2026-12-31 against a mock Anthropic API,
@@ -62,6 +62,26 @@ ${CLAUDE_AGENT_SDK_CLAUDE_BINARY} --version >/dev/null`;
 }
 
 /**
+ * The oldest SDK a machine may still run a turn on while the pinned one is
+ * installed behind it (services/claude-agent-sdk.ts): the runner script was
+ * checked on it (docs/claude-sdk-images.md). Raise it with a runner change
+ * that needs a newer one.
+ */
+export const OLDEST_USABLE_CLAUDE_AGENT_SDK_VERSION = "0.3.321";
+/** Where the versions are, one folder each. */
+export const CLAUDE_AGENT_SDK_ROOT = "/opt/ytimesy-claude-agent-sdk";
+
+/** The entry module of the SDK in one version's folder. */
+export function claudeAgentSdkModuleIn(prefix: string) {
+	return `${prefix}/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs`;
+}
+
+/** The Claude Code build in one version's folder. */
+export function claudeAgentSdkBinaryIn(prefix: string) {
+	return `${prefix}/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude`;
+}
+
+/**
  * The same SDK on a runner box (infra/claude-runner-box). Its service user has
  * no sudo and /opt belongs to root, so a pin newer than the box is installed
  * under that user's home. A box whose first-boot setup already put this
@@ -75,6 +95,7 @@ export function claudeAgentSdkOnBox(home: string) {
 	const module = `${packages}/claude-agent-sdk/sdk.mjs`;
 	const binary = `${packages}/claude-agent-sdk-linux-x64/claude`;
 	return {
+		root,
 		module,
 		binary,
 		installScript: `set -eu
