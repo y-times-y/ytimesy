@@ -3,6 +3,7 @@ import { z } from "zod";
 import { XaiSubscriptionUnavailable } from "#/domain/api-turn-failure";
 import type { ConnectedModel } from "#/domain/model-connection";
 import {
+	modelRefusedResponse,
 	XAI_API_BASE_URL,
 	XAI_SUBSCRIPTION_LABEL,
 	type XaiSubscriptionStatus,
@@ -407,6 +408,9 @@ export function xaiSubscriptionFetch(
 				verdict,
 				body: xaiLogSnippet(body),
 			});
+			// The model, not the plan: the turn says so (apiModelFailureMessage),
+			// and the plan's other models are untouched.
+			if (verdict === "model-refused") return modelRefusedResponse(body);
 			if (verdict === "not-eligible") {
 				await recordXaiStatus(
 					database(),

@@ -1,4 +1,5 @@
 import { PGlite } from "@electric-sql/pglite";
+import { APICallError } from "ai";
 import {
 	afterAll,
 	afterEach,
@@ -10,7 +11,11 @@ import {
 	type MockInstance,
 	vi,
 } from "vitest";
-import { XaiSubscriptionUnavailable } from "#/domain/api-turn-failure";
+import {
+	apiModelFailureMessage,
+	XaiSubscriptionUnavailable,
+} from "#/domain/api-turn-failure";
+import { failoverReason } from "#/domain/model-failover-reason";
 import { XAI_REFUSAL_COOLDOWN_MS } from "#/domain/xai-subscription";
 import {
 	saveXaiSubscription,
@@ -112,6 +117,31 @@ afterEach(async () => {
 });
 
 describe("a 403 from xAI", () => {
+	it("for one model says so plainly, and leaves the plan and its other models alone", async () => {
+		await signIn(21_600);
+		const transport = api([
+			403,
+			{ error: "Your team does not have access to model grok-5-beta." },
+		]);
+		const response = await send(
+			xaiSubscriptionFetch("u1", connectionId, transport),
+		);
+		expect(response.status).toBe(403);
+		const error = new APICallError({
+			message: "refused",
+			url: "https://api.x.ai/v1/responses",
+			requestBodyValues: {},
+			statusCode: response.status,
+			responseBody: await response.clone().text(),
+			data: await response.json(),
+		});
+		expect(apiModelFailureMessage(error)).toBe(
+			"This model isn't available from your provider. Pick another model.",
+		);
+		expect(failoverReason(error)).toBeNull();
+		expect(await status()).toBe("ready");
+	});
+
 	it("does not mark the plan for a usage-limit refusal that names the subscription", async () => {
 		await signIn(21_600);
 		const transport = api([

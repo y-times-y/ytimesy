@@ -7,7 +7,7 @@
  * its models, locked. The model request is made by the computer with that
  * key; no row here is ever a cloud route.
  */
-import { OFFERED_API_MODELS } from "./api-model-list";
+import { CURRENT_API_MODELS, OFFERED_API_MODELS } from "./api-model-list";
 import { AUTHOR_LABELS, matchesModelSearch } from "./browse-models";
 import { modelNeedsCliUpdate } from "./cli-model-requirements";
 import type { CliId } from "./cli-tools";
@@ -135,9 +135,9 @@ export function localSections(
 		...new Set(OFFERED_API_MODELS.map((model) => model.author)),
 	].map((author): LocalSection => {
 		const direct = DIRECT_PROVIDER[author];
-		const rows = OFFERED_API_MODELS.filter(
+		const rows = CURRENT_API_MODELS.filter(
 			(model) => model.author === author,
-		).map((model): LocalSectionRow => {
+		).flatMap((model): LocalSectionRow[] => {
 			const directRoute =
 				direct && model.directId ? localRouteId(direct, model.directId) : null;
 			const keyRoute = localRouteId("openrouter", model.openRouterId);
@@ -147,13 +147,17 @@ export function localSections(
 					: routes.has(keyRoute)
 						? "openrouter"
 						: null;
-			return {
-				route: via === "openrouter" ? keyRoute : via ? directRoute : null,
-				label: model.label,
-				priceId: model.openRouterId,
-				logo: author === "x-ai" ? "grok" : author,
-				via,
-			};
+			// Only an account that has it is told of a limited-access model.
+			if (model.limitedAccess && !via) return [];
+			return [
+				{
+					route: via === "openrouter" ? keyRoute : via ? directRoute : null,
+					label: model.label,
+					priceId: model.openRouterId,
+					logo: author === "x-ai" ? "grok" : author,
+					via,
+				},
+			];
 		});
 		const served = rows.find((row) => row.via);
 		return {

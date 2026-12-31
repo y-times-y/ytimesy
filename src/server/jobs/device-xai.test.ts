@@ -151,6 +151,32 @@ describe("deviceXaiFetch", () => {
 		expect(bearerOf(transport.mock.calls[1] as never)).toBe("Bearer a3");
 	});
 
+	it("passes a refusal of one model on as the model's, not a spent plan", async () => {
+		const fetcher = deviceXaiFetch({
+			login: {
+				accessToken: "a",
+				refreshToken: "r",
+				expiresAt: Date.now() + 3_600_000,
+			},
+			save: async () => {},
+			transport: (async () =>
+				new Response(
+					JSON.stringify({
+						error: "Access to grok-5-beta is limited to selected teams.",
+					}),
+					{ status: 403 },
+				)) as never,
+		});
+		const response = await fetcher("https://api.x.ai/v1/responses", {
+			method: "POST",
+			body: "{}",
+		});
+		expect(response.status).toBe(403);
+		expect(await response.json()).toMatchObject({
+			error: { code: "model_not_found" },
+		});
+	});
+
 	it("says the sign-in expired when xAI rejects the refresh token", async () => {
 		const fetcher = deviceXaiFetch({
 			login: { accessToken: "a", refreshToken: "r", expiresAt: 1 },

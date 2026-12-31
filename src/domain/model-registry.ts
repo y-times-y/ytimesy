@@ -71,6 +71,12 @@ const XAI_LONG_CONTEXT: ApiLongContextTier = {
 	note: "Stays under the 200K price tier (2× price past it)",
 };
 
+/** docs.x.ai/docs/models/grok-5-beta: prompts reaching 256K are billed at the higher rate ($2/$6 vs $1/$3) for all tokens. */
+const GROK_5_LONG_CONTEXT: ApiLongContextTier = {
+	threshold: 256_000,
+	note: "Stays under the 256K price tier (2× price past it)",
+};
+
 const OPENAI_FAST: ApiModelSpeed = {
 	id: "fast",
 	providers: ["openai/fast"],
@@ -497,6 +503,29 @@ export const MODEL_REGISTRY: readonly RegisteredModel[] = [
 		imageInput: true,
 		price: null,
 		fallback: { tier: "fast", order: 40 },
+	},
+	{
+		// In beta for some accounts only. When it opens to everyone, remove
+		// `limitedAccess`: that is the whole change.
+		author: "x-ai",
+		label: "Grok 5 Beta",
+		openRouterId: "x-ai/grok-5-beta",
+		directId: "grok-5-beta",
+		limitedAccess: true,
+		longContext: GROK_5_LONG_CONTEXT,
+		contextWindow: 576_000,
+		imageInput: true,
+		price: {
+			input: 1,
+			output: 3,
+			cacheRead: 0.1,
+			longContext: {
+				aboveInputTokens: 256_000,
+				input: 2,
+				output: 6,
+				cacheRead: 0.2,
+			},
+		},
 	},
 	{
 		author: "x-ai",

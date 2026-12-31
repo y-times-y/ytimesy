@@ -826,6 +826,32 @@ describe("Grok accounts", () => {
 			connectionId: rowId,
 		});
 	});
+	it("switching never shows one account the limited-access models of another", async () => {
+		const { slotId, waitingId } = await twoGrok();
+		const model = (id: string) => ({
+			id,
+			label: id,
+			toolStreamingVerified: false,
+		});
+		const own = [model("grok-5-beta"), model("grok-4.7")];
+		await db.query(
+			"update model_connection set models=$1::jsonb,plan_usage=$2::jsonb",
+			[
+				JSON.stringify(own),
+				JSON.stringify({ grokModels: { checkedAt: Date.now(), models: own } }),
+			],
+		);
+		const ids = async () =>
+			(
+				(await db.query("select models from model_connection")).rows[0] as {
+					models: { id: string }[];
+				}
+			).models.map((row) => row.id);
+		await activateSubscriptionAccount(user, "grok", waitingId);
+		expect(await ids()).toEqual(["grok-4.7"]);
+		await activateSubscriptionAccount(user, "grok", slotId);
+		expect(await ids()).toEqual(["grok-5-beta", "grok-4.7"]);
+	});
 	it("a plan limit moves to the other account, resting this one until xAI's own reset", async () => {
 		const { slotId, waitingId } = await twoGrok();
 		const now = Date.now();
