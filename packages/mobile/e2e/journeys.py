@@ -493,6 +493,14 @@ def computer():
     assert not any("Attach an image" in t for t in texts()), "a computer takes text only"
     shot("computer-thread")
     see("shop · MacBook")
+    # Its terminal is on the computer: the menu says so, and opens nothing.
+    tap("Thread actions")
+    see("Open these in ytimesy on MacBook")
+    tap("Terminal")
+    see("Open these in ytimesy on MacBook")
+    shot("computer-menu")
+    back()
+    gone("Open these in ytimesy on MacBook")
     adb("shell", "input", "tap", *composer_at())
     time.sleep(0.8)
     write("and the cart")
