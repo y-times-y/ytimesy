@@ -32,10 +32,21 @@ it("reopens a refused progress stream quickly at first, capped at about 10 s", (
 });
 
 it("reconnects a dropped live socket silently, unless the relay said why", () => {
-	expect(silentReconnectDelayMs({ wasConnected: true, attempt: 0 })).toBe(500);
+	// The first reconnect is immediate; later ones back off.
+	expect(silentReconnectDelayMs({ wasConnected: true, attempt: 0 })).toBe(0);
 	expect(
 		silentReconnectDelayMs({ wasConnected: true, reason: "", attempt: 1 }),
-	).toBe(1_000);
+	).toBe(500);
+	// A reconnect refused before the shell answered keeps trying (a deploy).
+	expect(
+		silentReconnectDelayMs({ wasConnected: false, attempt: 1 }),
+	).toBe(500);
+	expect(
+		silentReconnectDelayMs({ wasConnected: false, attempt: 5 }),
+	).toBe(8_000);
+	expect(
+		silentReconnectDelayMs({ wasConnected: false, attempt: 6 }),
+	).toBeNull();
 	expect(
 		silentReconnectDelayMs({ wasConnected: true, attempt: 99 }),
 	).toBeNull();

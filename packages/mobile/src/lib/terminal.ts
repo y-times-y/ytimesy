@@ -92,7 +92,7 @@ export function openTerminal(
 			if (over) return;
 			clearTimeout(timer);
 			const delay = silentReconnectDelayMs({
-				wasConnected: live || attempt > 0,
+				wasConnected: live,
 				reason,
 				attempt,
 			});

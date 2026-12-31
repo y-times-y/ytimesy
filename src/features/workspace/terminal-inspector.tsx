@@ -65,6 +65,16 @@ export function TerminalInspector({
 		// The shell answered on this socket, and the relay sent no error.
 		let live = false;
 		let relayError = false;
+		// Back online or back on the tab: skip the rest of a pending backoff.
+		const reconnectNow = () => {
+			if (closed || reconnectTimer === undefined) return;
+			if (document.visibilityState === "hidden") return;
+			window.clearTimeout(reconnectTimer);
+			reconnectTimer = undefined;
+			setRetryGeneration((value) => value + 1);
+		};
+		window.addEventListener("online", reconnectNow);
+		document.addEventListener("visibilitychange", reconnectNow);
 		void (async () => {
 			const [{ Terminal }, { FitAddon }] = await Promise.all([
 				import("@xterm/xterm"),
@@ -225,6 +235,8 @@ export function TerminalInspector({
 		});
 		return closeOnPageHide(() => {
 			closed = true;
+			window.removeEventListener("online", reconnectNow);
+			document.removeEventListener("visibilitychange", reconnectNow);
 			window.clearTimeout(openTimer);
 			window.clearTimeout(reconnectTimer);
 			// Closed before the shell answered: no timing for this open.
