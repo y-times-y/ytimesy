@@ -31,7 +31,8 @@ vi.mock("freestyle", async (importOriginal) => {
 		},
 		exec: async ({ command }: { command: string }) => {
 			if (provider.state !== "running") throw new Error("exec on a paused VM");
-			provider.calls.push(`exec ${command}`);
+			// The disk reserve's shell comes first, on its own line.
+			provider.calls.push(`exec ${command.split("\n").at(-1)}`);
 			return { statusCode: 0, stdout: "", stderr: "" };
 		},
 	};

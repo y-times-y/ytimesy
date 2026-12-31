@@ -11,6 +11,7 @@
  */
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { totalmem } from "node:os";
 import { pathToFileURL } from "node:url";
 
 const LIST = "tests/known-type-errors.txt";
@@ -19,6 +20,27 @@ const PROJECTS = [
 	"tsconfig.workflows.json",
 	"tsconfig.edge-executor.json",
 ];
+
+/** Measured 2026-12-31: the app's check peaks at 3.9 GB, the edge's at 1.7 GB. */
+const MEGABYTES_FOR_THE_LARGEST = 5_500;
+const MEGABYTES_FOR_ALL_AT_ONCE = 10_000;
+/** Node's own limit is about 2 GB on an 8 GB machine, too little for the app. */
+const HEAP_MEGABYTES = 5_120;
+
+/**
+ * How a machine of this size can check the types. On a 4 GB one the kernel
+ * kills the check, or a swap file made for it fills the disk, so it is refused.
+ */
+export function planFor(memoryMegabytes: number) {
+	if (memoryMegabytes < MEGABYTES_FOR_THE_LARGEST) return "refuse";
+	return memoryMegabytes < MEGABYTES_FOR_ALL_AT_ONCE ? "in-turn" : "at-once";
+}
+
+function machineMegabytes() {
+	// A container's limit, or a huge number (0 on older kernels) without one.
+	const limit = process.constrainedMemory() || Number.POSITIVE_INFINITY;
+	return Math.floor(Math.min(totalmem(), limit) / 1_048_576);
+}
 
 /**
  * The desktop app and its proofs need Electron's types, which only its own
@@ -71,25 +93,53 @@ function check(project: string) {
 		const tsc = spawn(
 			"node_modules/.bin/tsc",
 			["--noEmit", "--pretty", "false", "--project", project],
-			{ stdio: ["ignore", "pipe", "inherit"] },
+			{
+				stdio: ["ignore", "pipe", "inherit"],
+				env: {
+					...process.env,
+					NODE_OPTIONS: `--max-old-space-size=${HEAP_MEGABYTES} ${process.env.NODE_OPTIONS ?? ""}`,
+				},
+			},
 		);
 		let output = "";
 		tsc.stdout.on("data", (chunk) => {
 			output += chunk;
 		});
 		tsc.on("error", reject);
-		tsc.on("close", (code) => {
+		tsc.on("close", (code, signal) => {
 			const errors = typeErrors(output, project);
 			// It stopped without saying why (out of memory): never a pass.
 			if (code !== 0 && !errors.length)
-				reject(new Error(`tsc ${project} exited ${code}: ${output}`));
+				reject(
+					new Error(
+						`tsc ${project} stopped (${signal ?? `exit ${code}`}) without a result, most likely out of memory. ${output}`,
+					),
+				);
 			else resolve(errors);
 		});
 	});
 }
 
+async function checkInTurn(projects: readonly string[]) {
+	const errors: Awaited<ReturnType<typeof check>> = [];
+	for (const project of projects) errors.push(...(await check(project)));
+	return errors;
+}
+
 async function main() {
-	const errors = (await Promise.all(PROJECTS.map(check))).flat();
+	const memory = machineMegabytes();
+	const plan = planFor(memory);
+	if (plan === "refuse") {
+		console.error(
+			`The type check needs a machine with ${MEGABYTES_FOR_THE_LARGEST} MB of memory; this one has ${memory} MB, so it did not run. Push the branch and let CI check it, or use a larger machine. Do not add a swap file: it can fill the disk.`,
+		);
+		process.exitCode = 1;
+		return;
+	}
+	const errors =
+		plan === "at-once"
+			? (await Promise.all(PROJECTS.map(check))).flat()
+			: await checkInTurn(PROJECTS);
 	if (process.argv.includes("--write")) {
 		const lines = errors.map(({ key }) => key).sort();
 		writeFileSync(LIST, `${lines.join("\n")}\n`);
