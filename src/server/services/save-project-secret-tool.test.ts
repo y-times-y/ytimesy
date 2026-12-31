@@ -68,7 +68,9 @@ describe("save_project_secret for GitHub", () => {
 				{ ...input, kind: "runtime", scope: "project" },
 				{},
 			);
-			expect(out.error).toMatch(/GitHub is connected; push the branch/);
+			expect(out.error).toMatch(
+				/GitHub is connected and `gh` works without a token; push the branch/,
+			);
 		}
 		expect(runInWorkspace).not.toHaveBeenCalled();
 		expect(save).not.toHaveBeenCalled();
