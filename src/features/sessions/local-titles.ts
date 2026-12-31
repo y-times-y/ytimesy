@@ -4,6 +4,7 @@ import type { LocalChatListEntry } from "#/domain/local-chat-reads";
 import { localChats, useLocalFirstActive } from "#/domain/local-first-active";
 import {
 	LOCAL_MESSAGE_TAKEN,
+	LOCAL_TURN_CHANGED,
 	noteLocalChatProjects,
 	readLocalChatEntries,
 } from "./session-source";
@@ -44,6 +45,7 @@ export function useLocalChatEntries(): readonly LocalChatListEntry[] | null {
 		const reread = trailingThrottle(read, IMPORT_REREAD_MS);
 		window.addEventListener(LOCAL_ENTRIES_CHANGED, read);
 		window.addEventListener(LOCAL_MESSAGE_TAKEN, read);
+		window.addEventListener(LOCAL_TURN_CHANGED, read);
 		const stopProgress =
 			desktopBridge()?.local?.agentSessions?.onImportProgress?.(reread);
 		return () => {
@@ -52,6 +54,7 @@ export function useLocalChatEntries(): readonly LocalChatListEntry[] | null {
 			reread.cancel();
 			window.removeEventListener(LOCAL_ENTRIES_CHANGED, read);
 			window.removeEventListener(LOCAL_MESSAGE_TAKEN, read);
+			window.removeEventListener(LOCAL_TURN_CHANGED, read);
 			stopProgress?.();
 		};
 	}, [active]);

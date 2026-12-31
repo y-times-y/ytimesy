@@ -78,6 +78,14 @@ export function sidebarChatStatus(input: {
 	return { kind: "idle" };
 }
 
+/** Since when a working thread is shown to work: its whole stretch, else its present turn. */
+export function shownWorkingSince(chat: {
+	readonly workedSince?: string | null;
+	readonly workingSince?: string | null;
+}): string | null {
+	return chat.workedSince ?? chat.workingSince ?? null;
+}
+
 /** "12s", "1m 12s", "1h 5m". */
 export function workingElapsed(sinceMs: number, nowMs: number): string {
 	const seconds = Math.max(0, Math.floor((nowMs - sinceMs) / 1000));

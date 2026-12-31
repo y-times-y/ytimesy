@@ -141,6 +141,8 @@ export function chatsFromAgentSessions(
 		readonly items?: unknown;
 		/** When Main's or a helper's active turn started, if one runs. */
 		readonly workingSince?: string | null;
+		/** When this stretch of work began, across its wake-ups. */
+		readonly workedSince?: string | null;
 		/** The thread's own machine size, when it has one. */
 		readonly machineSize?: MachineSizeId | null;
 		/** Opened but never used: the sidebar lists it only while it is open. */
@@ -179,6 +181,7 @@ export function chatsFromAgentSessions(
 				? { executionPlace: session.executionPlace }
 				: {}),
 			...(session.workingSince ? { workingSince: session.workingSince } : {}),
+			...(session.workedSince ? { workedSince: session.workedSince } : {}),
 			...(session.machineSize ? { machineSize: session.machineSize } : {}),
 			...(session.unused ? { unused: true as const } : {}),
 			...(session.waitsForSetup ? { waitsForSetup: true as const } : {}),

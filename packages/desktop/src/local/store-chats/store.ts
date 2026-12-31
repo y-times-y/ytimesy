@@ -38,6 +38,7 @@ import {
 	type SessionItem,
 	sessionTitleFromText,
 } from "../../../../../src/domain/session-item.ts";
+import { continuesStretch } from "../../../../../src/domain/work-stretch.ts";
 import { folderKey } from "../folder-key.ts";
 import { Sealer } from "./crypto.ts";
 
@@ -229,6 +230,11 @@ create index local_super_agent_by_project on local_super_agent(project_id);
 		version: 9,
 		sql: "create table local_wake (id text primary key, body blob not null);",
 	},
+	{
+		// When a chat's present stretch of work began (src/domain/work-stretch.ts). Written only by receiveTurn.
+		version: 10,
+		sql: "alter table chat add column work_started_at integer;",
+	},
 ];
 
 import {
@@ -409,6 +415,8 @@ export type ChatInfo = {
 	/** The local copy starts at the chat's first item (a chat begun before the store is read from the server). */
 	readonly fromStart: boolean;
 	readonly updatedAt: number;
+	/** When its last stretch of work began (src/domain/work-stretch.ts); null before the first turn that recorded it. */
+	readonly workStartedAt: number | null;
 	readonly title: string | null;
 	readonly meta: ChatMeta | null;
 };
@@ -421,6 +429,7 @@ type ChatRow = {
 	incomplete_reason: string | null;
 	from_start: number;
 	updated_at: number;
+	work_started_at: number | null;
 	title: Uint8Array | null;
 	meta: Uint8Array | null;
 	item_count: number;
@@ -937,6 +946,7 @@ export class ChatStore {
 					);
 			}
 			this.nameChat(input.chatId, input.items);
+			const workStartedAt = this.stretchStart(input);
 			this.prepare(
 				`insert into turn(id, chat_id, state, first_item_id, owner_epoch, started_at, model_id)
 				 values(?,?,?,?,?,?,?)
@@ -950,10 +960,40 @@ export class ChatStore {
 				this.now(),
 				input.modelId ?? null,
 			);
-			this.prepare("update chat set state='running' where id=?").run(
-				input.chatId,
-			);
+			this.prepare(
+				"update chat set state='running', work_started_at=? where id=?",
+			).run(workStartedAt, input.chatId);
 		});
+	}
+
+	/** When the stretch of work this turn belongs to began: now, unless it goes on with one (continuesStretch). */
+	private stretchStart(input: {
+		readonly chatId: string;
+		readonly turnId: string;
+		readonly items: readonly SessionItem[];
+	}): number {
+		const chat = this.prepare(
+			"select work_started_at s from chat where id=?",
+		).get(input.chatId) as { s: number | null } | undefined;
+		if (!chat?.s) return this.now();
+		// The same turn run again (after a restart) is the same work.
+		if (this.prepare("select 1 from turn where id=?").get(input.turnId))
+			return Number(chat.s);
+		const goesOn = continuesStretch({
+			lastTurn: this.lastTurnState(input.chatId),
+			opening: input.items.find((item) => item.kind === "userMessage"),
+			helperRuns: Boolean(
+				this.prepare(
+					"select 1 from local_helper where root_id=? and running=1 limit 1",
+				).get(input.chatId),
+			),
+			queued: Boolean(
+				this.prepare("select 1 from queue where chat_id=? limit 1").get(
+					input.chatId,
+				),
+			),
+		});
+		return goesOn ? Number(chat.s) : this.now();
 	}
 
 	/** Progress items: not durable on their own (a kill never loses them; power loss may lose the tail). */
@@ -1907,7 +1947,7 @@ export class ChatStore {
 	/** One chat's row for the page: null when this computer holds no copy. */
 	chatInfo(chatId: string): ChatInfo | null {
 		const row = this.prepare(
-			`select c.id, c.state, c.items_rev, c.incomplete, c.incomplete_reason, c.from_start, c.updated_at, c.title, c.meta,
+			`select c.id, c.state, c.items_rev, c.incomplete, c.incomplete_reason, c.from_start, c.updated_at, c.work_started_at, c.title, c.meta,
 			 (select coalesce(max(position)+1,0) from item where chat_id=c.id) as item_count
 			 from chat c where c.id=?`,
 		).get(chatId) as ChatRow | undefined;
@@ -1918,7 +1958,7 @@ export class ChatStore {
 	chatInfos(): ChatInfo[] {
 		return (
 			this.prepare(
-				`select c.id, c.state, c.items_rev, c.incomplete, c.incomplete_reason, c.from_start, c.updated_at, c.title, c.meta,
+				`select c.id, c.state, c.items_rev, c.incomplete, c.incomplete_reason, c.from_start, c.updated_at, c.work_started_at, c.title, c.meta,
 				 (select coalesce(max(position)+1,0) from item where chat_id=c.id) as item_count
 				 from chat c order by c.updated_at desc`,
 			).all() as ChatRow[]
@@ -1934,6 +1974,8 @@ export class ChatStore {
 			incomplete: row.incomplete === 1,
 			fromStart: row.from_start === 1,
 			updatedAt: Number(row.updated_at),
+			workStartedAt:
+				row.work_started_at === null ? null : Number(row.work_started_at),
 			title: row.title
 				? this.sealer.open(row.title, `chat-title|${row.id}`)
 				: null,

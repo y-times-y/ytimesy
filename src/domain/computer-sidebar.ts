@@ -20,6 +20,8 @@ export type ComputerListAnswer = {
 		readonly state: string;
 		/** What it waits on from the person (absent from an older app). */
 		readonly waitingOn?: ChatWaitingOn;
+		/** When its present stretch of work began (absent from an older app). */
+		readonly workedSince?: number;
 		readonly updatedAt: number;
 		/** The name of the chat's folder on that computer (its last segment). */
 		readonly group?: string;
@@ -71,6 +73,7 @@ export function computerListEntries(
 			: {}),
 		state: row.state,
 		...(row.waitingOn ? { waitingOn: row.waitingOn } : {}),
+		...(row.workedSince ? { workedSince: row.workedSince } : {}),
 		updatedAt: row.updatedAt,
 		itemsRev: 0,
 		complete: row.incomplete !== true,

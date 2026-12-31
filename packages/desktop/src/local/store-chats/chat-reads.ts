@@ -267,6 +267,9 @@ export function listChats(
 						: {}),
 				...(info.meta?.userTitle ? { named: true as const } : {}),
 				state: info.state,
+				...(info.state === "running" && info.workStartedAt
+					? { workedSince: info.workStartedAt }
+					: {}),
 				updatedAt: info.updatedAt,
 				itemsRev: info.itemsRev,
 				complete: isComplete(info),

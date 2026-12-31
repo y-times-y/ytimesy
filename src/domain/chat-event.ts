@@ -56,7 +56,7 @@ function commandName(command: string) {
 	return shown.charAt(0).toUpperCase() + shown.slice(1);
 }
 
-function commandsEnded(text: string): ChatEvent | null {
+export function commandsEnded(text: string): ChatEvent | null {
 	const found = [...text.matchAll(COMMAND_ENDED)];
 	if (!found.length || found[0]?.index !== 0) return null;
 	const commands = found.map((match, at): EndedCommand => {

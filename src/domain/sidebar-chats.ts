@@ -32,6 +32,8 @@ export type SidebarChat = {
 	readonly waitingOn?: ChatWaitingOn | null;
 	/** When Main's or a helper's active turn started, if one runs. */
 	readonly workingSince?: string | null;
+	/** When this stretch of work began, across its wake-ups (work-stretch.ts); absent: only workingSince is known. */
+	readonly workedSince?: string | null;
 	/** The thread's own machine size; absent when it takes the project's. */
 	readonly machineSize?: MachineSizeId | null;
 	/** Opened but nothing sent: "New chat" reuses it; listed only while open. */

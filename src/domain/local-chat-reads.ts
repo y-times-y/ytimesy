@@ -86,6 +86,8 @@ export type LocalChatListEntry = {
 	readonly state: string;
 	/** What it waits on from the person; absent for nothing, and from an older app. */
 	readonly waitingOn?: ChatWaitingOn;
+	/** While it runs: when this stretch of work began (epoch ms; work-stretch.ts); absent from an older app. */
+	readonly workedSince?: number;
 	readonly updatedAt: number;
 	readonly itemsRev: number;
 	/** The local copy is the whole chat and not marked incomplete: the page may read it. */
@@ -372,6 +374,9 @@ export function withLocalChats<
 				title: entry.title?.trim() || "New chat",
 				turnStatus: localTurnStatus(entry.state),
 				...(entry.waitingOn ? { waitingOn: entry.waitingOn } : {}),
+				...(entry.workedSince
+					? { workedSince: new Date(entry.workedSince).toISOString() }
+					: {}),
 				updatedAt: new Date(entry.updatedAt).toISOString(),
 				...(entry.model ? { listedModelId: entry.model } : {}),
 				...(here
@@ -412,16 +417,17 @@ export function withLocalRunning<
 		readonly id: string;
 		readonly turnStatus?: string;
 		readonly waitingOn?: ChatWaitingOn | null;
+		readonly workedSince?: string | null;
 	},
 >(
 	chats: readonly Chat[],
 	entries: readonly LocalChatListEntry[] | null,
 ): readonly Chat[] {
 	if (!entries?.length) return chats;
-	const running = new Set(
+	const running = new Map(
 		entries
 			.filter((entry) => entry.complete && entry.state === "running")
-			.map((entry) => entry.id),
+			.map((entry) => [entry.id, entry.workedSince] as const),
 	);
 	const waiting = new Map(
 		entries.flatMap((entry) =>
@@ -439,9 +445,18 @@ export function withLocalRunning<
 			changed = true;
 			return { ...chat, waitingOn };
 		}
-		if (!running.has(chat.id) || chat.turnStatus === "running") return chat;
+		if (!running.has(chat.id)) return chat;
+		// The computer's own start counts its wakes, which the server cannot see.
+		const at = running.get(chat.id);
+		const workedSince = at ? new Date(at).toISOString() : chat.workedSince;
+		if (chat.turnStatus === "running" && workedSince === chat.workedSince)
+			return chat;
 		changed = true;
-		return { ...chat, turnStatus: "running" as const };
+		return {
+			...chat,
+			turnStatus: "running" as const,
+			...(workedSince ? { workedSince } : {}),
+		};
 	});
 	return changed ? next : chats;
 }
