@@ -5,7 +5,7 @@
  * one are refused with this text instead of showing the user a card.
  */
 export const GITHUB_CREDENTIAL_REFUSAL =
-	"GitHub is connected; push the branch; the platform opens the pull request at the end of the turn.";
+	"GitHub is connected and `gh` works without a token; push the branch; the platform opens the pull request at the end of the turn.";
 
 /** On the person's own computer `gh` already has their login; only saving a token as a project secret is refused. */
 export const GITHUB_CREDENTIAL_REFUSAL_COMPUTER =

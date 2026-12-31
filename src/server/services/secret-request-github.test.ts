@@ -2,18 +2,16 @@ import { describe, expect, it } from "vitest";
 import { isGithubCredentialName } from "#/domain/github-credential-request";
 import { secretRequestTools } from "./secret-request-tool";
 
-const ask = (secrets: { name: string }[]) =>
-	(
-		secretRequestTools([]).request_project_secret?.execute as (
-			i: unknown,
-			o: unknown,
-		) => Promise<Record<string, unknown>>
+const ask = (secrets: { name: string }[]) => {
+	const execute = secretRequestTools([]).request_project_secret?.execute;
+	if (!execute) throw new Error("request_project_secret is not offered");
+	return (
+		execute as (i: unknown, o: unknown) => Promise<Record<string, unknown>>
 	)(
-		{
-			secrets: secrets.map((s) => ({ ...s, kind: "runtime", reason: "r" })),
-		},
+		{ secrets: secrets.map((s) => ({ ...s, kind: "runtime", reason: "r" })) },
 		{},
 	);
+};
 
 describe("request_project_secret for GitHub", () => {
 	it("names that are GitHub credentials", () => {
@@ -32,7 +30,7 @@ describe("request_project_secret for GitHub", () => {
 		expect(await ask([{ name: "GH_TOKEN" }])).toEqual({
 			requested: false,
 			error:
-				"GitHub is connected; push the branch; the platform opens the pull request at the end of the turn.",
+				"GitHub is connected and `gh` works without a token; push the branch; the platform opens the pull request at the end of the turn.",
 		});
 	});
 

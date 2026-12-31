@@ -1,3 +1,4 @@
+import { MACHINE_GH_LINK_DIRECTORY } from "#/domain/machine-gh";
 import {
 	machineGitReleaseScript,
 	machineGitSetupScript,
@@ -60,6 +61,7 @@ export function machineGitStep(
 						origin,
 						holder: owner.id,
 						token,
+						ghLinkDirectory: MACHINE_GH_LINK_DIRECTORY,
 					}),
 					30_000,
 				);

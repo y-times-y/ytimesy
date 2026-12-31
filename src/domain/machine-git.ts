@@ -1,3 +1,4 @@
+import { machineGhCommand, machineGhLinkScript } from "./machine-gh";
 import { posixShellQuoted as quote } from "./posix-command";
 
 /**
@@ -119,16 +120,25 @@ fi
  * Writes a holder's token (one file per holder, so chats sharing a VM and a
  * terminal open beside a turn keep theirs), the helper and the config, and
  * includes the config from the agent user's global git config once.
- * Everything is private to that user.
+ * Everything is private to that user. With `ghLinkDirectory`, `gh` works
+ * the same way (machine-gh.ts).
  */
 export function machineGitSetupScript(input: {
 	origin: string;
 	holder: string;
 	token: string;
+	ghLinkDirectory?: string;
 }) {
 	if (!holderFile.test(input.holder))
 		throw new Error("Invalid holder id for workspace git.");
 	const token = quote(input.token);
+	const gh = input.ghLinkDirectory
+		? `printf '%s' ${quote(machineGhCommand(input.origin, MACHINE_GIT_HOME_FOLDER))} > "$d/.gh"
+chmod 700 "$d/.gh"
+mv -f "$d/.gh" "$d/gh"
+${machineGhLinkScript(input.ghLinkDirectory, MACHINE_GIT_HOME_FOLDER)}
+`
+		: "";
 	return `set -eu
 umask 077
 d="$HOME/${MACHINE_GIT_HOME_FOLDER}"
@@ -142,7 +152,7 @@ chmod 700 "$d/.credential-helper"
 mv -f "$d/.credential-helper" "$d/credential-helper"
 printf '%s' ${quote(machineGitConfig(input.origin))} > "$d/.config"
 mv -f "$d/.config" "$d/config"
-git config --global --get-all include.path 2>/dev/null | grep -qxF ${quote(MACHINE_GIT_INCLUDE)} ||
+${gh}git config --global --get-all include.path 2>/dev/null | grep -qxF ${quote(MACHINE_GIT_INCLUDE)} ||
 	git config --global --add include.path ${quote(MACHINE_GIT_INCLUDE)}`;
 }
 

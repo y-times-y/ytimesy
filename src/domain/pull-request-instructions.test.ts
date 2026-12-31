@@ -36,10 +36,10 @@ function instructionSources(dir: string, found: string[] = []) {
 }
 
 describe("pull request instructions", () => {
-	it("tell the agent GitHub is connected, no token or gh, and what to say", () => {
+	it("tell the agent GitHub is connected, that gh works without a token, and what to say", () => {
 		expect(PULL_REQUEST_INSTRUCTIONS).toMatch(/already connected/);
 		expect(PULL_REQUEST_INSTRUCTIONS).toMatch(
-			/never use `gh`, ask for a GH_TOKEN/,
+			/`gh` works for this project's .*never ask for a token/,
 		);
 		expect(PULL_REQUEST_INSTRUCTIONS).toContain(
 			"Pushed branch <name>; the pull request is opened automatically.",
@@ -74,10 +74,11 @@ describe("pull request instructions", () => {
 			for (const banned of BANNED)
 				if (banned.test(text)) offenders.push(`${file}: ${banned}`);
 		}
-		// Allowed: detection of pasted secrets, the shell-title mapper and the
+		// Allowed: detection of pasted secrets, the shell-title mapper, the
+		// machine's own gh command (a program, not text for a model) and the
 		// local-import CLI and desktop hand-offs (the user's own machine, not the agent's).
 		const allowed =
-			/pasted-secrets\.ts|command-activity-title\.ts|github-credential-request\.ts|local-import|desktop-handoff\.ts/;
+			/pasted-secrets\.ts|command-activity-title\.ts|github-credential-request\.ts|machine-gh\.ts|local-import|desktop-handoff\.ts/;
 		expect(offenders.filter((line) => !allowed.test(line))).toEqual([]);
 	});
 });
@@ -116,7 +117,7 @@ describe("pullRequestNote", () => {
 		expect(prompt).toContain(PULL_REQUEST_INSTRUCTIONS);
 		expect(prompt).toContain("NOTE-LINE");
 		expect(PULL_REQUEST_REMINDER("NOTE-LINE")).toMatch(
-			/no gh or token.*NOTE-LINE/,
+			/`gh` works, no token needed.*NOTE-LINE/,
 		);
 	});
 });
@@ -133,15 +134,15 @@ describe("pull request instructions on the person's own computer", () => {
 			onComputer,
 		} as never);
 
-	it("a cloud chat still never uses gh", () => {
+	it("a cloud chat knows gh works", () => {
 		for (const text of [lean(false), full(false)])
-			expect(text).toContain("never use `gh`");
+			expect(text).toContain("`gh` works");
 	});
 
 	it("a computer chat gets no pull request or gh text at all", () => {
 		for (const text of [lean(true), full(true)]) {
 			expect(text).not.toContain(PULL_REQUEST_INSTRUCTIONS);
-			expect(text).not.toContain("never use `gh`");
+			expect(text).not.toContain("`gh` works");
 			expect(text).not.toContain("request_push_approval");
 			expect(text).not.toContain("opened automatically");
 			expect(text).not.toContain("gh auth");
@@ -154,7 +155,7 @@ describe("pull request instructions on the person's own computer", () => {
 	});
 
 	it("the resumed-session reminder is empty on a computer", () => {
-		expect(PULL_REQUEST_REMINDER("N")).toMatch(/no gh or token/);
+		expect(PULL_REQUEST_REMINDER("N")).toMatch(/`gh` works, no token needed/);
 		expect(PULL_REQUEST_REMINDER("N", true)).toBe("");
 	});
 

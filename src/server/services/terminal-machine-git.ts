@@ -1,3 +1,4 @@
+import { MACHINE_GH_LINK_DIRECTORY } from "#/domain/machine-gh";
 import {
 	machineGitReleaseScript,
 	machineGitSetupScript,
@@ -105,7 +106,12 @@ export async function startTerminalMachineGit(input: {
 	}, TERMINAL_TOKEN_RENEW_MS);
 	try {
 		const setup = await input.exec(
-			machineGitSetupScript({ origin, holder, token }),
+			machineGitSetupScript({
+				origin,
+				holder,
+				token,
+				ghLinkDirectory: MACHINE_GH_LINK_DIRECTORY,
+			}),
 			30_000,
 		);
 		if (setup.exitCode !== 0) throw new Error(`exit ${setup.exitCode}`);
