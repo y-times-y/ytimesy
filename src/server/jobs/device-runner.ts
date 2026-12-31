@@ -23,6 +23,7 @@ import { sessionItemsFromUnknown } from "#/domain/session-item";
 import { localSubagentModels } from "#/domain/subagent-model-choice";
 import { subscriptionTurnRevision } from "#/domain/subscription-turn";
 import type { DeviceMoveRequest } from "#/domain/turn-box-protocol";
+import type { ComputerThreadEnd } from "../../domain/computer-thread-end";
 import {
 	memoryCommandJournal,
 	withCommandJournal,
@@ -95,6 +96,7 @@ import {
 	startLocalSend,
 } from "./local-send";
 import { settleInterrupted } from "./local-settle";
+import { createThreadEnds } from "./local-thread-ends";
 import {
 	guardLocalTurn,
 	type LocalTurnGuardOptions,
@@ -221,6 +223,12 @@ export type DeviceRunnerOptions = {
 	 * keeps the record).
 	 */
 	readonly onLocalProgress?: (event: LocalProgressEvent) => void;
+	/** How a settled turn's thread ended, for the person's phone; null when the server knows it, or nothing is to be said. */
+	readonly threadEnd?: (
+		event: LocalProgressEvent & {
+			readonly settled: NonNullable<LocalProgressEvent["settled"]>;
+		},
+	) => ComputerThreadEnd | null;
 	/**
 	 * The desktop app's local store (docs/design/local-first-chats.md, phase
 	 * 1): each turn is also written there, beside the server. Absent: today's
@@ -601,7 +609,12 @@ async function runDeviceTurnWatched(
 export function startDeviceRunner(options: DeviceRunnerOptions) {
 	// A chat of this computer changed: the hub is told (a chat id and a counter,
 	// no content) so a browser that has it open reads it live now.
-	let tellHub: (chatId: string, n: number) => boolean = () => false;
+	let tellHub: (
+		chatId: string,
+		n: number,
+		ended?: ComputerThreadEnd,
+	) => boolean = () => false;
+	const threadEnds = createThreadEnds((chatId, end) => tellHub(chatId, 0, end));
 	const notice = options.hub
 		? createChangeNotice({ send: (chatId, n) => tellHub(chatId, n) })
 		: null;
@@ -610,6 +623,13 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			? (event: LocalProgressEvent) => {
 					options.onLocalProgress?.(event);
 					notice?.changed(event.sessionId);
+					const { settled } = event;
+					if (settled && options.hub)
+						threadEnds.ended(
+							event.turnId,
+							event.sessionId,
+							() => options.threadEnd?.({ ...event, settled }) ?? null,
+						);
 				}
 			: undefined;
 	/** Renewed in place (`renewIdentity`): every later call and connection presents the newest. */
@@ -949,6 +969,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				onUp: () => {
 					console.log("device hub connected: turns are pushed");
 					hubUp = true;
+					threadEnds.up();
 					schedulePoll();
 					// A push sent while the socket was down is not repeated: claim now,
 					// and fetch anything sealed that waited.
@@ -967,7 +988,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				},
 			})
 		: null;
-	tellHub = (chatId, n) => hub?.send({ t: "changed", chatId, n }) ?? false;
+	tellHub = (chatId, n, ended) =>
+		hub?.send({ t: "changed", chatId, n, ...(ended ? { ended } : {}) }) ??
+		false;
 	let pollTimer: ReturnType<typeof setTimeout> | undefined;
 	const pollDelay = () => {
 		if (hubUp) return HUB_SAFETY_POLL_MS;

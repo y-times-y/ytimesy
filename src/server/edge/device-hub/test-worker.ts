@@ -49,6 +49,9 @@ export class TestHub extends DeviceHubObject<Env> {
 			changed: async (userId, chatId) => {
 				await call(env, "changed", { userId, chatId });
 			},
+			ended: async (userId, deviceId, chatId, end) => {
+				await call(env, "ended", { userId, deviceId, chatId, end });
+			},
 		};
 	}
 }

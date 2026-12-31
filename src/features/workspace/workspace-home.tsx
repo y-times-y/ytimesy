@@ -3804,6 +3804,14 @@ export function WorkspaceHome({
 	useImportFinishAlert();
 	// New coding sessions on this computer appear by themselves (the desktop app, after a first import).
 	useSessionSyncNudges();
+	// An older app does not tell the server when a thread only it knows ends.
+	const untoldThreads = new Set(
+		desktopBridge()?.tellsThreadEnds
+			? []
+			: localEntries
+					?.filter((entry) => entry.localOnly)
+					.map((entry) => entry.id),
+	);
 	// Every project's threads and this computer's own, each once: the person
 	// waits on all of them, not only the project that is open.
 	const watchedChats = [
@@ -3836,6 +3844,7 @@ export function WorkspaceHome({
 					: chat.waitingOn,
 			role: chat.role ?? chat.chatRole,
 			updatedAt: chat.updatedAt,
+			onlyHere: untoldThreads.has(chat.id),
 			open: chat.id === activeSessionId,
 			sending: busyChatIds.includes(chat.id),
 			sends: sendsByChat.current.get(chat.id) ?? 0,

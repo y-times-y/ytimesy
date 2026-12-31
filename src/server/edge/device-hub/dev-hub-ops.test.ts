@@ -12,6 +12,7 @@ function fake(userHubUsers: string | undefined = "*") {
 		touch: async (...a) => (calls.push(["touch", ...a]), true),
 		offline: async (...a) => calls.push(["offline", ...a]),
 		changed: async (...a) => calls.push(["changed", ...a]),
+		ended: async (...a) => calls.push(["ended", ...a]),
 		inboxList: async (...a) => (calls.push(["list", ...a]), [{ id: "r1" }]),
 		inboxAck: async (...a) => (calls.push(["ack", ...a]), 2),
 		userHubUsers: () => userHubUsers,

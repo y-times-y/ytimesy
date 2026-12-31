@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { HERE_COUNTS_MS } from "#/domain/person-presence";
+import { type MessageSender, queuedUserItem } from "#/domain/session-item";
 
 // A thread's end rings on one device, on the real tables: the phones unless
 // the person is at a computer that rings, or has the thread in front of them.
@@ -10,11 +11,13 @@ const world = vi.hoisted(() => ({ database: undefined as unknown }));
 vi.mock("./database", () => ({ database: () => world.database }));
 
 import { noteHere } from "./person-presence";
-import { tellPhones } from "./phone-notifications";
+import { tellPhones, tellPhonesOfComputerThread } from "./phone-notifications";
 
 let db: PGlite;
 const CHAT = "10000000-0000-4000-8000-000000000001";
 const PROJECT = "20000000-0000-4000-8000-000000000001";
+const MAC = "30000000-0000-4000-8000-000000000001";
+const GONE = "30000000-0000-4000-8000-000000000002";
 const both = { needsYou: true, finished: true };
 const sent = vi.fn();
 
@@ -27,8 +30,10 @@ beforeAll(async () => {
 	 create table agent_session(id uuid primary key,user_id text,project_id uuid,title text,
 	  chat_role text,turn_status text,waiting_on text);
 	 create table agent_session_item(session_id uuid,position int,kind text,item jsonb);
+	 create table local_device(id uuid primary key,user_id text,platform text,revoked_at timestamptz);
 	 create table api_turn(session_id uuid,state text);
 	 create table agent_peer_inbox(recipient_id uuid,accepted boolean);
+	 insert into local_device values('${MAC}','me','darwin',null),('${GONE}','me','darwin',now());
 	 insert into auth_user values('me'),('other');
 	 insert into auth_session values('phone',now()+interval '1 day'),('old',now()-interval '1 day');
 	 insert into agent_session values('${CHAT}','me','${PROJECT}','Refunds',null,'completed',null);`);
@@ -104,4 +109,54 @@ it("a computer that may not notify leaves it to the phone, except the thread in 
 	await noteHere("me", { ...quiet, chatId: CHAT });
 	await tellPhones(CHAT);
 	expect(sent).toHaveBeenCalledTimes(1);
+});
+
+it("a computer's own thread rings by the same rule, without its title", async () => {
+	const ended = (userId = "me", deviceId = MAC) =>
+		tellPhonesOfComputerThread({
+			userId,
+			deviceId,
+			chatId: CHAT,
+			end: "question",
+		});
+	await ended();
+	expect(sent).not.toHaveBeenCalled();
+	await phone("phone");
+	await ended("other");
+	await ended("me", GONE);
+	expect(sent).not.toHaveBeenCalled();
+	await ended();
+	expect(sent).toHaveBeenCalledTimes(1);
+	expect(sent.mock.calls[0]?.[0]).toMatchObject({
+		title: "A thread on your Mac",
+		body: "Has a question for you",
+		data: { deviceId: MAC, sessionId: CHAT },
+	});
+	await noteHere("me", { ...both, chatId: null });
+	await ended();
+	expect(sent).toHaveBeenCalledTimes(1);
+});
+
+it("a Super agent that woke by itself is no news, one the person asked is", async () => {
+	await phone("phone");
+	const ends = async (sentBy: MessageSender) => {
+		sent.mockClear();
+		await db.query("delete from agent_session_item");
+		await db.query(
+			"insert into agent_session_item values($1,0,'userMessage',$2)",
+			[
+				CHAT,
+				JSON.stringify(queuedUserItem("news", "m", undefined, [], sentBy)),
+			],
+		);
+		await tellPhones(CHAT);
+		return sent.mock.calls.length;
+	};
+	await db.exec("update agent_session set chat_role='y2'");
+	expect(await ends("wake")).toBe(0);
+	expect(await ends("helper")).toBe(0);
+	expect(await ends("person")).toBe(1);
+	await db.exec("update agent_session set waiting_on='question'");
+	expect(await ends("wake")).toBe(1);
+	await db.exec("update agent_session set chat_role=null,waiting_on=null");
 });

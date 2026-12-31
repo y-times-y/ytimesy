@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+	computerPhoneNotice,
 	type EndedThread,
+	notificationThread,
 	phoneNotice,
 	phoneRegistration,
 } from "./phone-notifications";
@@ -57,4 +59,32 @@ it("takes only Expo push tokens", () => {
 	expect(ok("ExponentPushToken[abcdefgh12345678]")).toBe(true);
 	expect(ok("https://example.com/hook")).toBe(false);
 	expect(ok("ExponentPushToken[a b]")).toBe(false);
+});
+
+it("a computer's thread by its computer, never its title", () => {
+	const on = { deviceId: "d1", platform: "darwin", sessionId: "s1" };
+	expect(computerPhoneNotice({ ...on, end: "finished" })).toEqual({
+		setting: "finished",
+		title: "A thread on your Mac",
+		body: "Finished",
+		thread: { deviceId: "d1", sessionId: "s1" },
+	});
+	expect(
+		computerPhoneNotice({ ...on, platform: "linux", end: "failed" }),
+	).toMatchObject({
+		setting: "needsYou",
+		title: "A thread on your computer",
+		body: "Failed",
+	});
+	expect(computerPhoneNotice({ ...on, end: "question" })).toMatchObject({
+		setting: "needsYou",
+		body: "Has a question for you",
+	});
+});
+
+it("opens a thread by its project or its computer, not by its id alone", () => {
+	const reads = (data: unknown) => notificationThread.safeParse(data).success;
+	expect(reads({ projectId: "p", sessionId: "s" })).toBe(true);
+	expect(reads({ deviceId: "d", sessionId: "s" })).toBe(true);
+	expect(reads({ sessionId: "s" })).toBe(false);
 });

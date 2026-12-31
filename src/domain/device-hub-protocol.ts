@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { computerThreadEnd } from "./computer-thread-end";
 
 /**
  * The standing connection between a computer and the edge's DeviceHub Durable
@@ -249,6 +250,11 @@ export const deviceToHub = z.discriminatedUnion("t", [
 		t: z.literal("changed"),
 		chatId: z.string().uuid(),
 		n: z.number().int().min(0),
+		/**
+		 * The end of a thread only this computer knows, for the person's phone:
+		 * how it ended, never what it says. A word from a newer app is no end.
+		 */
+		ended: computerThreadEnd.optional().catch(undefined),
 	}),
 	/** More time for this request (a person is being asked to allow the read). */
 	z.object({

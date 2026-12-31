@@ -212,6 +212,8 @@ export interface DesktopBridge {
 	focusWindow?(): void;
 	/** Seconds since the person last used this computer, in any app; absent in older apps. */
 	idleSeconds?(): Promise<number>;
+	/** The app tells the server when a thread only it knows ends, so the phone can ring; absent in older apps. */
+	readonly tellsThreadEnds?: true;
 	/** macOS: the empty top bar moves the window (no CSS drag region); absent elsewhere and in older apps. */
 	startWindowDrag?(): void;
 	endWindowDrag?(): void;

@@ -57,7 +57,8 @@ export function useTurnFinishAlerts(
 		if (!inFront) document.title = tabTitle(document.title, true);
 		for (const chat of told) {
 			// Away from this computer: their phone rings.
-			if (!ringsHere(noticeSetting(chat.outcome))) continue;
+			const onlyHere = chats.find(({ id }) => id === chat.id)?.onlyHere;
+			if (!onlyHere && !ringsHere(noticeSetting(chat.outcome))) continue;
 			showNotification(
 				chat.title,
 				{

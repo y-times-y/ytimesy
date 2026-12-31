@@ -49,6 +49,7 @@ export type OpsState = {
 	presence: { userId: string; deviceId: string; [key: string]: unknown }[];
 	offline: string[];
 	changed: { userId: string; chatId: string }[];
+	ended: { userId: string; deviceId: string; chatId: string; end: string }[];
 	inbox: {
 		id: string;
 		chatId: string;
@@ -81,6 +82,7 @@ export async function startHubHarness(
 		presence: [],
 		offline: [],
 		changed: [],
+		ended: [],
 		inbox: [],
 		acked: [],
 	};
@@ -109,6 +111,7 @@ export async function startHubHarness(
 			}
 			if (op === "offline") state.offline.push(input.deviceId);
 			if (op === "changed") state.changed.push(input);
+			if (op === "ended") state.ended.push(input);
 			if (op === "inbox-list") result = { rows: state.inbox };
 			if (op === "inbox-ack") {
 				state.acked.push(...input.ids);
