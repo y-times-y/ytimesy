@@ -1,5 +1,6 @@
 import type { SessionTurnStatus } from "./session-item";
 import type { ChatWaitingOn } from "./sidebar-chats";
+import type { ThreadOutcome } from "./thread-notices";
 import { SUPER_AGENT_NAME } from "./y-squared";
 
 /** A chat as the finish alerts watch it. */
@@ -22,7 +23,8 @@ export type WatchedChat = {
 export type FinishedChat = {
 	readonly id: string;
 	readonly title: string;
-	readonly outcome: "finished" | "failed" | "needs-you";
+	readonly outcome: ThreadOutcome;
+	readonly waitingOn?: ChatWaitingOn | null | undefined;
 };
 
 /** What the last look at a chat left behind. */
@@ -34,6 +36,8 @@ export type SeenChat = {
 	readonly sends: number;
 	/** The row's `updatedAt` when its last turn was seen to end. */
 	readonly endedAt: string | null;
+	/** It waits on the person, and was seen to since it last ran. */
+	readonly waiting: boolean;
 };
 
 /**
@@ -46,6 +50,8 @@ export type SeenChat = {
  *   read before the end. The same row again (`updatedAt`) is not a new turn.
  * - A quick answer can start and end between two looks: a send counted since
  *   the last look, with nothing running now, is a turn that ended.
+ * - A chat that starts to wait on the person is told whenever that is seen: a
+ *   list can say a turn ended before it says what the chat waits on.
  */
 export function finishedChats(
 	seen: ReadonlyMap<string, SeenChat>,
@@ -64,19 +70,21 @@ export function finishedChats(
 		const sends = chat.sends ?? 0;
 		const missed = last !== undefined && !last.running && sends > last.sends;
 		const ended = !running && (Boolean(last?.running) || missed);
+		const waits = Boolean(chat.waitingOn && chat.waitingOn !== "failed");
+		const asks = !running && waits && last !== undefined && !last.waiting;
 		next.set(chat.id, {
+			waiting: !running && (waits || Boolean(last?.waiting)),
 			running,
 			asked: running && Boolean(chat.sending || (last?.running && last.asked)),
 			sends,
 			endedAt: ended ? (chat.updatedAt ?? null) : (last?.endedAt ?? null),
 		});
-		if (!ended) continue;
-		const outcome =
-			chat.waitingOn && chat.waitingOn !== "failed"
-				? "needs-you"
-				: chat.turnStatus === "failed" || chat.waitingOn === "failed"
-					? "failed"
-					: "finished";
+		if (!ended && !asks) continue;
+		const outcome = waits
+			? "needs-you"
+			: chat.turnStatus === "failed" || chat.waitingOn === "failed"
+				? "failed"
+				: "finished";
 		const superAgent = chat.role === "y2";
 		if (superAgent && !last?.asked && !missed && outcome !== "needs-you")
 			continue;
@@ -85,15 +93,10 @@ export function finishedChats(
 			// Its own title can be the text of the wake that started it.
 			title: superAgent ? SUPER_AGENT_NAME : chat.title,
 			outcome,
+			...(waits ? { waitingOn: chat.waitingOn } : {}),
 		});
 	}
 	return { finished, seen: next };
-}
-
-export function finishedChatBody(outcome: FinishedChat["outcome"]): string {
-	return { finished: "Finished", failed: "Failed", "needs-you": "Needs you" }[
-		outcome
-	];
 }
 
 const UNSEEN_MARK = "● ";

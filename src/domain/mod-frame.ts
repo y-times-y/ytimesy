@@ -1,4 +1,4 @@
-import { CANVAS_SANDBOX } from "./canvas";
+import { CANVAS_SANDBOX, leadingDoctypeEnd } from "./canvas";
 import { type FrameTheme, frameThemeStyle } from "./frame-theme";
 import { modBuiltinFiles } from "./mod-builtins";
 import { MOD_DATA_MESSAGES } from "./mod-data";
@@ -261,7 +261,6 @@ function bootScript(block: ModBlockBoot) {
 		.replace(/\u2029/g, "\\u2029");
 	return `<script>window.__ytimesyBlock=${json};</script>`;
 }
-const LEADING_DOCTYPE = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i;
 
 /** Text placed inside a script element cannot end it early. */
 function scriptSafe(code: string) {
@@ -312,10 +311,9 @@ export function modPageDocument(
 				() => `${bootScript(block)}${MOD_SDK_SCRIPT}`,
 			)
 		: themed;
-	const doctype = LEADING_DOCTYPE.exec(page);
-	if (!doctype)
+	const end = leadingDoctypeEnd(page);
+	if (!end)
 		return `<!doctype html><html><head>${head}</head><body>${page}</body></html>`;
-	const end = doctype[0].length;
 	return `${page.slice(0, end)}${head}${page.slice(end)}`;
 }
 

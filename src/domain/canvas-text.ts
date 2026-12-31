@@ -137,8 +137,9 @@ export function canvasOutline(html: string): string {
 			line
 				.replace(/\s+/g, " ")
 				.replace(/^\s*\|\s*/, "")
-				.replace(/(?:\s*\|\s*)+$/, "")
+				// Runs of empty cells become one mark first, so the end is one mark too.
 				.replace(/\s*\|(?:\s*\|)+\s*/g, " | ")
+				.replace(/\s*\|\s*$/, "")
 				.trim(),
 		)
 		.filter((line) => line && line !== "-" && line !== "#");

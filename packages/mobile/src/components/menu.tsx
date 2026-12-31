@@ -17,6 +17,8 @@ export type MenuItem = {
 	readonly title: string;
 	readonly icon?: LucideIcon;
 	readonly danger?: boolean;
+	/** Shown, not to be pressed: the menu's title says why. */
+	readonly disabled?: boolean;
 	readonly onPress: () => void;
 };
 
@@ -36,6 +38,9 @@ export function showMenu(menu: OpenMenu) {
 			title: menu.title,
 			options: [...menu.items.map((item) => item.title), "Cancel"],
 			cancelButtonIndex: menu.items.length,
+			disabledButtonIndices: menu.items.flatMap((item, index) =>
+				item.disabled ? [index] : [],
+			),
 			...(danger < 0 ? {} : { destructiveButtonIndex: danger }),
 			userInterfaceStyle: "dark",
 		},
@@ -92,12 +97,14 @@ export function MenuHost() {
 					{open.items.map((item) => (
 						<Press
 							accessibilityLabel={item.title}
+							accessibilityState={{ disabled: item.disabled }}
+							disabled={item.disabled}
 							key={item.title}
 							onPress={() => {
 								close();
 								item.onPress();
 							}}
-							style={styles.item}
+							style={[styles.item, item.disabled ? styles.disabled : null]}
 						>
 							{item.icon ? (
 								<Icon
@@ -129,6 +136,7 @@ const styles = StyleSheet.create({
 		paddingTop: space.md,
 	},
 	title: { paddingBottom: space.sm, paddingHorizontal: space.xl },
+	disabled: { opacity: 0.4 },
 	item: {
 		alignItems: "center",
 		flexDirection: "row",

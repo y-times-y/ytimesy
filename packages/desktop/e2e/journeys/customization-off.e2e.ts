@@ -40,12 +40,9 @@ async function endpointStatus(
 			headers: {
 				cookie: sessionCookie(cookie),
 				origin: context.origin,
-				"content-type": "application/json",
+				// No body, as the app calls a function without input.
 				"x-tsr-serverFn": "true",
 			},
-			// A JSON null is "no payload" to the server function handler (any other
-			// body must be its serialized form), so the call reaches the handler.
-			...(method === "POST" ? { body: "null" } : {}),
 		},
 	);
 	return response.status;

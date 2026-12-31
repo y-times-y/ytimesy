@@ -309,13 +309,22 @@ def new_thread():
 
 
 def sidebar():
-    """It opens by a swipe, closes by Back, finds threads, and holds Super agent."""
-    adb("shell", "input", "swipe", "180", "1200", "900", "1200", "200")
+    """It opens by a swipe from anywhere, closes by Back, finds threads, and holds Super agent."""
+    adb("shell", "input", "swipe", "540", "1000", "1000", "1000", "200")
     see("Needs you")
     time.sleep(0.5)
     shot("sidebar")
     back()
     see("What should we build?")
+    gone("Needs you")
+    # A small move is not a swipe; the way back is as short as the way in.
+    adb("shell", "input", "swipe", "540", "1000", "640", "1000", "600")
+    time.sleep(0.7)
+    assert not any("Needs you" in t for t in texts()), "a small move opened the sidebar"
+    adb("shell", "input", "swipe", "400", "1000", "860", "1000", "200")
+    see("Needs you")
+    time.sleep(0.5)
+    adb("shell", "input", "swipe", "860", "1000", "400", "1000", "200")
     gone("Needs you")
     open_sidebar()
     tap("Search")
@@ -329,6 +338,17 @@ def sidebar():
     tap("Super agent")
     see("Thread actions")
     shot("super-agent")
+    open_sidebar()
+    open_chat("Fix flaky checkout test")
+    # Wide code scrolls sideways under the finger, both ways: the sidebar stays shut.
+    code = until(lambda: next((i for i in screen() if "expect(cart.lines" in i["text"]), None), "the code")
+    y = str(int(code["y"]))
+    adb("shell", "input", "swipe", "800", y, "300", y, "300")
+    time.sleep(0.5)
+    shot("code-scrolled")
+    adb("shell", "input", "swipe", "300", y, "700", y, "300")
+    time.sleep(0.7)
+    assert not any("Needs you" in t for t in texts()), "scrolling code opened the sidebar"
 
 
 def merge():
@@ -439,10 +459,21 @@ def queued():
     compose("and in blue")
     tap("Queue message")
     see("Queued")
-    tap("and in blue")
+    see("Send now")
+    shot("queued")
+    tap("Queued message actions")
     tap("Edit")
     gone("Queued")
     see("and in blue")
+    tap("Queue message")
+    until(lambda: chat("Add dark mode toggle")["waiting"] == 1, "it waits")
+    tap("Send now")
+    shot("sending-now")
+    until(lambda: chat("Add dark mode toggle")["waiting"] == 0, "the agent took it")
+    # The working line counts seconds: the screen is read once it has gone.
+    server("finish")
+    gone("Sending now")
+    in_view("and in blue")
 
 
 def computer():
@@ -462,6 +493,14 @@ def computer():
     assert not any("Attach an image" in t for t in texts()), "a computer takes text only"
     shot("computer-thread")
     see("shop · MacBook")
+    # Its terminal is on the computer: the menu says so, and opens nothing.
+    tap("Thread actions")
+    see("Open these in ytimesy on MacBook")
+    tap("Terminal")
+    see("Open these in ytimesy on MacBook")
+    shot("computer-menu")
+    back()
+    gone("Open these in ytimesy on MacBook")
     adb("shell", "input", "tap", *composer_at())
     time.sleep(0.8)
     write("and the cart")

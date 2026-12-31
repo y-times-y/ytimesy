@@ -353,6 +353,7 @@ import {
 	pushApprovedChangeFn,
 	settleLocalPushFn,
 } from "./push-approval.fn";
+import { QueuedTray } from "./queued-tray";
 import { rejectedKeyWayOn, useRejectedKey } from "./rejected-key";
 import { SendBlockStep } from "./send-block-step";
 import { SessionControls } from "./session-controls";
@@ -3301,10 +3302,6 @@ export function SessionLauncher({
 							/>
 						) : undefined
 					}
-					stopping={stopping}
-					onRemoveQueued={onRemoveQueued}
-					onEditQueued={onEditQueued}
-					onSendQueued={onSendQueued}
 					readPastedText={loadPastedText}
 					olderItems={olderItems}
 					onReaderAtEnd={onReaderAtEnd}
@@ -3547,6 +3544,15 @@ export function SessionLauncher({
 							}
 						/>
 					) : null}
+					{selectedHelper ? null : (
+						<QueuedTray
+							items={timelineItems}
+							stopping={stopping}
+							onRemove={onRemoveQueued}
+							onEdit={onEditQueued}
+							onSend={onSendQueued}
+						/>
+					)}
 					{/* biome-ignore lint/a11y/noStaticElementInteractions: a drop target for files; the paperclip does the same by keyboard. */}
 					<div
 						className="session-composer"
