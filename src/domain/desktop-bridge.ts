@@ -743,8 +743,9 @@ export type LocalChatsState = {
 };
 
 /**
- * The command line tools on this computer (Claude Code, Codex, Grok): found,
- * their versions read, and updated with one click after a native question.
+ * Claude Code on this computer: found, its version read, updated with one
+ * click after a native question, or by itself when it is too old for a listed
+ * model. Older apps also report Codex and Grok, which the page ignores.
  * Everything runs in the app's main process; nothing about the tools goes to
  * the ytimesy server. Absent in older apps.
  */
@@ -754,6 +755,8 @@ export interface CliToolsBridge {
 	refresh(): Promise<CliToolsState>;
 	/** The tool's id only: the app picks the command itself. */
 	update(id: CliId): Promise<CliUpdateResult>;
+	/** Whether Claude Code updates by itself. Absent in older apps, which never do. */
+	setAutoUpdate?(on: boolean): Promise<CliToolsState>;
 	onState(listener: (state: CliToolsState) => void): () => void;
 	onProgress(listener: (progress: CliUpdateProgress) => void): () => void;
 }

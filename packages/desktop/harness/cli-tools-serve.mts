@@ -4,16 +4,17 @@
  *
  *   HARNESS_DRIVE=1 node --import tsx packages/desktop/harness/cli-tools-serve.mts
  *
- * A throwaway home holds fake `claude` (native install), `codex` (npm global,
- * with a fake `npm`) and `grok` (inside a fake app bundle) shell scripts on a
- * throwaway PATH; a loopback "registry" says what the newest versions are (and
- * can go offline). The real Command line tools section and the real picker
- * rows (LocalModels) are served on an own port and driven through the
- * preload bridge: outdated state, one-click update, a permission failure, a
- * model locked then unlocked, a bundled copy that cannot be updated and an
- * offline registry. The native update question is auto-accepted by the
- * development hook (unpackaged runs only). The window is hidden and only
- * page screenshots are taken (CDP), never the screen.
+ * A throwaway home holds a fake `claude` (native install, then an npm global one
+ * with a fake `npm`, then one inside a fake app bundle) on a throwaway PATH; a
+ * loopback "registry" says what the newest version is (and can go offline).
+ * The real Command line tools section and the real picker rows (LocalModels)
+ * are served on an own port and driven through the preload bridge: outdated
+ * state, one-click update, a permission failure, a model locked then unlocked,
+ * an npm copy, a bundled copy that cannot be updated, the automatic updates
+ * switch and an offline registry. The native update question is auto-accepted
+ * by the development hook (unpackaged runs only). The window is hidden and only
+ * page screenshots are taken (CDP), never the screen. The automatic update
+ * itself is the journey claude-updates-itself.e2e.ts.
  */
 import fs from "node:fs";
 import http from "node:http";
@@ -42,10 +43,8 @@ const flag = (name: string, value: string) =>
 	fs.writeFileSync(path.join(state, name), value);
 const read = (name: string) =>
 	fs.readFileSync(path.join(state, name), "utf8").trim();
-const LATEST = { claude: "2.1.337", codex: "0.174.0", grok: "1.0.104" };
+const LATEST = { claude: "2.1.337" };
 flag("claude.version", "2.1.300");
-flag("codex.version", "0.150.0");
-flag("grok.version", "1.0.2");
 flag("claude.mode", "ok");
 flag("npm.mode", "ok");
 fs.writeFileSync(path.join(state, "commands.log"), "");
@@ -73,17 +72,21 @@ fs.mkdirSync(path.dirname(claudeLink), { recursive: true });
 fs.symlinkSync(claudeReal, claudeLink);
 
 const npmRoot = path.join(base, "npm-global");
-put(
-	path.join(npmRoot, "lib", "node_modules", "@openai", "codex", "bin", "codex"),
-	`#!/bin/sh
-case "$1" in --version) echo "codex-cli $(cat "${state}/codex.version")";; esac
-`,
+const npmReal = path.join(
+	npmRoot,
+	"lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
 );
-fs.mkdirSync(path.join(npmRoot, "bin"), { recursive: true });
-fs.symlinkSync(
-	path.join(npmRoot, "lib", "node_modules", "@openai", "codex", "bin", "codex"),
-	path.join(npmRoot, "bin", "codex"),
-);
+const versionOnly = `#!/bin/sh
+case "$1" in
+  --version) echo "$(cat "${state}/claude.version") (Claude Code)";;
+  auth) ;; # the app asks whether it is signed in
+  *) echo "wrong copy $*" >> "${log}";;
+esac
+`;
+put(npmReal, versionOnly);
+const npmLink = path.join(npmRoot, "bin", "claude");
+fs.mkdirSync(path.dirname(npmLink), { recursive: true });
+fs.symlinkSync(npmReal, npmLink);
 put(
 	path.join(npmRoot, "bin", "npm"),
 	`#!/bin/sh
@@ -92,31 +95,23 @@ if [ "$(cat "${state}/npm.mode")" = deny ]; then
   echo "npm ERR! code EACCES" >&2; echo "npm ERR! syscall mkdir" >&2; exit 243
 fi
 echo "added 1 package"; sleep 0.5
-echo "${LATEST.codex}" > "${state}/codex.version"
+echo "${LATEST.claude}" > "${state}/claude.version"
 `,
 );
 
 const bundledBin = path.join(base, "Fake.app", "Contents", "Resources", "bin");
-put(
-	path.join(bundledBin, "grok"),
-	`#!/bin/sh
-case "$1" in
-  --version) echo "grok $(cat "${state}/grok.version")";;
-  *) echo "grok $*" >> "${log}";;
-esac
-`,
-);
+put(path.join(bundledBin, "claude"), versionOnly);
 
 // ---- the fake registry (loopback) ----------------------------------------------
 
 let registryOffline = process.env.HARNESS_OFFLINE === "1";
+const asked: string[] = [];
 const registry = http.createServer((request, response) => {
 	if (registryOffline) return request.socket.destroy();
 	const url = decodeURIComponent(request.url ?? "");
+	asked.push(url);
 	const table: Record<string, [string, string]> = {
 		"/@anthropic-ai/claude-code/latest": ["@anthropic-ai/claude-code", LATEST.claude],
-		"/@openai/codex/latest": ["@openai/codex", LATEST.codex],
-		"/@xai-official/grok/latest": ["@xai-official/grok", LATEST.grok],
 	};
 	const hit = table[url];
 	if (!hit) {
@@ -180,7 +175,7 @@ const pageUrl = `http://localhost:${PORT}/cli-tools.html`;
 console.log(`CLI tools harness: ${pageUrl}  registry ${registryUrl}  base ${base}`);
 
 const desktop = path.resolve(here, "..");
-const env = (userData: string): Record<string, string> => {
+const env = (userData: string, claude: string): Record<string, string> => {
 	const copy: Record<string, string> = {};
 	for (const [name, value] of Object.entries(process.env))
 		if (value !== undefined && !/KEY|TOKEN|SECRET|PASSWORD/i.test(name)) copy[name] = value;
@@ -190,7 +185,7 @@ const env = (userData: string): Record<string, string> => {
 		SHELL: "/usr/bin/false",
 		PATH: `${path.join(npmRoot, "bin")}:${bundledBin}:/usr/bin:/bin`,
 		XDG_CONFIG_HOME: path.join(base, "config"),
-		YTIMESY_CLAUDE_BIN: claudeLink,
+		YTIMESY_CLAUDE_BIN: claude,
 		YTIMESY_DEV_CLI_REGISTRY: registryUrl,
 		YTIMESY_DEV_AUTO_CONFIRM: "1",
 		YTIMESY_DEV_HIDE_WINDOW: "1",
@@ -218,12 +213,12 @@ const check = (label: string, ok: boolean) => {
 	results.push([label, ok]);
 	console.log(`${ok ? "ok  " : "FAIL"} ${label}`);
 };
-const launch = async (name: string) => {
+const launch = async (name: string, claude = claudeLink) => {
 	const userData = path.join(base, `profile-${name}`);
 	const app = await playwright._electron.launch({
 		executablePath: createRequire(import.meta.url)(path.join(desktop, "node_modules", "electron")) as string,
 		args: [desktop, `--app-url=${pageUrl}`, `--user-data-dir=${userData}`, "--no-sandbox"],
-		env: env(userData),
+		env: env(userData, claude),
 		timeout: 60_000,
 	});
 	const page = await app.firstWindow();
@@ -245,11 +240,19 @@ try {
 	await meta(page, "claude").filter({ hasText: "2.1.300" }).waitFor({ timeout: 30_000 });
 	await page.locator('li[data-cli="claude"] .settings-badge', { hasText: "Update available" }).waitFor({ timeout: 15_000 });
 	check("Claude Code: 2.1.300 -> 2.1.337, Update available with one button", (await meta(page, "claude").innerText()).includes("2.1.300 → 2.1.337") && (await row(page, "claude").getByRole("button", { name: "Update" }).count()) === 1);
-	check("Codex (npm global): 0.150.0, Update available", (await meta(page, "codex").innerText()).includes("0.150.0 → 0.174.0"));
-	check("Grok (inside another app): cannot be updated here, says which app, no button", (await meta(page, "grok").innerText()).includes("part of Fake") && (await row(page, "grok").getByRole("button", { name: "Update" }).count()) === 0);
+	check("ChatGPT and Grok: signed in or not, no version, no button", (await page.locator("li[data-plan]").allInnerTexts()).join("|").replace(/\s+/g, " ") === "ChatGPT Signed in|Grok Not signed in");
+	check("one line says why only Claude Code is updated", (await page.locator('[data-kind="cli-tools"] header p').innerText()) === "ChatGPT and Grok threads run in ytimesy itself, so only Claude Code needs updating.");
 	check("the picker locks the models 2.1.300 cannot start, with short copy and Update", (await pickerRow(page, "Fable 5.2").innerText()).includes("Needs a newer Claude Code") && (await pickerRow(page, "Mythos 5.2").getByRole("button", { name: "Update" }).count()) === 1);
 	check("the model any CLI starts stays selectable", (await pickerRow(page, "Sonnet 5.5").getByRole("button", { name: "Update" }).count()) === 0);
 	await shot(page, "1-outdated");
+	const auto = page.locator("#claude-auto-update");
+	const isOn = async () => (await auto.getAttribute("aria-checked")) === "true";
+	check("automatic updates are on by default", await isOn());
+	await auto.click();
+	await page.locator('#claude-auto-update[aria-checked="false"]').waitFor({ timeout: 10_000 });
+	check("turned off, it is kept in the app's folder", fs.readFileSync(path.join(base, "profile-a", "cli-auto-update.json"), "utf8").includes('"off":true'));
+	await auto.click();
+	await page.locator('#claude-auto-update[aria-checked="true"]').waitFor({ timeout: 10_000 });
 
 	// ---- 2. update failure: permission denied ---------------------------------------
 	flag("claude.mode", "deny");
@@ -280,21 +283,32 @@ try {
 	check("the update ran exactly `claude update`", commands().filter((line) => line.startsWith("claude")).join("|") === "claude update|claude update");
 	await shot(page, "3-updated");
 
-	// ---- 4. Codex through npm: denied, then allowed -----------------------------------
-	flag("npm.mode", "deny");
-	await row(page, "codex").getByRole("button", { name: "Update" }).click();
-	await page.locator('li[data-cli="codex"] [data-cli-error]').waitFor({ timeout: 30_000 });
-	check("npm permission failure: no sudo, the manual command is shown", /Permission denied/.test(await row(page, "codex").locator("[data-cli-error]").innerText()) && (await row(page, "codex").locator("[data-cli-error]").innerText()).includes("npm install -g @openai/codex@latest"));
-	flag("npm.mode", "ok");
-	await row(page, "codex").getByRole("button", { name: "Dismiss" }).click();
-	await row(page, "codex").getByRole("button", { name: "Update" }).click();
-	await page.locator('li[data-cli="codex"] .settings-badge', { hasText: "Up to date" }).waitFor({ timeout: 30_000 });
-	check("Codex updated through the allow-listed npm command", commands().includes("npm install -g @openai/codex@latest") && !commands().some((line) => /sudo/.test(line)));
-
-	// ---- 5. the bundled copy is never touched ------------------------------------------
-	check("the bundled Grok was never run with an update", !commands().some((line) => line.startsWith("grok")));
-	await shot(page, "4-final");
+	check("only Claude Code's newest version was asked for", asked.length > 0 && asked.every((url) => url === "/@anthropic-ai/claude-code/latest"));
 	await first.app.close();
+
+	// ---- 4. an npm copy: denied, then allowed -----------------------------------------
+	flag("claude.version", "2.1.300");
+	flag("npm.mode", "deny");
+	const npm = await launch("npm", npmLink);
+	await row(npm.page, "claude").getByRole("button", { name: "Update" }).click({ timeout: 30_000 });
+	const denied = row(npm.page, "claude").locator("[data-cli-error]");
+	await denied.waitFor({ timeout: 30_000 });
+	check("npm permission failure: the manual command is shown", /Permission denied/.test(await denied.innerText()) && (await denied.innerText()).includes("npm install -g @anthropic-ai/claude-code@latest"));
+	flag("npm.mode", "ok");
+	await row(npm.page, "claude").getByRole("button", { name: "Dismiss" }).click();
+	await row(npm.page, "claude").getByRole("button", { name: "Update" }).click();
+	await npm.page.locator('li[data-cli="claude"] .settings-badge', { hasText: "Up to date" }).waitFor({ timeout: 30_000 });
+	check("updated through the allow-listed npm command", commands().includes("npm install -g @anthropic-ai/claude-code@latest") && !commands().some((line) => /sudo/.test(line)));
+	await shot(npm.page, "4-npm");
+	await npm.app.close();
+
+	// ---- 5. a copy inside another app is never touched ------------------------------------
+	flag("claude.version", "2.1.300");
+	const bundled = await launch("bundled", path.join(bundledBin, "claude"));
+	await meta(bundled.page, "claude").filter({ hasText: "part of Fake" }).waitFor({ timeout: 30_000 });
+	check("a copy inside another app: says which app, no button", (await row(bundled.page, "claude").getByRole("button", { name: "Update" }).count()) === 0);
+	check("it was never told to update", !commands().some((line) => line.startsWith("wrong copy")));
+	await bundled.app.close();
 
 	// ---- 6. offline registry on a fresh profile --------------------------------------------
 	registryOffline = true;

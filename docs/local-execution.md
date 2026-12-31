@@ -462,19 +462,24 @@ branch, with the same chat history.
 - Key and folder changes reach the running runner in place; pairing and
   unpairing replace it, and a replaced runner finishes its turns first.
 
-## Command line tools (Claude Code, Codex, Grok)
+## Command line tools (Claude Code)
 
-Settings > This computer > *Command line tools* lists the three CLIs this
-computer may have, each with its version, one state (*Up to date*, *Update
-available*, *Not installed*) and at most one button. Nothing about the tools is
-sent to ytimesy: it all happens in the app's main process
-(`packages/desktop/src/local/cli-tools/`), behind the same sender check as the
-other bridge calls (`ytimesyDesktop.local.cliTools`; the app's own page only,
-never the built-in browser or another page).
+Settings > This computer > *Command line tools* shows Claude Code with its
+version, one state (*Up to date*, *Update available*, *Not installed*) and at
+most one button, a switch for its automatic updates, and whether the ChatGPT and
+Grok plans are signed in. The Codex and Grok CLIs have no version, state or
+button there: *ChatGPT and Grok threads run in ytimesy itself, so only Claude
+Code needs updating.* Nothing about the tools is sent to ytimesy: it all happens
+in the app's main process (`packages/desktop/src/local/cli-tools/`), behind the
+same sender check as the other bridge calls (`ytimesyDesktop.local.cliTools`; the
+app's own page only, never the built-in browser or another page). The page comes
+from the web, so an older app meets the new one: it has no
+`cliTools.setAutoUpdate`, so the switch is not there, and the Codex and Grok
+states it still reports are ignored.
 
 **What runs.**
 
-- *Detection* (`detect.ts`): for each tool the app looks for the binary in the
+- *Detection* (`detect.ts`): the app looks for the binary in the
   file the Claude Code route itself runs (`claudeCodeBinary`), PATH,
   `~/.claude/local`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`,
   the npm global prefix (from `NPM_CONFIG_PREFIX` or `~/.npmrc`, nothing is run
@@ -486,28 +491,78 @@ never the built-in browser or another page).
   or unknown. On Windows only `.exe` files are run (an npm `.cmd` shim cannot be
   started without a shell).
 - *Newest version* (`latest.ts`): `GET https://registry.npmjs.org/<package>/latest`
-  for `@anthropic-ai/claude-code`, `@openai/codex` and `@xai-official/grok`.
+  for `@anthropic-ai/claude-code` only.
   The request has no account, cookie or body; it is kept for 6 hours in
   `cli-latest.json` in the app's data folder, retried at most every 15 minutes
-  and never blocks the app or the picker. Offline, the last known versions stay,
-  or the state is *unknown* (no claim of an update). Grok's native installer may
-  trail its npm package, so a Grok *Update available* is the npm version.
+  and never blocks the app or the picker. Offline, the last known version stays,
+  or the state is *unknown* (no claim of an update).
 - *Update* (`update.ts`): one click, then a native question that names the tool,
   both versions and the exact command (Cancel is the default; a page cannot click
   it). The page names only the tool; the command is an allow-list per tool and
   install method with fixed arguments, run with `spawn` (no shell):
-  `claude update` and `grok update` for their own installs;
-  `npm install -g <package>@latest` for npm copies; `brew upgrade --cask <name>`
-  or `brew upgrade <name>` for the known Homebrew names. A copy inside another app
+  `claude update` for its own installer; `npm install -g <package>@latest` for npm
+  copies; `brew upgrade --cask <name>` for the known Homebrew names. A copy inside another app
   or of unknown origin is never touched: the row says so and shows the manual
   command. Short progress lines stream into the row; there is a 5 minute limit.
   Afterwards the version is read again and the result says what happened. A
   permission error is reported as such with the command to run in a terminal.
 
+- *Automatic update* (`auto-update.ts`), the one case without the native
+  question. Only Claude Code, and only when it is too old for what ytimesy lists:
+  older than a listed model needs, or than the first build that knows every listed
+  model's context window (`claudeCodeTooOld`, `cli-model-requirements.ts`). Being a
+  few releases behind is not a reason. Looked at a minute after the app starts,
+  then hourly; every two minutes while something is open.
+  - *When.* Never while a turn or a helper runs here. Claude Code's own installer
+    puts the new version beside the running one, so a session open in a terminal
+    does not matter. npm replaces the file, so that also waits until no `claude`
+    runs anywhere on the computer (program names from `ps`, never arguments; a list
+    that cannot be read counts as one open).
+  - *Which copy.* Only the one the chats run, by its own install method: Claude
+    Code's own installer (the launcher is its link into
+    `~/.local/share/claude/versions`) or npm. Homebrew, the old `~/.claude/local`
+    kind, a launcher the person wrote, a copy inside another app and one of unknown
+    origin are left to the person.
+  - *How.* `claude update`, or for npm the download first (`npm cache add`) and then
+    the exact version into the copy's own folder, only if this user may write there.
+    While npm replaces the file, new Claude turns wait (`claude-cli-hold.ts`, at most
+    a minute), and the command outlives a quit of the app.
+  - *Other copies stay.* Read in the published code (2.1.112 and 2.1.321):
+    `claude install` runs `npm uninstall -g @anthropic-ai/claude-code`, deletes
+    `~/.claude/local` and removes `claude` shell aliases, whatever version it is
+    asked for; `claude update` of its own install does none of that; `claude update`
+    of an npm or `~/.claude/local` copy can delete the launcher of a native one. So
+    ytimesy never runs `claude install`, never `claude update` on a copy that is not
+    native, and gives the update an empty folder as npm's global one.
+  - *Afterwards* that same file must exist and answer `--version`; another copy does
+    not count. If it does not, the old version is put back (npm again, or the
+    launcher's link to the old file). If that fails too, the row says *Needs repair*
+    with the command to run; it is written down before the file is touched, so a crash
+    in between is said at the next start.
+  - *After.* The next Claude turn says *Claude Code updated to X.* once, and kept
+    idle processes of the old version end. A failure changes nothing, leaves the
+    *Update* button, and is not tried again for that version for a day.
+  - *Off.* The switch in Settings (on by default), and Claude Code's own
+    `DISABLE_AUTOUPDATER` or `DISABLE_UPDATES`, in the environment or in the `env` of
+    `~/.claude/settings.json`. An unpackaged app never does it unless
+    `YTIMESY_DEV_CLAUDE_AUTO_UPDATE_MS` is set.
+  - *Limits.* What is too old is compiled into the app. Claude Code's stable
+    channel can trail the newest release, so an update may not reach the version
+    needed; it is tried again the next day.
+
+  Measured on 2026-12-31 with real builds (2.1.321 to 2.1.358) in throwaway homes,
+  a session open during the update: with its own installer the command was never
+  missing; with npm it was missing 6 to 8 s, and 1.3 s once the download went first;
+  the open session kept working in both. npm stopped half-way either rolled back or
+  was repaired by installing the old version again. Homebrew was not measured. Never
+  measure this on a computer someone uses: a throwaway `HOME` does not protect the
+  real npm copy. The tests use fake `claude` and `npm` scripts
+  (`auto-update-copies.test.ts`).
+
 **What it never does.** Never `sudo`, never a shell, never a command from the
-page, never an update without the native question, never an update of a copy it
-cannot identify, and it never sends the tools, their versions or paths to
-ytimesy.
+page, never an update without the native question except the automatic one above,
+never an update of a copy it cannot identify, and it never sends the tools, their
+versions or paths to ytimesy.
 
 **Which models depend on which CLI.**
 
@@ -526,15 +581,16 @@ ytimesy.
   and its rows may carry `minimal_client_version`, so the list depends on the
   version the *route* presents, not on the installed CLI; using the installed
   version would hide or show models the route's own request shape does not match.
-  The pin therefore stays, and the Codex row is information only (version,
-  update).
-- *Grok* chats call xAI with the CLI's login token, never the CLI. The row is
-  information only.
+  The pin therefore stays, and the CLI's version is not shown. Its sign-in is not
+  needed either: a ChatGPT plan signs in from the app.
+- *Grok* chats call xAI with the Grok CLI's sign-in or an xAI key, never the CLI.
 
 **Proof.** `packages/desktop/src/local/cli-tools/*.test.ts` and
 `cli-tools-exposure.test.ts` cover detection, the allow-list, the registry,
 the manager and the exposure rules. The end-to-end run in the hidden Electron app
-with fake CLIs and a fake registry is `packages/desktop/harness/cli-tools-serve.mts`.
+with a fake CLI and a fake registry is `packages/desktop/harness/cli-tools-serve.mts`;
+the automatic update, one that waits for a turn and one that fails are the journey
+`claude-updates-itself.e2e.ts`.
 
 ## The built-in browser
 

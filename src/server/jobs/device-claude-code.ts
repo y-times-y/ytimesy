@@ -101,6 +101,7 @@ import type { PeerSendAnswer } from "../services/thread-peer-paid";
 import { threadPeerTools } from "../services/thread-peer-tools";
 import { NEXT_SUGGESTION_BOUND_MS } from "../services/turn-next-suggestion";
 import { turnProgressWriter } from "../services/turn-progress-writer";
+import { claudeStartsHeld, untilClaudeMayStart } from "./claude-cli-hold";
 import { claudeFileToolRules } from "./claude-file-tool-rules";
 import { claudeReachProbe, type ReachProbe, watchReach } from "./claude-reach";
 import { debugStep } from "./debug-trace";
@@ -160,6 +161,7 @@ import {
 	localClaudeConfig,
 	localClaudeConfigArgs,
 	localClaudeEffortArgs,
+	takeClaudeUpdatedLine,
 } from "./local-claude-config";
 import {
 	claudeKey,
@@ -620,6 +622,7 @@ export async function startClaudeAhead(
 	let cwd = recipe?.cwd ?? "";
 	const usable = () =>
 		recipe !== null &&
+		!claudeStartsHeld() &&
 		!kept.busy(chatId) &&
 		!background.running(chatId).length &&
 		readSessionId(base, chatId) === sessionId &&
@@ -758,6 +761,7 @@ export async function runClaudeCodeOnComputer(
 	let cut: CutTurn | undefined;
 	const ended = options.kept?.begin(session.turn.session_id);
 	try {
+		await untilClaudeMayStart();
 		let first = await runClaudeCodeTurn(session, options);
 		// The kept CLI did not read the message: nothing happened yet.
 		if (first === "unread") first = await runClaudeCodeTurn(session, options);
@@ -1489,7 +1493,8 @@ async function runClaudeCodeTurn(
 			options.detectVersion ??
 				(() => claudeCodeInstalled({ env: baseEnv, bin })),
 		).then((installed) => {
-			const versionNote = claudeVersionNoteOnce(baseEnv, installed);
+			const versionNote =
+				takeClaudeUpdatedLine() ?? claudeVersionNoteOnce(baseEnv, installed);
 			if (!versionNote) return;
 			items = [
 				...items,

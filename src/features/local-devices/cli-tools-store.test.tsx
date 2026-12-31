@@ -11,6 +11,7 @@ import {
 	cliToolsSnapshot,
 	dismissCliResult,
 	resetCliToolsForTests,
+	setCliAutoUpdate,
 	subscribeCliTools,
 	updateCliTool,
 } from "./cli-tools-store";
@@ -72,14 +73,51 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-it("reserves three rows from the first paint and shows no button or claim before the app answers", () => {
-	const html = renderToStaticMarkup(<CliToolsSection />);
-	expect(html).toContain("Command line tools");
-	for (const name of ["Claude Code", "Codex", "Grok"])
+const signedOut = { providers: [] };
+
+it("reserves its rows from the first paint and claims nothing before the app answers", () => {
+	const html = renderToStaticMarkup(<CliToolsSection computer={signedOut} />);
+	expect(html).toContain(
+		"ChatGPT and Grok threads run in ytimesy itself, so only Claude Code needs updating.",
+	);
+	for (const name of ["Claude Code", "ChatGPT", "Grok"])
 		expect(html).toContain(name);
-	expect(html.match(/Checking…/g)).toHaveLength(3);
+	expect(html.match(/Checking…/g)).toHaveLength(1);
 	expect(html).not.toContain("Update available");
 	expect(html).not.toMatch(/>Update</);
+});
+
+it("an older app: no automatic updates row, and its Codex and Grok states are not shown", async () => {
+	const older = {
+		...state("2.1.300"),
+		tools: [
+			...state("2.1.300").tools,
+			{ ...state("0.150.0").tools[0], id: "codex", latest: "0.174.0" },
+		],
+	} as unknown as CliToolsState;
+	fakeBridge(older);
+	const unsubscribe = subscribeCliTools(() => undefined);
+	await vi.waitFor(() => expect(cliToolsSnapshot().state).not.toBeNull());
+	expect(claudeCodeVersionOf(cliToolsSnapshot())).toBe("2.1.300");
+	const html = renderToStaticMarkup(<CliToolsSection computer={signedOut} />);
+	expect(html).not.toContain("data-cli-auto-update");
+	expect(html).not.toContain("0.150.0");
+	expect(html).not.toContain('data-cli="codex"');
+	unsubscribe();
+});
+
+it("turns automatic updates off", async () => {
+	const setAutoUpdate = vi.fn(async (on: boolean) => ({
+		...state("2.1.337"),
+		autoUpdate: { on },
+	}));
+	Object.assign(fakeBridge(state("2.1.337")), { setAutoUpdate });
+	expect(
+		renderToStaticMarkup(<CliToolsSection computer={signedOut} />),
+	).toContain("data-cli-auto-update");
+	await setCliAutoUpdate(false);
+	expect(setAutoUpdate).toHaveBeenCalledWith(false);
+	expect(cliToolsSnapshot().state?.autoUpdate).toEqual({ on: false });
 });
 
 it("updates one tool, streams progress, and the version the picker reads moves", async () => {

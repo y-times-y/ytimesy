@@ -63,6 +63,21 @@ export const CLAUDE_CODE_KNOWS_ALL_SINCE = Object.values(
 	(compareVersions(version, newest) ?? 0) > 0 ? version : newest,
 );
 
+/**
+ * Whether an installed Claude Code is too old for a model the route lists: it
+ * cannot start one, or gives one the wrong window. The app then updates it by
+ * itself (cli-tools/auto-update.ts). An unreadable version is not too old.
+ */
+export function claudeCodeTooOld(installed: string): boolean {
+	const older = (than: string) => (compareVersions(installed, than) ?? 0) < 0;
+	return (
+		older(CLAUDE_CODE_KNOWS_ALL_SINCE) ||
+		Object.values(CLAUDE_CODE_MODEL_MINIMUMS).some(
+			(minimum) => minimum !== "unknown" && older(minimum),
+		)
+	);
+}
+
 /** The minimum CLI version for a model of a CLI-backed route, or "unknown". */
 export function modelCliMinimum(
 	provider: LocalProvider,

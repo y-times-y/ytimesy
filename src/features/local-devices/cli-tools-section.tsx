@@ -1,27 +1,37 @@
 import { RefreshCw } from "lucide-react";
-import { CLI_IDS, CLI_INFO, type CliId } from "#/domain/cli-tools";
-import { cliRowView } from "#/domain/cli-tools-view";
+import { CLI_IDS, CLI_INFO } from "#/domain/cli-tools";
+import {
+	cliRowView,
+	ONLY_CLAUDE_UPDATES,
+	planRows,
+} from "#/domain/cli-tools-view";
+import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
 import { SubscriptionMark } from "../sessions/subscription-mark";
+import { SettingsSwitch } from "../workspace/settings-switch";
 import {
 	dismissCliResult,
 	refreshCliTools,
+	setCliAutoUpdate,
 	updateCliTool,
 	useCliTools,
 } from "./cli-tools-store";
 
-const BRAND: Record<CliId, "claude" | "codex" | "grok"> = {
-	claude: "claude",
-	codex: "codex",
-	grok: "grok",
-};
+const AUTO_UPDATE_TITLE =
+	"When a new model needs a newer Claude Code, ytimesy updates it while no Claude thread is running.";
 
 /**
- * Settings › This computer › Command line tools: one row per CLI with its
- * version and one state. The three rows are reserved from the first paint
- * (same height as the real ones), so the answer from the app fills them in
- * without moving anything. Lazy: loaded only inside the desktop app.
+ * Settings › This computer › Command line tools: Claude Code with its version
+ * and one state, whether it updates by itself, and whether the plans that need
+ * no program are signed in. The rows are reserved from the first paint (same
+ * height as the real ones), so the app's answer fills them in without moving
+ * anything. An older app has no automatic updates: that row is not there.
+ * Lazy: loaded only inside the desktop app.
  */
-export default function CliToolsSection() {
+export default function CliToolsSection({
+	computer,
+}: {
+	computer: Pick<LocalChatsState, "providers" | "logins">;
+}) {
 	const tools = useCliTools();
 	const byId = new Map(tools.state?.tools.map((tool) => [tool.id, tool]));
 	return (
@@ -29,8 +39,8 @@ export default function CliToolsSection() {
 			<header className="settings-section-head">
 				<div>
 					<h3>Command line tools</h3>
-					<p title="Found on this computer. Nothing about them is sent to ytimesy.">
-						Found on this computer.
+					<p title="Nothing about them is sent to ytimesy.">
+						{ONLY_CLAUDE_UPDATES}
 					</p>
 				</div>
 				<button
@@ -48,10 +58,14 @@ export default function CliToolsSection() {
 				{CLI_IDS.map((id) => {
 					const tool = byId.get(id);
 					const view = tool
-						? cliRowView(tool, {
-								busy: tools.busy === id,
-								line: tools.busy === id ? tools.line : null,
-							})
+						? cliRowView(
+								tool,
+								{
+									busy: tools.busy === id,
+									line: tools.busy === id ? tools.line : null,
+								},
+								tools.state?.autoUpdate,
+							)
 						: null;
 					const failed =
 						tools.result && tools.result.id === id && !tools.result.ok
@@ -66,7 +80,7 @@ export default function CliToolsSection() {
 						>
 							<div className="settings-row-main">
 								<span className="settings-row-icon">
-									<SubscriptionMark brand={BRAND[id]} size={18} />
+									<SubscriptionMark brand={id} size={18} />
 								</span>
 								<div className="settings-row-text">
 									<span className="settings-row-title">
@@ -78,6 +92,12 @@ export default function CliToolsSection() {
 										data-cli-meta
 									>
 										{view ? view.meta : "Checking…"}
+										{view?.command ? (
+											<>
+												{" "}
+												<code className="settings-chip">{view.command}</code>
+											</>
+										) : null}
 									</span>
 								</div>
 							</div>
@@ -127,6 +147,49 @@ export default function CliToolsSection() {
 						</li>
 					);
 				})}
+				{desktopBridge()?.local?.cliTools?.setAutoUpdate ? (
+					<li className="settings-row" data-cli-auto-update>
+						<div className="settings-row-text">
+							<label
+								htmlFor="claude-auto-update"
+								className="settings-row-title"
+								title={AUTO_UPDATE_TITLE}
+							>
+								Update Claude Code automatically
+							</label>
+							<span className="settings-row-meta" title={AUTO_UPDATE_TITLE}>
+								When a new model needs it.
+							</span>
+						</div>
+						<div className="settings-row-actions">
+							<SettingsSwitch
+								id="claude-auto-update"
+								size="sm"
+								checked={tools.state?.autoUpdate?.on}
+								aria-label="Update Claude Code automatically"
+								onCheckedChange={(on) => void setCliAutoUpdate(on)}
+							/>
+						</div>
+					</li>
+				) : null}
+				{planRows(computer).map((plan) => (
+					<li
+						key={plan.id}
+						className="settings-row"
+						aria-label={plan.title}
+						data-plan={plan.id}
+					>
+						<div className="settings-row-main">
+							<span className="settings-row-icon">
+								<SubscriptionMark brand={plan.id} size={18} />
+							</span>
+							<div className="settings-row-text">
+								<span className="settings-row-title">{plan.title}</span>
+								<span className="settings-row-meta">{plan.meta}</span>
+							</div>
+						</div>
+					</li>
+				))}
 			</ul>
 		</section>
 	);

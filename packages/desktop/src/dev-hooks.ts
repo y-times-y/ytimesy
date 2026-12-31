@@ -391,6 +391,20 @@ export function devRecoveryDialogs(
 }
 
 /**
+ * How soon the app first looks whether Claude Code should update itself. An
+ * unpackaged run never does it unless asked: it runs beside the developer's
+ * own Claude Code, which is not its to change.
+ */
+export function claudeAutoUpdateFirstCheck(
+	input: { packaged: boolean; env: Env },
+	usual: number,
+): number | null {
+	if (input.packaged) return usual;
+	const value = Number(input.env.YTIMESY_DEV_CLAUDE_AUTO_UPDATE_MS);
+	return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
  * Where the CLI manager reads the newest CLI versions (npm's public registry
  * by default): a registry on this computer for a driven run. Only loopback,
  * and never in an installed build; nothing else can redirect that request.
