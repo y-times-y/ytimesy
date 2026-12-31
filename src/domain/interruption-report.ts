@@ -20,7 +20,19 @@ export type InterruptionRow = {
 	readonly user_visible: boolean;
 	/** Short hash of the chat id (never the id itself). */
 	readonly chat?: string | null;
+	/** Short hash of the person's id, as in the digest's machine usage; null when the chat is gone. */
+	readonly person?: string | null;
+	/** One of our own test accounts (test-account.ts, the canary), not a person. */
+	readonly test?: boolean;
 };
+
+/** Real people's rows, and our own test accounts' apart: a load test must not hide a person's bad day. */
+export function splitInterruptionRows(rows: readonly InterruptionRow[]) {
+	return {
+		people: rows.filter((row) => !row.test),
+		tests: rows.filter((row) => row.test),
+	};
+}
 
 /** Causes with a shipped fix: the digest says so, so a repeat is a regression. Add an entry with the fix. */
 export const FIXED_INTERRUPTION_CAUSES: Readonly<Record<string, string>> = {
@@ -138,10 +150,12 @@ export function interruptionDigestText(
 	/** The day's rows (with chat hashes) for the top-causes list. */
 	rows: readonly InterruptionRow[] = [],
 	machine?: { readonly turns: number; readonly machineFailures: number },
+	/** Our own test accounts' rows: one line, never in the counts above it. */
+	tests: readonly InterruptionRow[] = [],
 ) {
 	const found = days.find((entry) => entry.day === day);
 	const lines = [
-		`Interruptions on ${day} (UTC): ${found?.total ?? 0}, user-visible: ${found?.userVisible ?? 0}, recovered: ${found?.recovered ?? 0}.`,
+		`Interruptions for real people on ${day} (UTC): ${found?.total ?? 0}, user-visible: ${found?.userVisible ?? 0}, recovered: ${found?.recovered ?? 0}.`,
 	];
 	const sorted = (counts: Readonly<Record<string, number>>) =>
 		Object.entries(counts).sort(
@@ -151,6 +165,23 @@ export function interruptionDigestText(
 		lines.push("", "By kind/cause:");
 		for (const [key, count] of sorted(found.byCause))
 			lines.push(`  ${count}  ${key}`);
+	}
+	const people = new Map<string, { total: number; visible: number }>();
+	for (const row of rows) {
+		if (utcDay(row.at) !== day) continue;
+		const who = row.person ?? "unknown (chat deleted)";
+		const counts = people.get(who) ?? { total: 0, visible: 0 };
+		counts.total += 1;
+		if (row.user_visible) counts.visible += 1;
+		people.set(who, counts);
+	}
+	if (people.size) {
+		lines.push("", "By person (hashed, total / user-visible):");
+		for (const [who, counts] of [...people].sort(
+			([a, x], [b, y]) =>
+				y.visible - x.visible || y.total - x.total || a.localeCompare(b),
+		))
+			lines.push(`  ${who}  ${counts.total} / ${counts.visible}`);
 	}
 	const top = topCauses(rows, day);
 	if (top.length) {
@@ -174,6 +205,12 @@ export function interruptionDigestText(
 	// A canary that did not run (not configured, or switched off) says nothing.
 	if (canary && canary.runs > 0)
 		lines.push("", `Canary: ${canary.runs} runs, ${canary.failures} failed.`);
+	const tested = tests.filter((row) => utcDay(row.at) === day);
+	if (tested.length)
+		lines.push(
+			"",
+			`Our own test accounts (not counted above): ${tested.length} interruptions, ${tested.filter((row) => row.user_visible).length} user-visible.`,
+		);
 	return lines.join("\n");
 }
 
