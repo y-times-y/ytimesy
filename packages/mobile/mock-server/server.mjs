@@ -35,6 +35,7 @@ const PLANS = "src/features/sessions/subscription-accounts.fn.ts";
 const GROK = "src/features/sessions/xai-subscription.fn.ts";
 const PREVIEWS = "src/features/workspace/preview.fn.ts";
 const USAGE = "src/features/workspace/subscription-usage.fn.ts";
+const TRAINING = "src/features/workspace/training-consent.fn.ts";
 const functions = new Map(
 	[
 		[AGENTS, "listProjectAgentSessions", "GET"],
@@ -58,6 +59,11 @@ const functions = new Map(
 		[EXPLORER, "readWorkspacePreviewFn", "GET"],
 		[EXPLORER, "resumeWorkspaceMachineFn", "POST"],
 		[USAGE, "codexSubscriptionUsageFn", "GET"],
+		["src/features/app/privacy-region.fn.ts", "readPrivacyRegionFn", "GET"],
+		[TRAINING, "readCloudConsentFn", "GET"],
+		[TRAINING, "answerCloudConsentFn", "POST"],
+		[TRAINING, "readTrainingConsentFn", "GET"],
+		[TRAINING, "saveTrainingConsentFn", "POST"],
 		[USAGE, "claudePlanUsageFn", "GET"],
 		[USAGE, "grokPlanUsageFn", "GET"],
 		[PREVIEWS, "getWorkspacePreviews", "GET"],

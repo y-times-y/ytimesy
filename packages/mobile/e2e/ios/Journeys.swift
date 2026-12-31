@@ -93,6 +93,7 @@ final class Journeys: XCTestCase {
 		id("send-button").tap()
 		let agree = id("agree-and-send")
 		guard agree.waitForExistence(timeout: 3) else { return }
+		XCTAssertTrue(id("training-choice").waitForExistence(timeout: 5), "no training choice in the question")
 		keep("ai-permission")
 		agree.tap()
 		XCTAssertTrue(agree.waitForNonExistence(timeout: 10), "the question stayed open")
