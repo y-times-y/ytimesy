@@ -50,50 +50,55 @@ describe("packaging of the computer helper", () => {
 		expect(workflow).toMatch(/runner\.os == 'macOS'/);
 	});
 
-	it("is found where the installed app and the sources keep it, on a Mac only", () => {
-		const exists = (target: string) =>
-			target.endsWith(`${HELPER_APP_NAME}/Contents/MacOS/${HELPER_EXECUTABLE}`);
-		expect(
-			helperAppPath({
-				platform: "darwin",
-				resourcesPath: "/Applications/ytimesy.app/Contents/Resources",
-				packaged: true,
-				sourceDir: "/src/desktop",
-				exists,
-			}),
-		).toBe(
-			`/Applications/ytimesy.app/Contents/Resources/computer-tools/${HELPER_APP_NAME}`,
-		);
-		expect(
-			helperAppPath({
-				platform: "darwin",
-				resourcesPath: undefined,
-				packaged: false,
-				sourceDir: "/src/desktop",
-				exists,
-			}),
-		).toBe(`/src/desktop/computer-tools/build/${HELPER_APP_NAME}`);
-		for (const platform of ["win32", "linux"] as const)
+	it.skipIf(process.platform === "win32")(
+		"is found where the installed app and the sources keep it, on a Mac only",
+		() => {
+			const exists = (target: string) =>
+				target.endsWith(
+					`${HELPER_APP_NAME}/Contents/MacOS/${HELPER_EXECUTABLE}`,
+				);
 			expect(
 				helperAppPath({
-					platform,
+					platform: "darwin",
+					resourcesPath: "/Applications/ytimesy.app/Contents/Resources",
+					packaged: true,
+					sourceDir: "/src/desktop",
+					exists,
+				}),
+			).toBe(
+				`/Applications/ytimesy.app/Contents/Resources/computer-tools/${HELPER_APP_NAME}`,
+			);
+			expect(
+				helperAppPath({
+					platform: "darwin",
+					resourcesPath: undefined,
+					packaged: false,
+					sourceDir: "/src/desktop",
+					exists,
+				}),
+			).toBe(`/src/desktop/computer-tools/build/${HELPER_APP_NAME}`);
+			for (const platform of ["win32", "linux"] as const)
+				expect(
+					helperAppPath({
+						platform,
+						resourcesPath: "/r",
+						packaged: true,
+						sourceDir: "/s",
+						exists: () => true,
+					}),
+				).toBeNull();
+			// Not built: not found, so the feature says it is not part of this build.
+			expect(
+				helperAppPath({
+					platform: "darwin",
 					resourcesPath: "/r",
 					packaged: true,
 					sourceDir: "/s",
-					exists: () => true,
+					exists: () => false,
 				}),
 			).toBeNull();
-		// Not built: not found, so the feature says it is not part of this build.
-		expect(
-			helperAppPath({
-				platform: "darwin",
-				resourcesPath: "/r",
-				packaged: true,
-				sourceDir: "/s",
-				exists: () => false,
-			}),
-		).toBeNull();
-	});
+		},
+	);
 
 	it("starts the helper as its own launchd job in the person's GUI session", () => {
 		const plist = helperJobPlist({

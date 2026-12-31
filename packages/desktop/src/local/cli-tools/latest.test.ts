@@ -85,7 +85,9 @@ describe("createLatest", () => {
 		time += LATEST_TTL_MS + 1;
 		await first.refresh();
 		expect(fetcher).toHaveBeenCalledTimes(6);
-		expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+		// Windows has no POSIX permission bits.
+		if (process.platform !== "win32")
+			expect(fs.statSync(file).mode & 0o777).toBe(0o600);
 	});
 
 	it("ignores a kept answer from another registry", () => {

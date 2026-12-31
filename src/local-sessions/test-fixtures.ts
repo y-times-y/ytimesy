@@ -10,8 +10,33 @@ export interface FixtureWorld {
 	cleanup(): void;
 }
 
+/** Where a person moved an agent's folder to; a test reads only its own home. */
+const STORE_LOCATION_VARIABLES = [
+	"APPDATA",
+	"CODEX_HOME",
+	"CURSOR_CONFIG_DIR",
+	"GEMINI_CLI_HOME",
+	"OPENCODE_DB",
+	"PI_CODING_AGENT_DIR",
+	"XDG_CONFIG_HOME",
+	"XDG_DATA_HOME",
+] as const;
+
+function forgetStoreLocations(): () => void {
+	const saved = STORE_LOCATION_VARIABLES.map(
+		(name) => [name, process.env[name]] as const,
+	);
+	for (const [name] of saved) delete process.env[name];
+	return () => {
+		for (const [name, value] of saved)
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+	};
+}
+
 export function createFixtureWorld(): FixtureWorld {
-	const base = fs.realpathSync(
+	const restoreStoreLocations = forgetStoreLocations();
+	const base = fs.realpathSync.native(
 		fs.mkdtempSync(path.join(os.tmpdir(), "local-sessions-")),
 	);
 	const home = path.join(base, "home");
@@ -22,7 +47,10 @@ export function createFixtureWorld(): FixtureWorld {
 	return {
 		home,
 		repo,
-		cleanup: () => fs.rmSync(base, { recursive: true, force: true }),
+		cleanup: () => {
+			restoreStoreLocations();
+			fs.rmSync(base, { recursive: true, force: true });
+		},
 	};
 }
 

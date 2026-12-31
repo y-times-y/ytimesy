@@ -878,7 +878,7 @@ export function chatWorktreePlace(repository: string, sessionId: string) {
 function sameDirectory(a: string, b: string) {
 	const real = (value: string) => {
 		try {
-			return fs.realpathSync(value);
+			return fs.realpathSync.native(value);
 		} catch {
 			return path.resolve(value);
 		}

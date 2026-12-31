@@ -23,7 +23,9 @@ const shell = {
 };
 
 beforeEach(() => {
-	base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yt-fipc-")));
+	base = fs.realpathSync.native(
+		fs.mkdtempSync(path.join(os.tmpdir(), "yt-fipc-")),
+	);
 	repo = path.join(base, "app");
 	fs.mkdirSync(repo);
 	const git = (...args: string[]) =>
@@ -31,6 +33,7 @@ beforeEach(() => {
 	git("init", "--quiet", "-b", "main");
 	git("config", "user.email", "t@example.com");
 	git("config", "user.name", "t");
+	git("config", "core.autocrlf", "false");
 	fs.writeFileSync(path.join(repo, "a.txt"), "a\n");
 	git("add", ".");
 	git("commit", "--quiet", "-m", "init");

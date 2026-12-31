@@ -29,12 +29,19 @@ it("looks at the main process alone, then at its pages, never at a dead child", 
 	expect(said[0]).toBe("--- sample of 100\nstacks of 100\n");
 });
 
-it("says that a look was cut short, or why it failed", async () => {
-	const slow = await runFor("/bin/sh", ["-c", "echo begun; sleep 5"], 300);
-	expect(slow.ended).toContain("before it had an answer");
-	expect(slow.out).toBe("begun");
-	const failed = await runFor("/bin/sh", ["-c", "echo no >&2; exit 3"], 5_000);
-	expect(failed).toEqual({ out: "no", ended: "failed (3)" });
-	const [own] = await sampleStuck(100, LINES, async () => slow);
-	expect(own).toMatch(/^--- sample of 100: stopped after/);
-});
+it.skipIf(process.platform === "win32")(
+	"says that a look was cut short, or why it failed",
+	async () => {
+		const slow = await runFor("/bin/sh", ["-c", "echo begun; sleep 5"], 300);
+		expect(slow.ended).toContain("before it had an answer");
+		expect(slow.out).toBe("begun");
+		const failed = await runFor(
+			"/bin/sh",
+			["-c", "echo no >&2; exit 3"],
+			5_000,
+		);
+		expect(failed).toEqual({ out: "no", ended: "failed (3)" });
+		const [own] = await sampleStuck(100, LINES, async () => slow);
+		expect(own).toMatch(/^--- sample of 100: stopped after/);
+	},
+);

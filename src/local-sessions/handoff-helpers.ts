@@ -38,7 +38,7 @@ export interface TouchedFiles {
 
 /**
  * Files the session touched. Relative paths resolve against the session cwd; with
- * `root`, paths inside it are returned relative to it.
+ * `root`, paths inside it are returned relative to it, as git writes them (`/`).
  */
 export function touchedFiles(
 	session: Pick<LocalSession, "turns" | "cwd">,
@@ -47,11 +47,9 @@ export function touchedFiles(
 	const root = options.root ? canonicalPath(options.root) : undefined;
 	const sessionCwd = canonicalPath(session.cwd);
 	const display = (file: string): string => {
-		const absolute = path.isAbsolute(file)
-			? file
-			: path.resolve(sessionCwd, file);
+		const absolute = path.resolve(sessionCwd, file);
 		if (root && isPathInside(absolute, root))
-			return path.relative(root, absolute) || ".";
+			return path.relative(root, absolute).replaceAll(path.sep, "/") || ".";
 		return absolute;
 	};
 	const edited: string[] = [];

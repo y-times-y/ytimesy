@@ -32,7 +32,9 @@ afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
 /** A repository on a computer whose git may have no name or email. */
 function computer(identity: string) {
-	base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yt-commit-")));
+	base = fs.realpathSync.native(
+		fs.mkdtempSync(path.join(os.tmpdir(), "yt-commit-")),
+	);
 	fs.writeFileSync(path.join(base, "gitconfig"), identity);
 	const env = {
 		...process.env,
@@ -194,7 +196,7 @@ it("pushes an approved commit with the user's git, and only while main is where 
 	execFileSync("git", ["init", "--bare", "--quiet", remote], { env });
 	fs.appendFileSync(
 		path.join(base, "gitconfig"),
-		`[url "${remote}"]\n\tinsteadOf = https://github.com/acme/app.git\n`,
+		`[url "${remote.replaceAll("\\", "/")}"]\n\tinsteadOf = https://github.com/acme/app.git\n`,
 	);
 	git("remote", "add", "origin", "https://github.com/acme/app.git");
 	git("push", "--quiet", "origin", "main");
@@ -538,6 +540,9 @@ it("a chat that came from the cloud gets its worktree from the cloud's branch on
 	expect(calls).toEqual(["devicePlacement", "deviceAdopted"]);
 });
 
+// The stand-in git is a shell script.
+const posix = it.skipIf(process.platform === "win32");
+
 /** A `git` that never answers, as one stuck behind the macOS Documents prompt. */
 function stalledGit() {
 	const bin = path.join(base, "stalled-bin");
@@ -552,7 +557,7 @@ function stalledGit() {
 	};
 }
 
-it("a git call that never answers ends within its bound", async () => {
+posix("a git call that never answers ends within its bound", async () => {
 	const { cwd } = computer("");
 	const started = Date.now();
 	await expect(git(cwd, ["status"], stalledGit())).rejects.toBeInstanceOf(
@@ -561,18 +566,21 @@ it("a git call that never answers ends within its bound", async () => {
 	expect(Date.now() - started).toBeLessThan(5_000);
 });
 
-it("a folder whose git stalls says the folder needs access, and sets nothing up", async () => {
-	const { cwd } = computer("");
-	const env = stalledGit();
-	const started = Date.now();
-	const failure = await ensureChatWorktree(cwd, "abcd1234-0000", env, {
-		allowed: () => true,
-		confirmed: true,
-	}).catch((error) => error);
-	expect(failure).toBeInstanceOf(FolderAccessBlocked);
-	expect(failure.message).toBe(FOLDER_ACCESS_MESSAGE);
-	expect(Date.now() - started).toBeLessThan(5_000);
-});
+posix(
+	"a folder whose git stalls says the folder needs access, and sets nothing up",
+	async () => {
+		const { cwd } = computer("");
+		const env = stalledGit();
+		const started = Date.now();
+		const failure = await ensureChatWorktree(cwd, "abcd1234-0000", env, {
+			allowed: () => true,
+			confirmed: true,
+		}).catch((error) => error);
+		expect(failure).toBeInstanceOf(FolderAccessBlocked);
+		expect(failure.message).toBe(FOLDER_ACCESS_MESSAGE);
+		expect(Date.now() - started).toBeLessThan(5_000);
+	},
+);
 
 it("a folder that opened a moment ago and whose git stalls is slow, not blocked", async () => {
 	const { cwd } = computer("");

@@ -19,7 +19,9 @@ const MB = 1024 * 1024;
 
 /** A computer whose git has the given global config, with a plain folder picked. */
 function plainFolder(identity = "") {
-	base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yt-setup-")));
+	base = fs.realpathSync.native(
+		fs.mkdtempSync(path.join(os.tmpdir(), "yt-setup-")),
+	);
 	fs.writeFileSync(path.join(base, "gitconfig"), identity);
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
@@ -216,7 +218,8 @@ it("recognises project markers, including *.xcodeproj", async () => {
 		).resolves.toBeTruthy();
 		fs.rmSync(base, { recursive: true, force: true });
 	}
-});
+	// Twelve thousand files: slow on Windows.
+}, 120_000);
 
 it("writes default ignores to .git/info/exclude, never .gitignore", async () => {
 	const { folder, env, git } = plainFolder();

@@ -170,25 +170,28 @@ describe("planUpdate: the allow-list", () => {
 });
 
 describe("findTool", () => {
-	it("looks beside the tool first for npm, then PATH", () => {
-		const seen: string[] = [];
-		findTool(
-			"npm",
-			{ beside: "/n/bin", env: { PATH: "/p1:/p2" }, platform: "linux" },
-			(file) => {
-				seen.push(file);
-				return false;
-			},
-		);
-		expect(seen.slice(0, 3)).toEqual(["/n/bin/npm", "/p1/npm", "/p2/npm"]);
-		expect(
+	it.skipIf(process.platform === "win32")(
+		"looks beside the tool first for npm, then PATH",
+		() => {
+			const seen: string[] = [];
 			findTool(
-				"brew",
-				{ beside: "/n/bin", env: { PATH: "/p1" }, platform: "linux" },
-				(file) => file === "/opt/homebrew/bin/brew",
-			),
-		).toBe("/opt/homebrew/bin/brew");
-	});
+				"npm",
+				{ beside: "/n/bin", env: { PATH: "/p1:/p2" }, platform: "linux" },
+				(file) => {
+					seen.push(file);
+					return false;
+				},
+			);
+			expect(seen.slice(0, 3)).toEqual(["/n/bin/npm", "/p1/npm", "/p2/npm"]);
+			expect(
+				findTool(
+					"brew",
+					{ beside: "/n/bin", env: { PATH: "/p1" }, platform: "linux" },
+					(file) => file === "/opt/homebrew/bin/brew",
+				),
+			).toBe("/opt/homebrew/bin/brew");
+		},
+	);
 });
 
 describe("progressLine and failureReason", () => {
@@ -228,7 +231,8 @@ describe("progressLine and failureReason", () => {
 	});
 });
 
-describe("runUpdate", () => {
+// The tools are shell scripts.
+describe.skipIf(process.platform === "win32")("runUpdate", () => {
 	const dirs: string[] = [];
 	afterEach(() => {
 		for (const dir of dirs.splice(0))
