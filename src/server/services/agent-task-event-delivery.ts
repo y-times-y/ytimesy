@@ -104,20 +104,8 @@ async function deliverAgentTaskEvent(
 		for (const other of waiting) await deferAgentTaskEvent(other.id, reason);
 		throw cause;
 	}
-	// The turn has them: a failure here must not send them again.
 	for (const other of reports.slice(1))
-		try {
-			await stageServerPeerMessage(
-				parent.id,
-				other.id,
-				subagentReportMessage(other),
-			);
-			await acknowledgeServerPeerMessage(parent.id, other.id);
-		} catch {
-			console.warn("A delivered report was not noted as read.", {
-				id: other.id,
-			});
-		}
+		await noteReportRead(parent.id, other.id, subagentReportMessage(other));
 	return waiting.map((other) => other.id);
 }
 
@@ -210,8 +198,22 @@ export async function deliverParentTaskNotification(
 				: "The parent wakeup turn failed.",
 		);
 	}
-	await stageServerPeerMessage(parent.id, notificationId, runtimeText);
-	await acknowledgeServerPeerMessage(parent.id, notificationId);
+	await noteReportRead(parent.id, notificationId, runtimeText);
+}
+
+/**
+ * Notes a report the chat was just woken with as read. The turn has it, so a
+ * failure here must never reach the caller: it would put the report back and
+ * wake the chat with it again, every minute (production 2026-12-31: four long
+ * reports together were over the mailbox's limit, 80 turns in 70 minutes).
+ */
+async function noteReportRead(parentId: string, id: string, text: string) {
+	try {
+		await stageServerPeerMessage(parentId, id, boundedNotificationText(text));
+		await acknowledgeServerPeerMessage(parentId, id);
+	} catch {
+		console.warn("A delivered report was not noted as read.", { id });
+	}
 }
 
 /** The queued message that carries a subagent's report to its parent. */

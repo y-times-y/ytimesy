@@ -46,6 +46,11 @@ vi.mock("./session-workspace-machines", () => ({
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.accepted.mockResolvedValue(false);
+	// The mailbox's own limit (agent_peer_inbox_message_check).
+	mocks.stage.mockImplementation(async (_to, _id, message: string) => {
+		if (message.length > 12_000)
+			throw new Error("violates agent_peer_inbox_message_check");
+	});
 	mocks.claimWaiting.mockResolvedValue([]);
 	mocks.defer.mockResolvedValue(true);
 	mocks.send.mockReturnValue(
@@ -228,6 +233,30 @@ describe("reports waiting for one idle chat", () => {
 		const sent = mocks.send.mock.calls[0]?.[2] as { runtimeText: string };
 		expect(sent.runtimeText).toContain("Report excerpt truncated");
 		expect(sent.runtimeText).toContain("three finished");
+	});
+
+	it("long ones wake it once: noting them as read never sends them again", async () => {
+		sessions("completed");
+		const long = (name: string) => ({
+			...reportFrom(name),
+			payload: { message: name.repeat(3_000) },
+		});
+		mocks.claim.mockReset();
+		mocks.claim.mockResolvedValueOnce(long("one")).mockResolvedValue(null);
+		mocks.claimWaiting.mockResolvedValue([long("two"), long("four")]);
+		await expect(deliverAgentTaskEvents({} as never)).resolves.toBe(3);
+		expect(mocks.send).toHaveBeenCalledTimes(1);
+		expect(mocks.defer).not.toHaveBeenCalled();
+		for (const name of ["one", "two", "four"])
+			expect(mocks.delivered).toHaveBeenCalledWith(`event-${name}`);
+	});
+
+	it("a mailbox that fails after the wake does not send them again", async () => {
+		sessions("completed");
+		mocks.stage.mockRejectedValue(new Error("connection lost"));
+		await expect(deliverAgentTaskEvents({} as never)).resolves.toBe(3);
+		expect(mocks.send).toHaveBeenCalledTimes(1);
+		expect(mocks.defer).not.toHaveBeenCalled();
 	});
 
 	it("claims no other report while the chat's turn runs", async () => {
