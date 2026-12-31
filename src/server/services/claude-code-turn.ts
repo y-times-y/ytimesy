@@ -2,6 +2,7 @@ import type { ModelMessage, ToolSet } from "ai";
 import type { ApiAgentEvent } from "#/domain/api-agent-event";
 import {
 	ClaudeCodeRunFailure,
+	ClaudeRunnerBusy,
 	ClaudeRunnerRequired,
 } from "#/domain/api-turn-failure";
 import { WAKE_TOOL } from "#/domain/chat-wake";
@@ -435,10 +436,7 @@ export async function runClaudeCodeTurnStep(input: {
 								throw new ClaudeCodeRunFailure(
 									"its runner is full (the disk is almost out of space), so it did not start.",
 								);
-							if (!room)
-								throw new ClaudeCodeRunFailure(
-									"its runner is busy with other chats, so it did not start. Try again in a minute.",
-								);
+							if (!room) throw new ClaudeRunnerBusy();
 							// Its own directory: Claude keys the session file by it.
 							if (!workspace) {
 								const made = await (box as NonNullable<typeof box>).shell(

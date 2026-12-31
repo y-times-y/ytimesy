@@ -3,7 +3,9 @@ import { SessionItemId } from "#/domain/ids";
 import { MAX_WORKFLOW_MODEL_STEPS } from "#/domain/model-workflow";
 import {
 	ABANDONED_TURN_MESSAGE,
+	CLAUDE_ROOM_GIVEN_UP_MESSAGE,
 	isCertainStartRefusal,
+	isClaudeRunnerBusy,
 	isEdgeOutage,
 	isTransientInfrastructureFailure,
 	MACHINE_CANNOT_START_MESSAGE,
@@ -149,6 +151,7 @@ export async function runBoxTurn(
 					firstFailureAt,
 					now,
 					certainRefusals,
+					waitingForRoom: isClaudeRunnerBusy(error),
 				})
 			) {
 				console.warn("Box turn kept failing; turn abandoned.", {
@@ -160,7 +163,9 @@ export async function runBoxTurn(
 					leaseId,
 					certainRefusals
 						? MACHINE_CANNOT_START_MESSAGE
-						: ABANDONED_TURN_MESSAGE,
+						: isClaudeRunnerBusy(error)
+							? CLAUDE_ROOM_GIVEN_UP_MESSAGE
+							: ABANDONED_TURN_MESSAGE,
 				).catch(() => false);
 				throw error;
 			}

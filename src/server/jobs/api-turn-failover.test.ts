@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { APICallError } from "ai";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
+	ClaudeRunnerBusy,
 	CodexEgressUnavailable,
 	IncompleteAgentTurn,
 	SafeApiModelFailure,
@@ -16,6 +17,7 @@ import {
 } from "#/domain/model-failover";
 import type { ModelSwitchItem, SessionItem } from "#/domain/session-item";
 import { subscriptionTurnRevision } from "#/domain/subscription-turn";
+import { WAITING_FOR_CLAUDE_TEXT } from "#/domain/turn-machine-status";
 import type { ApiTurn } from "../adapters/api-turns";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { runApiTurn } from "./api-turn";
@@ -32,6 +34,7 @@ const mocks = vi.hoisted(() => ({
 	owner: vi.fn(),
 	result: vi.fn(),
 	claudeStatus: vi.fn(),
+	claudeStep: vi.fn(),
 	stopClaudeCode: vi.fn(),
 	prepareAccount: vi.fn(),
 	rotateAccount: vi.fn(),
@@ -153,7 +156,9 @@ vi.mock("../adapters/claude-subscription", () => ({
 }));
 vi.mock("../services/claude-code-turn", () => ({
 	claudeCodeBridgeToolSet: () => ({}),
-	runClaudeCodeTurnStep: vi.fn(),
+	runClaudeCodeTurnStep: mocks.claudeStep,
+	withMessagesSentDuringRun: (messages: unknown[]) => messages,
+	leavesClaudeCodeRunning: () => false,
 	stopClaudeCodeTurnRun: mocks.stopClaudeCode,
 }));
 vi.mock("../adapters/model-connections", () => {
@@ -961,4 +966,43 @@ it("picks the chat's account before the first request, not on later steps", asyn
 	expect(mocks.prepareAccount).toHaveBeenCalledTimes(1);
 	await runApiTurn({} as WorkspaceMachines, codexTurn(), step(2));
 	expect(mocks.prepareAccount).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a Claude turn with no room in line: a calm line, no failure, no switch, then it runs", async () => {
+	vi.stubEnv("YTIMESY_CLAUDE_SUBSCRIPTION_ENABLED", "1");
+	mocks.owner.mockResolvedValue({
+		id: "session",
+		userId: "owner",
+		projectId: "project",
+		harness: "api",
+		parentSessionId: null,
+		taskAccess: null,
+		providerRef: "vm-1",
+	});
+	mocks.claudeStatus.mockResolvedValue({ status: "connected" });
+	mocks.claudeStep.mockRejectedValueOnce(new ClaudeRunnerBusy());
+	const turn = {
+		...codexTurn(),
+		connection_revision: claudeCodeTurnRevision(),
+		model_id: "claude-opus-5-5",
+	};
+	await expect(
+		runApiTurn({} as WorkspaceMachines, turn, step(1)),
+	).rejects.toBeInstanceOf(ClaudeRunnerBusy);
+	expect(mocks.finalize).not.toHaveBeenCalled();
+	const waiting = afterCheckpoint(turn);
+	expect(waiting.failover).toBeNull();
+	expect(waiting.items.at(-1)).toMatchObject({
+		kind: "notice",
+		message: WAITING_FOR_CLAUDE_TEXT,
+		startingMachine: true,
+	});
+
+	mocks.claudeStep.mockImplementationOnce(completingStep());
+	expect(await runApiTurn({} as WorkspaceMachines, waiting, step(1))).toBe(
+		"completed",
+	);
+	const items = mocks.finalize.mock.calls.at(-1)?.[2] as SessionItem[];
+	expect(JSON.stringify(items)).not.toContain(WAITING_FOR_CLAUDE_TEXT);
+	vi.unstubAllEnvs();
 });

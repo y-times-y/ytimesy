@@ -112,8 +112,8 @@ with `sudo`. Nothing is enabled or provisioned until the settings below exist.
   grows the partition and filesystem within 15 minutes. Nothing pages anyone
   yet: the warning is in the box's journal.
 - **If memory runs short.** Before a new run the step reads the box's free memory and its `claude` processes over
-  `/exec` (`claude-runner-room.ts`). Without room for one more it waits up to 90 s for a run to finish, then does not
-  start and says so, so a rush cannot end runs that already work. The boxes averaged 0.5% CPU in the week to 2026-12-29.
+  `/exec` (`claude-runner-room.ts`). Without room for one more the turn waits in line, asleep between looks, for up to an
+  hour and shows "Waiting for other Claude threads to finish…" (`ClaudeRunnerBusy`), so a rush cannot end runs that already work. The boxes averaged 0.5% CPU in the week to 2026-12-29.
 - **Changing the box list moves chats to other boxes** (the box is a hash of
   the chat id over the list). Persist each chat's box before ADDING a box
   (scale-out). For a move to another backend it can be backfilled then, by
