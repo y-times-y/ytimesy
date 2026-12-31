@@ -399,6 +399,9 @@ const NO_MENTION_THREADS: readonly MentionThread[] = [];
 /** What a chat that stopped is asked when its person presses Continue or Try again. */
 const CONTINUE_TEXT = "Continue where you left off.";
 
+/** Until the page's first composer has mounted (never reset: a page load starts over). */
+let pageOpening = true;
+
 export function SessionLauncher({
 	session,
 	busy,
@@ -1618,11 +1621,18 @@ export function SessionLauncher({
 	};
 	const [selectedAgentId, setSelectedAgentId] = useState(LEAD_ROW_ID);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
-	// A fresh thread is ready to type in; on a phone the keyboard waits for a tap.
+	// A fresh thread is ready to type in, and so is the thread the page opens
+	// with (its draft script focused the box; a streamed copy replaces that box).
+	// On a phone the keyboard waits for a tap.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: once per opened chat.
 	useEffect(() => {
-		if (session.agentSessionId || !window.matchMedia("(pointer: fine)").matches)
-			return;
+		const opening = !side && pageOpening;
+		if (!side) pageOpening = false;
+		if (session.agentSessionId) {
+			const focused = document.activeElement;
+			if (!opening || (focused && focused !== document.body)) return;
+		}
+		if (!window.matchMedia("(pointer: fine)").matches) return;
 		textareaRef.current?.focus({ preventScroll: true });
 	}, [session.agentSessionId, selectedProject?.id]);
 	/** The composer's caret, for the "@" popover. */
