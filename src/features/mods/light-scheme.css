@@ -431,6 +431,7 @@ html[data-app-scheme="light"] .y-overview-row[data-status="draft"] .y-overview-i
 html[data-app-scheme="light"] .t-matrix.y-overview-working { color: var(--thread-color, #006503); }
 html[data-app-scheme="light"] .session-markdown a.reference-chip, html[data-app-scheme="light"] .mention-text a.reference-chip { color: #2a4d81; }
 html[data-app-scheme="light"] .session-markdown a.reference-chip:focus-visible, html[data-app-scheme="light"] .mention-text a.reference-chip:focus-visible { outline: 1px solid #2a4d81; }
+html[data-app-scheme="light"] .model-chip { background: rgba(0, 0, 0, 0.08); }
 html[data-app-scheme="light"] .session-markdown [data-event] { --event-icon: #006f22; }
 html[data-app-scheme="light"] .session-markdown [data-event="needs-you"] { --event-icon: #753f00; }
 html[data-app-scheme="light"] .session-markdown [data-event="merged"] { --event-icon: #6848b1; }

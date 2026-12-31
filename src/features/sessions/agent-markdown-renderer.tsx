@@ -30,6 +30,7 @@ import {
 } from "#/domain/markdown-text";
 import { codeLanguage } from "#/domain/mod-part-inputs";
 import { readableModelCitations } from "#/domain/model-citation";
+import { modelNameSegments } from "#/domain/model-mention";
 import type { FileChangeEntry } from "#/domain/session-item";
 import type { ThreadDirectory } from "#/domain/thread-label";
 import {
@@ -70,6 +71,7 @@ import {
 import { codeHighlighter } from "./code-highlighter";
 import { withThemedColors } from "./code-theme-vars";
 import { FileMentionButton, mentionedFileChange } from "./file-mention";
+import { ModelChip } from "./model-chip";
 import { SettlingBlock, StreamingBlocksContext } from "./settling-block";
 import { createStreamingBlocks } from "./streaming-blocks";
 
@@ -168,6 +170,39 @@ function rehypeAgentNames(options: { readonly names: readonly string[] }) {
 							type: "element",
 							tagName: "span",
 							properties: { dataAgentName: segment.name },
+							children: [{ type: "text", value: segment.name }],
+						},
+			);
+		});
+	};
+	return (tree: HastNode) => visit(tree);
+}
+
+/** The attribute that marks a model's name in prose: its maker. */
+const MODEL_MAKER = "data-model-maker";
+
+/** After the other names: a model named in prose is marked, drawn with its logo. */
+function rehypeModelNames() {
+	const skip = new Set(["code", "pre", "a", "button"]);
+	const visit = (node: HastNode) => {
+		if (!node.children) return;
+		node.children = node.children.flatMap((child): HastNode[] => {
+			if (child.type === "element") {
+				if (
+					!skip.has(child.tagName ?? "") &&
+					child.properties?.dataAgentName === undefined
+				)
+					visit(child);
+				return [child];
+			}
+			if (child.type !== "text" || !child.value) return [child];
+			return modelNameSegments(child.value).map((segment) =>
+				segment.kind === "text"
+					? { type: "text", value: segment.text }
+					: {
+							type: "element",
+							tagName: "span",
+							properties: { dataModelMaker: segment.maker },
 							children: [{ type: "text", value: segment.name }],
 						},
 			);
@@ -340,6 +375,7 @@ export function AgentMarkdown({
 			...markdownPlugins,
 			[rehypeReferences, { defaultRepository, threads }],
 			[rehypeAgentNames, { names: [...agentNames].sort() }],
+			rehypeModelNames,
 		],
 		[agentNames, defaultRepository, threads],
 	);
@@ -494,6 +530,9 @@ export function AgentMarkdown({
 			},
 			span: ({ node: _node, ...props }) => {
 				const name = (props as Record<string, unknown>)[AGENT_NAME];
+				const maker = (props as Record<string, unknown>)[MODEL_MAKER];
+				if (typeof maker === "string")
+					return <ModelChip maker={maker}>{props.children}</ModelChip>;
 				return (
 					(typeof name === "string" && agentChip(name)) || <span {...props} />
 				);
