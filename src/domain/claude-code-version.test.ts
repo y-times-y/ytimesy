@@ -28,18 +28,19 @@ describe("parseClaudeCodeVersion", () => {
 });
 
 describe("claudeCodeVersionNote", () => {
-	it("says nothing for the tested version or a newer patch of its line", () => {
-		expect(claudeCodeVersionNote("2.1.321 (Claude Code)")).toBeNull();
+	it("says nothing for a version that knows every model, or a newer patch", () => {
+		expect(claudeCodeVersionNote("2.1.354 (Claude Code)")).toBeNull();
+		expect(claudeCodeVersionNote("2.1.357 (Claude Code)")).toBeNull();
 		expect(claudeCodeVersionNote("2.1.400 (Claude Code)")).toBeNull();
 	});
 	it("says nothing when the version is unknown: it never blocks", () => {
 		expect(claudeCodeVersionNote(null)).toBeNull();
 		expect(claudeCodeVersionNote("something odd")).toBeNull();
 	});
-	it("asks for an update when it is older than the tested one", () => {
-		const note = claudeCodeVersionNote("2.1.100 (Claude Code)");
-		expect(note).toContain("2.1.100");
-		expect(note).toContain(CLAUDE_CODE_PINNED_VERSION);
+	it("asks for an update when it does not know the newest models", () => {
+		const note = claudeCodeVersionNote("2.1.353 (Claude Code)");
+		expect(note).toContain("2.1.353");
+		expect(note).toContain("2.1.354");
 		expect(note?.length).toBeLessThan(160);
 	});
 	it("says it is newer than ytimesy has tested when the line moved on", () => {

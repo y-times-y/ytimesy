@@ -45,7 +45,7 @@ export function threadCardData(input: {
 	readonly chat: SidebarChat;
 	readonly project: Project;
 	readonly projectName: string | null;
-	readonly status: string | null;
+	readonly status: ThreadCardData["status"];
 	readonly projectColor: string;
 }): ThreadCardData {
 	const { chat, project } = input;
@@ -62,7 +62,7 @@ export function threadCardData(input: {
 		cloud: !onComputer && Boolean(chat.workspaceId),
 		machine:
 			!onComputer && chat.workspaceId
-				? machineSpecText(project.machineSize)
+				? machineSpecText(chat.machineSize ?? project.machineSize)
 				: null,
 		pullRequest: chat.pr ?? null,
 	};

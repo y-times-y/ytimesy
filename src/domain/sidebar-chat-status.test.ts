@@ -85,6 +85,10 @@ describe("status words", () => {
 			"Working · 1m 12s",
 		);
 		expect(label({ kind: "working", since: null })).toBe("Working");
+		// This clock is behind the turn's start: no time, never "0s".
+		expect(label({ kind: "working", since: "2026-10-22T10:05:00Z" })).toBe(
+			"Working",
+		);
 		expect(label({ kind: "failed" })).toBe("Last turn failed");
 		expect(label({ kind: "unread" })).toBe("New reply");
 		expect(label({ kind: "idle" })).toBeNull();

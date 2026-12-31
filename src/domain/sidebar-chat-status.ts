@@ -104,7 +104,8 @@ export function sidebarChatStatusLabel(
 			}[status.waitingOn];
 		case "working": {
 			const since = status.since ? Date.parse(status.since) : Number.NaN;
-			return Number.isFinite(since)
+			// A clock behind the turn's start knows no time yet: never "0s" for it.
+			return since <= nowMs
 				? `Working · ${workingElapsed(since, nowMs)}`
 				: "Working";
 		}

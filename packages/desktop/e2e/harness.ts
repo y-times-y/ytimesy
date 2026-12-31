@@ -347,6 +347,8 @@ export class ScriptedModel {
 	 * one, a wake is answered as a quiet Super agent answers: nothing to report.
 	 */
 	wakeScript?: (request: ModelRequest & { toolsSince: number }) => Decision;
+	/** What xAI lists for this computer's Grok login (DesktopOptions.grokModels). */
+	grokModels: readonly string[] = ["grok-4.7", "grok-4.6"];
 	private holds = new Map<
 		string,
 		{ release: () => void; promise: Promise<void>; replying?: Promise<void> }
@@ -355,6 +357,7 @@ export class ScriptedModel {
 
 	async start() {
 		this.server = await startScriptedModel({
+			xaiModels: () => this.grokModels,
 			decide: (info) => {
 				const body = info.body ?? "";
 				let model: string | null = null;
@@ -503,6 +506,8 @@ export type DesktopOptions = {
 	codexCli?: boolean;
 	/** Grok goes to the scripted xAI API: "plan" also puts a Grok CLI login on this computer (~/.grok/auth.json), taken into use by itself. */
 	grok?: "plan" | "key";
+	/** The models xAI lists for that login; Grok 4.7 and 4.6 without it. */
+	grokModels?: readonly string[];
 	/** The person's own Codex CLI login on this computer, read where it is (opt-in runs only: real model turns on their plan). */
 	realCodex?: boolean;
 	/** Lets the journey hold the app's answer to a send (holdAppSends) and repeat its status (repeatComputerStatus). */
@@ -1050,6 +1055,7 @@ export class Desktop {
 		options: DesktopOptions = {},
 	) {
 		const desktop = new Desktop(context, name, options);
+		if (options.grokModels) desktop.model.grokModels = options.grokModels;
 		desktop.modelUrl = await desktop.model.start();
 		if (options.grok === "plan") {
 			mkdirSync(join(desktop.home, ".grok"), { recursive: true });
@@ -1503,6 +1509,7 @@ export class Desktop {
 		);
 		return this.c.eval<{
 			facts: Record<string, string>;
+			status: string;
 			modelLogo: boolean;
 			modelTitle: string | null;
 		}>(
@@ -1511,8 +1518,16 @@ export class Desktop {
 				const facts = {};
 				if (dl) for (const dt of dl.querySelectorAll('dt')) facts[dt.textContent.trim()] = (dt.nextElementSibling?.textContent || '').trim();
 				const logo = dl?.querySelector('.thread-card-model-logo svg, .thread-card-model-logo img');
-				return { facts, modelLogo: Boolean(logo), modelTitle: dl?.querySelector('dd span[title]')?.getAttribute('title') ?? null };
+				return { facts, status: document.querySelector('.thread-card-status')?.textContent ?? '', modelLogo: Boolean(logo), modelTitle: dl?.querySelector('dd span[title]')?.getAttribute('title') ?? null };
 			})()`,
+			false,
+		);
+	}
+
+	/** The status words of the thread card that is open now. */
+	async openCardStatus() {
+		return this.c.eval<string>(
+			`document.querySelector('.thread-card-status')?.textContent ?? ''`,
 			false,
 		);
 	}
@@ -1975,10 +1990,10 @@ export class Desktop {
 	}
 
 	/** The models the picker offers for the fake key (not a plan login): their labels. */
-	async modelChoices() {
-		await this.openModelPicker();
+	async modelChoices(source = "anthropic") {
+		await this.openModelPicker(source);
 		const labels = await this.c.eval<string[]>(
-			`${KEY_MODELS}.map(e => e.title.split(' · ')[0].trim())`,
+			`${source === "anthropic" ? KEY_MODELS : sourceModels(source)}.map(e => e.title.split(' · ')[0].trim())`,
 			false,
 		);
 		await pressEscape(this.c);

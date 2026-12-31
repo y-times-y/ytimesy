@@ -104,3 +104,12 @@ it("a chat switched mid-chat shows the model it lists now (the composer's), not 
 		provider: "claude-code",
 	});
 });
+
+it("shows the thread's own machine size, and the project's when it has none", () => {
+	const project = { ...cloudProject, machineSize: "medium" } as Project;
+	const machine = (over: Partial<SidebarChat>) =>
+		card(chat({ workspaceId: "w1", ...over }), project).machine;
+	expect(machine({ machineSize: "large" })).toContain("Large");
+	expect(machine({ machineSize: null })).toContain("Medium");
+	expect(machine({})).toContain("Medium");
+});

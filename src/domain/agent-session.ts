@@ -1,5 +1,6 @@
 import type { AgentProviderId } from "./agent-provider";
 import { isWorkspaceAtCapacity, workspaceLooksGone } from "./failure-message";
+import type { MachineSizeId } from "./machine-size";
 import {
 	type SessionTurnStatus,
 	sessionItemsFromUnknown,
@@ -140,6 +141,8 @@ export function chatsFromAgentSessions(
 		readonly items?: unknown;
 		/** When Main's or a helper's active turn started, if one runs. */
 		readonly workingSince?: string | null;
+		/** The thread's own machine size, when it has one. */
+		readonly machineSize?: MachineSizeId | null;
 		/** Opened but never used: the sidebar lists it only while it is open. */
 		readonly unused?: boolean;
 		/** Holds a message until the project's environment is ready. */
@@ -176,6 +179,7 @@ export function chatsFromAgentSessions(
 				? { executionPlace: session.executionPlace }
 				: {}),
 			...(session.workingSince ? { workingSince: session.workingSince } : {}),
+			...(session.machineSize ? { machineSize: session.machineSize } : {}),
 			...(session.unused ? { unused: true as const } : {}),
 			...(session.waitsForSetup ? { waitsForSetup: true as const } : {}),
 			...(session.waitingOn !== undefined

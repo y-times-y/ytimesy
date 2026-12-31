@@ -19,8 +19,8 @@ launch config is `src/server/jobs/local-claude-config.ts`.
 
 | Piece | Cloud | Local (user's own `claude`) | Same? | Decision |
 |---|---|---|---|---|
-| What runs Claude Code | The Agent SDK's runner script on a VM or runner box, with a pinned SDK (`guest-cli-pin.ts`, 0.3.321, which bundles Claude Code 2.1.321) | The user's installed `claude`, started with `-p --output-format stream-json` | No | Cannot pin a computer's CLI. Recorded as a tested version (below) and noted once when outside it. |
-| Claude Code version | Pinned | Whatever is installed | No | `CLAUDE_CODE_PINNED_VERSION` (2.1.321); the CLI's `--version` is read beside each turn (cached ten minutes); one plain line in the chat, once per version, and in Settings, when older, or on a later minor line. Never blocks. |
+| What runs Claude Code | The Agent SDK's runner script on a VM or runner box, with a pinned SDK (`guest-cli-pin.ts`, 0.3.358, which bundles Claude Code 2.1.358) | The user's installed `claude`, started with `-p --output-format stream-json` | No | Cannot pin a computer's CLI. Recorded as a tested version (below) and noted once when outside it. |
+| Claude Code version | Pinned | Whatever is installed | No | `CLAUDE_CODE_PINNED_VERSION` (2.1.358); the CLI's `--version` is read beside each turn (cached ten minutes); one plain line in the chat, once per version, and in Settings, when older than the first build that knows every listed model (2.1.354), or on a later minor line. Never blocks. |
 | Login | A per-turn grant through the edge proxy | The CLI's own login on the computer; ytimesy never sees it | No | By design (the computer's own plan). |
 | `--model`, `--resume` | Yes | Yes | Same | |
 | Effort | The picker's level, as `effort` | `--effort <level>` from the picker's level (new) | Same | Added: it was not passed before. |
@@ -94,8 +94,9 @@ the app's environment.
 
 `CLAUDE_CODE_PINNED_VERSION` (`src/domain/claude-code-version.ts`) is
 `2.1.<the cloud SDK's patch>`, so it moves with the cloud's pin (a test keeps
-them in step). Verified on a computer: 2.1.321. A one-line note shows when the
-installed CLI is older than that, or on a later minor line (for example 2.3.x);
+them in step). Proved with a real login on a computer: 2.1.321. A one-line note
+shows when the installed CLI is older than 2.1.354, the first build that knows
+every listed model, or on a later minor line (for example 2.3.x);
 newer patches of 2.1 say nothing. It appears once per version in the chat's next
 turn (remembered in `~/.ytimesy/claude-version-note.json`) and always in
 Settings › This computer. Raise the line only after a real-login proof on the

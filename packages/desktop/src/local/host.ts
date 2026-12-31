@@ -106,6 +106,7 @@ import {
 	devTurnSilentMs,
 	devXaiBackend,
 	localModelBaseUrl,
+	xaiBackendFetch,
 } from "../dev-hooks.ts";
 import { modsDirectory } from "../mods/mods-repo.ts";
 import {
@@ -134,6 +135,7 @@ import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
 import { createLatest } from "./cli-tools/latest.ts";
 import { createCliTools } from "./cli-tools/manager.ts";
 import { ensureChatFolder, planChatFolder } from "./ensure-chat-folder.ts";
+import { createGrokModels } from "./grok-models.ts";
 import { isHeavyRead } from "./heavy-read.ts";
 import { createLeftoverGuard } from "./leftover-guard.ts";
 import {
@@ -594,6 +596,25 @@ export async function startLocalChats(input: {
 			...(codexSignIn ? { codexSignIn } : {}),
 		};
 	};
+	/** xAI's API, or the development one (devXaiBackend). */
+	const xaiBase = devXaiBackend({ packaged: app.isPackaged, env });
+	const xaiFetch = xaiBase ? xaiBackendFetch(xaiBase) : fetch;
+	/** The Grok login's own model list (a model open to some accounts only), once a day. */
+	const grokModels = createGrokModels({
+		key: () => store.keys().xai,
+		readAt: () => store.planModelsReadAt("xai"),
+		save: (models) => {
+			store.setPlanModels("xai", models);
+			if (worker) updateRunner();
+			else broadcast();
+		},
+		fetch: xaiFetch,
+	});
+	/** Another Grok login or key: the last one's models are not its own. */
+	const newGrokLogin = () => {
+		store.forgetPlanModels("xai");
+		void grokModels.refresh({ now: true });
+	};
 	/** Takes a login found on this computer into use: read now, kept in the keychain, never sent. */
 	const useLogin = async (source: unknown) => {
 		if (source === "codex-cli") {
@@ -611,9 +632,11 @@ export async function startLocalChats(input: {
 				await adoptGrokCliLogin(env.HOME ?? env.USERPROFILE ?? os.homedir()),
 			);
 			updateRunner();
+			newGrokLogin();
 		} else if (source === "xai-env") {
 			await store.setKey("xai", adoptXaiEnvKey(env));
 			updateRunner();
+			newGrokLogin();
 		} else throw new Error("Unknown login.");
 	};
 	/** A Codex or Grok login already signed in here is taken into use at once, once (auto-logins.ts). */
@@ -1094,6 +1117,10 @@ export async function startLocalChats(input: {
 					)
 						void store
 							.setKey(message.provider, message.login)
+							// A renewed Grok sign-in can read its model list when due.
+							.then(() =>
+								message.provider === "xai" ? grokModels.refresh() : undefined,
+							)
 							.catch(() => undefined);
 					return;
 				}
@@ -1763,6 +1790,7 @@ export async function startLocalChats(input: {
 			throw new Error("Sign in to that plan from Settings › This computer.");
 		await store.setKey(provider, typeof key === "string" ? key : null);
 		updateRunner();
+		if (provider === "xai") newGrokLogin();
 		return state();
 	});
 	handle(CHANNELS.localAddFolder, async (event) => {
@@ -2182,6 +2210,12 @@ export async function startLocalChats(input: {
 		return codexState();
 	});
 	void refreshCodexModels();
+	void grokModels.refresh();
+	const grokModelsTimer = setInterval(
+		() => void grokModels.refresh(),
+		60 * 60_000,
+	);
+	grokModelsTimer.unref();
 	handle(CHANNELS.localCheckClaudeCode, () => lookForRequirements());
 	// "Use it" on a login found here: read now, kept in the keychain, never sent.
 	handle(CHANNELS.localUseLogin, async (_event, value) => {
@@ -2229,6 +2263,7 @@ export async function startLocalChats(input: {
 		stop: () => {
 			app.off("browser-window-focus", lookForClaudeSignIn);
 			clearInterval(rolloutTimer);
+			clearInterval(grokModelsTimer);
 			stopRunner("all");
 		},
 		state,

@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
 	claudeCodeContextTokens,
 	claudeCodeContextWindow,
+	claudeCodeContextWindows,
 	claudeCodeEffects,
 	claudeCodeFailure,
 	claudeCodeProjectDirectory,
 	claudeCodePrompt,
+	withReportedWindow,
 } from "./claude-code-stream";
 
 const names = new Map([["toolu_1", "Bash"]]);
@@ -98,6 +100,45 @@ describe("Claude Code stream-json", () => {
 				},
 			},
 		]);
+		// Measured on 2.1.358: maxTokens is how far it lets the context grow (its
+		// auto-compact window), not the model's window.
+		const window = (response: object) => {
+			const [effect] = answer({ totalTokens: 2257, ...response });
+			return effect?.kind === "context-usage"
+				? [effect.context.modelContextWindow, effect.context.compactAtTokens]
+				: null;
+		};
+		const opus = {
+			model: "claude-opus-5-6",
+			maxTokens: 400_000,
+			autoCompactThreshold: 367_000,
+			isAutoCompactEnabled: true,
+		};
+		expect(window({ ...opus, autocompactSource: "experiment" })).toEqual([
+			1_000_000, 367_000,
+		]);
+		expect(
+			window({
+				...opus,
+				maxTokens: 500_000,
+				autoCompactThreshold: 467_000,
+				autocompactSource: "settings",
+			}),
+		).toEqual([1_000_000, 467_000]);
+		// Its own 200K limit is real: 1M turned off, or a build older than the model.
+		for (const autocompactSource of ["model-default", "unknown-model"])
+			expect(
+				window({
+					...opus,
+					maxTokens: 200_000,
+					autoCompactThreshold: 167_000,
+					autocompactSource,
+				}),
+			).toEqual([200_000, 167_000]);
+		// A model ytimesy does not know keeps the number it was given.
+		expect(
+			window({ ...opus, model: "my-model", autocompactSource: "env" }),
+		).toEqual([400_000, 367_000]);
 		// 2026-12-29, a real chat: images it viewed are counted as if they were
 		// text, 4.1M tokens of a 354K context. The rest keeps its own share.
 		const images = {
@@ -311,6 +352,7 @@ describe("Claude Code stream-json", () => {
 				},
 				// A result without modelUsage names no context window.
 				contextWindow: null,
+				contextWindows: {},
 			},
 		});
 		const [limited] = claudeCodeEffects(
@@ -512,6 +554,18 @@ describe("Claude Code context size", () => {
 				b: { contextWindow: 1_000_000 },
 			}),
 		).toBe(1_000_000);
+		// The model that was counted, not a subagent's.
+		const both = {
+			"claude-haiku-4-5": { contextWindow: 200_000 },
+			"claude-opus-5-6": { contextWindow: 1_000_000 },
+		};
+		const windows = claudeCodeContextWindows(both);
+		const reading = { last: { totalTokens: 5 }, modelContextWindow: 400_000 };
+		expect(
+			withReportedWindow(reading, "claude-haiku-4-5", windows),
+		).toMatchObject({ modelContextWindow: 200_000 });
+		expect(withReportedWindow(reading, "claude-other", windows)).toBe(reading);
+		expect(withReportedWindow(reading, undefined, windows)).toBe(reading);
 		expect(claudeCodeContextWindow({ a: {} })).toBeNull();
 		expect(claudeCodeContextWindow(undefined)).toBeNull();
 		const [result] = claudeCodeEffects(

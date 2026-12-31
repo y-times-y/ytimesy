@@ -211,6 +211,19 @@ it("keeps a ChatGPT plan's login sealed, lists its models, and forgets both on s
 	expect(store.state({ status: "off", running: 0 }).planModels).toEqual({});
 });
 
+it("remembers when a login's models were read, and forgets both with the login", async () => {
+	const store = await LocalChatsStore.open(directory, cipher);
+	await store.setKey("xai", "xai-key-1234");
+	expect(store.planModelsReadAt("xai")).toBe(0);
+	store.setPlanModels("xai", [{ id: "grok-5-beta", label: "Grok 5 Beta" }]);
+	const again = await LocalChatsStore.open(directory, cipher);
+	expect(again.planModelsReadAt("xai")).toBeGreaterThan(0);
+	again.forgetPlanModels("xai");
+	expect(again.planModelsReadAt("xai")).toBe(0);
+	expect(again.state({ status: "off", running: 0 }).planModels).toEqual({});
+	expect(again.keys().xai).toBe("xai-key-1234");
+});
+
 it("keeps the Fast flag of a plan's model through the store and a reload (the picker's Speed row needs it)", async () => {
 	const store = await LocalChatsStore.open(directory, cipher);
 	await store.setKey(

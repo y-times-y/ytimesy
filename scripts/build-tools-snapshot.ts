@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Freestyle, type Vm } from "freestyle";
+import { CLAUDE_CODE_MODELS } from "#/domain/claude-code-route";
 import { dockerRegistryMirrorScript } from "#/domain/docker-registry-mirror";
 import {
 	CLAUDE_AGENT_SDK_CLAUDE_BINARY,
@@ -229,7 +230,12 @@ async function report(vm: Vm) {
 	const sdkCheck = `cd /tmp
 node -e 'if (require("${CLAUDE_AGENT_SDK_MODULE.replace("sdk.mjs", "package.json")}").version !== "${PINNED_CLAUDE_AGENT_SDK_VERSION}") process.exit(1)'
 node --input-type=module -e 'const sdk=await import("${CLAUDE_AGENT_SDK_MODULE}"); if(typeof sdk.query!=="function") process.exit(1)'
-${CLAUDE_AGENT_SDK_CLAUDE_BINARY} --version`;
+${CLAUDE_AGENT_SDK_CLAUDE_BINARY} --version
+# A build that does not know a listed model gives it a 200K window.
+for model in ${CLAUDE_CODE_MODELS.map((model) => model.id).join(" ")}; do
+  grep -qaF "$model" ${CLAUDE_AGENT_SDK_CLAUDE_BINARY} || { echo "this Claude Code does not know $model" >&2; exit 1; }
+done
+echo "knows every listed model"`;
 	console.error(await run(vm, "pinned SDK (builder)", sdkCheck));
 	console.error(
 		await run(vm, "pinned SDK (reader)", sdkCheck, READER_LINUX_USER),

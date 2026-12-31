@@ -158,8 +158,8 @@ const count = (run) => {
 	const asked = Promise.resolve()
 		.then(() => run.getContextUsage())
 		.then(async (usage) => {
-			const { totalTokens, maxTokens, autoCompactThreshold, isAutoCompactEnabled, categories, messageBreakdown } = usage;
-			await write(JSON.stringify({ type: "control_response", response: { response: { totalTokens, maxTokens, autoCompactThreshold, isAutoCompactEnabled, categories, messageBreakdown } } }) + "\\n");
+			const { totalTokens, maxTokens, autoCompactThreshold, isAutoCompactEnabled, autocompactSource, model, categories, messageBreakdown } = usage;
+			await write(JSON.stringify({ type: "control_response", response: { response: { totalTokens, maxTokens, autoCompactThreshold, isAutoCompactEnabled, autocompactSource, model, categories, messageBreakdown } } }) + "\\n");
 		})
 		.catch(() => {});
 	counted = Promise.all([counted, asked]);

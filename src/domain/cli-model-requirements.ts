@@ -36,6 +36,33 @@ export const CLAUDE_CODE_MODEL_MINIMUMS: Readonly<Record<string, CliMinimum>> =
 		"claude-mythos-5-2": "2.1.321",
 	};
 
+/**
+ * The first Claude Code build that knows each model the route lists. An older
+ * one still runs a newer model, but takes its context window for 200K and
+ * compacts there, so this locks nothing: the cloud's build must meet it
+ * (client-version-minimums.test.ts), and a computer's is asked to update
+ * (claude-code-version.ts).
+ *
+ * From "Version history" at code.claude.com/docs/en/model-config; the 5.6
+ * models checked in the npm builds (none in 2.1.353, both in 2.1.354), and
+ * their window measured (2.1.321: 200000, 2.1.358: 1000000).
+ */
+export const CLAUDE_CODE_MODEL_KNOWN_SINCE: Readonly<Record<string, string>> = {
+	"claude-opus-5-6": "2.1.354",
+	"claude-sonnet-5-6": "2.1.354",
+	"claude-opus-5-5": "2.1.280",
+	"claude-sonnet-5-5": "2.1.284",
+	"claude-haiku-5-5": "2.1.293",
+	"claude-fable-5-2": "2.1.321",
+};
+
+/** The oldest Claude Code that knows every model the route lists. */
+export const CLAUDE_CODE_KNOWS_ALL_SINCE = Object.values(
+	CLAUDE_CODE_MODEL_KNOWN_SINCE,
+).reduce((newest, version) =>
+	(compareVersions(version, newest) ?? 0) > 0 ? version : newest,
+);
+
 /** The minimum CLI version for a model of a CLI-backed route, or "unknown". */
 export function modelCliMinimum(
 	provider: LocalProvider,

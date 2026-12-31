@@ -147,7 +147,7 @@ process.stdin.on('data', (chunk) => {
     const event = JSON.parse(buffer.slice(0, end));
     buffer = buffer.slice(end + 1);
     if (event.type === 'control_request' && event.request.subtype === 'get_context_usage') {
-      out({ type: 'control_response', response: { subtype: 'success', request_id: event.request_id, response: { totalTokens: 21000, maxTokens: 400000, autoCompactThreshold: 367000, isAutoCompactEnabled: true, messageBreakdown: { toolCallTokens: 50, toolResultTokens: 450, assistantMessageTokens: 300, userMessageTokens: 200 } } } });
+      out({ type: 'control_response', response: { subtype: 'success', request_id: event.request_id, response: { totalTokens: 21000, maxTokens: 400000, autoCompactThreshold: 367000, isAutoCompactEnabled: true, autocompactSource: 'experiment', model: 'claude-opus-5-6', messageBreakdown: { toolCallTokens: 50, toolResultTokens: 450, assistantMessageTokens: 300, userMessageTokens: 200 } } } });
     } else if (event.type === 'control_request' && event.request.subtype === 'mcp_status') {
       out({ type: 'control_response', response: { subtype: 'success', request_id: event.request_id, response: { mcpServers: [] } } });
     } else if (event.type === 'control_request') {
@@ -703,7 +703,7 @@ describe("the context of a Claude Code chat", () => {
 	const contextOf = (items: readonly SessionItem[]) =>
 		items.find((item) => item.kind === "userMessage")?.contextUsage;
 
-	it("shows Claude Code's own breakdown and compacting point", async () => {
+	it("shows Claude Code's own breakdown and compacting point, in the model's whole window", async () => {
 		const c = computer();
 		const { outcome, items } = await c.run("hello");
 		expect(outcome).toBe("completed");
@@ -711,7 +711,7 @@ describe("the context of a Claude Code chat", () => {
 			compacting: false,
 			context: {
 				last: { totalTokens: 21000 },
-				modelContextWindow: 400000,
+				modelContextWindow: 1000000,
 				compactAtTokens: 367000,
 				parts: { instructions: 20000, messages: 500, work: 500 },
 			},

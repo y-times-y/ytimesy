@@ -11,6 +11,7 @@ import {
 } from "./claude-streamed-words";
 import type { CodexUsage } from "./codex-usage";
 import type { RetryReason } from "./live-step";
+import { knownModelLimits } from "./model-context-windows";
 
 /** The MCP server name Claude Code knows ytimesy's own tools by. */
 export const CLAUDE_CODE_MCP_SERVER = "ytimesy";
@@ -43,6 +44,8 @@ export type ClaudeCodeResult = {
 	readonly aboutTask?: true;
 	/** The model's context window, as Claude Code reports it for this run. */
 	readonly contextWindow?: number | null;
+	/** The window of each model the run used, by its id. */
+	readonly contextWindows?: Readonly<Record<string, number>>;
 	readonly failure?: ClaudeCodeFailure;
 	readonly resetsAt?: number | null;
 };
@@ -84,7 +87,12 @@ export type ClaudeCodeEffect =
 	/** Claude Code asks the model again, or (null) the model answers after all. */
 	| { readonly kind: "retrying"; readonly why: RetryReason | null }
 	/** Its own count of what fills its context (the answer to get_context_usage). */
-	| { readonly kind: "context-usage"; readonly context: ClaudeContext }
+	| {
+			readonly kind: "context-usage";
+			readonly context: ClaudeContext;
+			/** The model it counted for, when it says. */
+			readonly model?: string;
+	  }
 	/** Claude Code's own API error, written as an assistant line: never the agent's reply. */
 	| {
 			readonly kind: "api-error";
@@ -181,15 +189,37 @@ export function claudeCodeContextTokens(usage: unknown): number | null {
 	return total > 0 ? total : null;
 }
 
+/** The context window Claude Code reports for each model of the run, by its id. */
+export function claudeCodeContextWindows(
+	modelUsage: unknown,
+): Readonly<Record<string, number>> {
+	return Object.fromEntries(
+		Object.entries(record(modelUsage) ?? {}).flatMap(([model, entry]) => {
+			const window = record(entry)?.contextWindow;
+			return typeof window === "number" && window > 0 ? [[model, window]] : [];
+		}),
+	);
+}
+
 /** The context window Claude Code reports for the run's model(s): the largest, when it names several. */
 export function claudeCodeContextWindow(modelUsage: unknown): number | null {
-	const models = record(modelUsage);
-	if (!models) return null;
-	const windows = Object.values(models).flatMap((entry) => {
-		const window = record(entry)?.contextWindow;
-		return typeof window === "number" && window > 0 ? [window] : [];
-	});
+	const windows = Object.values(claudeCodeContextWindows(modelUsage));
 	return windows.length ? Math.max(...windows) : null;
+}
+
+/** A reading with the window a run's result names for its model, which is surer than ours. */
+export function withReportedWindow(
+	context: ClaudeContext,
+	model: string | undefined,
+	windows: Readonly<Record<string, number>> | undefined,
+): ClaudeContext {
+	const window =
+		model && windows && Object.hasOwn(windows, model)
+			? windows[model]
+			: undefined;
+	return window && window !== context.modelContextWindow
+		? { ...context, modelContextWindow: window }
+		: context;
 }
 
 /** What the CLI says (stream error field and text) when no one is signed in. */
@@ -318,19 +348,45 @@ function contextParts(raw: {
 		: { instructions, messages: left - smaller, work: smaller };
 }
 
+/** Why `maxTokens` is the model's own limit; any other reason is a size to compact at. */
+const OWN_LIMIT = new Set(["model-default", "unknown-model"]);
+
+/**
+ * The model's window. Claude Code's `maxTokens` is how far it lets the context
+ * grow: since 2.1.334 it compacts a 1M model near 400K and says 400000
+ * (measured on 2.1.358), and a person can set a size too. Its result names the
+ * real window; until then the model's known one stands in.
+ */
+function windowOf(usage: Record<string, unknown>, limit: number) {
+	const source = usage.autocompactSource;
+	if (
+		typeof source !== "string" ||
+		OWN_LIMIT.has(source) ||
+		usage.isAutoCompactEnabled === false ||
+		typeof usage.model !== "string"
+	)
+		return limit;
+	return Math.max(limit, knownModelLimits(usage.model)?.contextWindow ?? 0);
+}
+
 /** Claude Code's breakdown as the context ring shows it; null for any other answer. */
 export function claudeContextUsage(value: unknown): ClaudeContext | null {
 	const usage = record(value);
 	const total = usage?.totalTokens;
-	const window = usage?.maxTokens;
-	if (typeof total !== "number" || typeof window !== "number" || window <= 0)
+	const limit = usage?.maxTokens;
+	if (
+		!usage ||
+		typeof total !== "number" ||
+		typeof limit !== "number" ||
+		limit <= 0
+	)
 		return null;
-	const counts = record(usage?.messageBreakdown);
+	const counts = record(usage.messageBreakdown);
 	const count = (key: string) => {
 		const tokens = counts?.[key];
 		return typeof tokens === "number" && tokens > 0 ? tokens : 0;
 	};
-	const listed = Array.isArray(usage?.categories)
+	const listed = Array.isArray(usage.categories)
 		? usage.categories.map(record).find((one) => one?.name === "Messages")
 		: null;
 	const conversation = listed?.tokens;
@@ -345,11 +401,11 @@ export function claudeContextUsage(value: unknown): ClaudeContext | null {
 						: null,
 			})
 		: null;
-	const line = usage?.autoCompactThreshold;
+	const line = usage.autoCompactThreshold;
 	return {
 		last: { totalTokens: total },
-		modelContextWindow: window,
-		...(usage?.isAutoCompactEnabled !== false &&
+		modelContextWindow: windowOf(usage, limit),
+		...(usage.isAutoCompactEnabled !== false &&
 		typeof line === "number" &&
 		line > 0
 			? { compactAtTokens: line }
@@ -390,8 +446,19 @@ export function claudeCodeEffects(
 	const event = record(parsed);
 	if (!event) return [];
 	if (event.type === "control_response") {
-		const context = claudeContextUsage(record(event.response)?.response);
-		return context ? [{ kind: "context-usage", context }] : [];
+		const answer = record(record(event.response)?.response);
+		const context = claudeContextUsage(answer);
+		return context
+			? [
+					{
+						kind: "context-usage",
+						context,
+						...(typeof answer?.model === "string"
+							? { model: answer.model }
+							: {}),
+					},
+				]
+			: [];
 	}
 	if (event.type === "system" && event.subtype === "api_retry") {
 		const why = claudeRetryReason(event);
@@ -447,6 +514,7 @@ export function claudeCodeEffects(
 						typeof event.session_id === "string" ? event.session_id : null,
 					usage: claudeCodeUsage(event.usage),
 					contextWindow: claudeCodeContextWindow(event.modelUsage),
+					contextWindows: claudeCodeContextWindows(event.modelUsage),
 					...(typeof event.num_turns === "number"
 						? { turns: event.num_turns }
 						: {}),
