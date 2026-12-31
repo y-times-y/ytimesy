@@ -39,7 +39,7 @@ import { Spinner, YMark } from "@/components/brand";
 import { archiveChat } from "@/components/chat-row";
 import { Composer } from "@/components/composer";
 import { openLink } from "@/components/markdown";
-import { showMenu } from "@/components/menu";
+import { type MenuItem, showMenu } from "@/components/menu";
 import { TimelineRowView } from "@/components/timeline-row";
 import {
 	Empty,
