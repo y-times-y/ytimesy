@@ -233,9 +233,11 @@ it("seals approved tokens into a SuperGrok connection with xAI's listed Grok mod
 		baseUrl: "https://api.x.ai/v1",
 		subscription: { provider: "xai", status: "ready" },
 	});
+	// Its own list, and the Grok models open to everyone that it lacks.
 	expect(connection.models.map((model) => model.id)).toEqual([
 		"grok-4.7",
 		"grok-imagine",
+		"grok-4.6",
 	]);
 	const stored = await loadModelConnection("alice", connection.id);
 	expect(stored?.sealedCredential).not.toContain("access-1");
@@ -243,7 +245,7 @@ it("seals approved tokens into a SuperGrok connection with xAI's listed Grok mod
 	expect(await loadXaiSubscription("alice")).toEqual({
 		status: "ready",
 		connectionId: connection.id,
-		modelCount: 2,
+		modelCount: 3,
 	});
 	// Another user cannot read it.
 	expect(await loadModelConnection("bob", connection.id)).toBeNull();

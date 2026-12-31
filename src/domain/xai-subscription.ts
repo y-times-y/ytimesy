@@ -1,4 +1,4 @@
-import { API_MODEL_LIST } from "./api-model-list";
+import { API_MODEL_LIST, type ListedApiModel } from "./api-model-list";
 import { DIRECT_MODEL_ENDPOINTS } from "./browse-models";
 import type { ConnectedModel } from "./model-connection";
 
@@ -57,8 +57,10 @@ export function xaiSubscriptionNeedsSignIn(
  * offers when xAI's model list is unavailable to the subscription's token.
  * A limited-access model is never among them: only xAI's own list says who has it.
  */
-export function catalogXaiModels(): ConnectedModel[] {
-	return API_MODEL_LIST.flatMap((entry) =>
+export function catalogXaiModels(
+	list: readonly ListedApiModel[] = API_MODEL_LIST,
+): ConnectedModel[] {
+	return list.flatMap((entry) =>
 		entry.author === "x-ai" && entry.directId && !entry.limitedAccess
 			? [
 					{
@@ -79,6 +81,23 @@ export function xaiSubscriptionModels(
 	discovered: readonly ConnectedModel[] | null,
 ): ConnectedModel[] {
 	return namesGrokModel(discovered) ? [...discovered] : catalogXaiModels();
+}
+
+/**
+ * What a connected Grok plan offers, read from its saved list: every Grok
+ * model open to everyone, so one added to the registry reaches each plan when
+ * we deploy, whatever xAI listed at sign-in; and a limited-access model only
+ * where the account's own list names it.
+ */
+export function grokPlanModels(
+	saved: readonly ConnectedModel[],
+	list: readonly ListedApiModel[] = API_MODEL_LIST,
+): ConnectedModel[] {
+	const own = new Set(saved.map((model) => model.id));
+	return [
+		...saved,
+		...catalogXaiModels(list).filter((model) => !own.has(model.id)),
+	];
 }
 
 /** Whether a list read from xAI names a Grok model we know: anything else is no answer. */

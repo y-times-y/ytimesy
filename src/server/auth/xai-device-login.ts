@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ConnectedModel } from "#/domain/model-connection";
 import {
+	namesGrokModel,
 	XAI_API_BASE_URL,
 	xaiSubscriptionEnabled,
 	xaiSubscriptionModels,
@@ -320,13 +321,13 @@ export async function advanceXaiDeviceLogin(
 				status: "failed",
 				message: "xAI returned an incomplete sign-in. Sign in again.",
 			});
-		const models = xaiSubscriptionModels(
-			await discoverModels(tokens.data.access_token),
-		);
+		const discovered = await discoverModels(tokens.data.access_token);
+		const models = xaiSubscriptionModels(discovered);
 		if (login.addAs) {
 			// Another account: the main sign-in is untouched and waits its turn.
 			const added = await addGrokAccount(client, userId, {
 				label: login.addAs,
+				models: namesGrokModel(discovered) ? discovered : null,
 				sealedAuth: (accountId, slotRowId) =>
 					extraAccountSeal(
 						userId,
