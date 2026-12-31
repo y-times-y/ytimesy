@@ -44,6 +44,10 @@ export function withDiskReserve(command: string, file = DISK_RESERVE_FILE) {
 ${command}`;
 }
 
+/** What was asked for, for a stand-in machine that knows commands by their text. */
+export const withoutDiskReserve = (command: string) =>
+	command.replace(withDiskReserve(""), "");
+
 export const DISK_FULL_MESSAGE =
 	"This chat's machine has no free disk space, so it cannot run commands. Delete large files on it in this chat's terminal (look in /tmp first), then retry. Your messages are saved; changes that were not pushed may exist only on that machine.";
 
