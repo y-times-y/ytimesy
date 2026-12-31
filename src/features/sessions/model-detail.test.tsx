@@ -154,6 +154,17 @@ describe("selectedModelSpec", () => {
 });
 
 describe("reasoning is shown once, in the card", () => {
+	it("keeps a model's name on one line in every list, search results too", async () => {
+		const { readFileSync } = await import("node:fs");
+		const css = readFileSync(
+			new URL("./model-picker.css", import.meta.url),
+			"utf8",
+		);
+		for (const row of ["model-picker-option", "model-browser-option"])
+			expect(css).toMatch(
+				new RegExp(`\\n\\.${row} > span \\{[^}]*white-space: nowrap`),
+			);
+	});
 	it("keeps the menu's settings free of a Reasoning row and the CSS free of a hide rule", async () => {
 		const { readFileSync } = await import("node:fs");
 		const css = readFileSync(

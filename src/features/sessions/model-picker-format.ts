@@ -5,6 +5,8 @@ import type { ReasoningLevel } from "./model-capabilities";
 
 /** Shown instead of a price for models billed by the user's plan. */
 export const INCLUDED_IN_PLAN = "Included in plan";
+/** The same in a list row, where the model's name needs the room. */
+export const IN_PLAN = "In plan";
 
 /** A per-million-token price: whole dollars bare ($4), otherwise at least cents ($0.10, $0.075). */
 export function formatUsdPerMillion(value: number): string {
