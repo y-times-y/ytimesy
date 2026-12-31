@@ -153,7 +153,7 @@ async function github(input: RequestInfo | URL, init: RequestInit = {}) {
 		token: (headers.get("authorization") ?? "").replace("Bearer ", ""),
 		body,
 	});
-	if (url.hostname.endsWith("blob.core.windows.net"))
+	if (url.hostname === "logs.blob.core.windows.net")
 		return new Response("LOG LINE");
 	if (url.pathname === "/user") return Response.json({ login: "alice" });
 	if (url.pathname.endsWith("/logs"))
@@ -452,7 +452,7 @@ describe("gh's requests at the edge", () => {
 const hasGh = spawnSync("gh", ["--version"]).status === 0;
 
 /** The real gh and git with the real machine setup; only GitHub is played. */
-describe.skipIf(!hasGh)("the real gh on a machine", () => {
+describe.skipIf(!hasGh && !process.env.CI)("the real gh on a machine", () => {
 	const root = mkdtempSync(join(tmpdir(), "ygh-"));
 	const home = join(root, "home");
 	const work = join(root, "work");

@@ -2,18 +2,16 @@ import { describe, expect, it } from "vitest";
 import { isGithubCredentialName } from "#/domain/github-credential-request";
 import { secretRequestTools } from "./secret-request-tool";
 
-const ask = (secrets: { name: string }[]) =>
-	(
-		secretRequestTools([]).request_project_secret?.execute as (
-			i: unknown,
-			o: unknown,
-		) => Promise<Record<string, unknown>>
+const ask = (secrets: { name: string }[]) => {
+	const execute = secretRequestTools([]).request_project_secret?.execute;
+	if (!execute) throw new Error("request_project_secret is not offered");
+	return (
+		execute as (i: unknown, o: unknown) => Promise<Record<string, unknown>>
 	)(
-		{
-			secrets: secrets.map((s) => ({ ...s, kind: "runtime", reason: "r" })),
-		},
+		{ secrets: secrets.map((s) => ({ ...s, kind: "runtime", reason: "r" })) },
 		{},
 	);
+};
 
 describe("request_project_secret for GitHub", () => {
 	it("names that are GitHub credentials", () => {
