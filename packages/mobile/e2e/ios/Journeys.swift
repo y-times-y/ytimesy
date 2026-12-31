@@ -152,7 +152,7 @@ final class Journeys: XCTestCase {
 		XCTAssertTrue(id("open-settings").waitForExistence(timeout: 10))
 		usleep(700_000)
 		id("open-settings").tap()
-		see("A thread needs you")
+		see("Your agent is waiting for you")
 		id("notify-finished").tap()
 		usleep(1_500_000)
 		let phone = try read("state")["phone"] as? [String: Any]
