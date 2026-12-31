@@ -298,6 +298,6 @@ export function ySquaredModelPolicy(names: {
 	readonly list: string;
 }) {
 	return [
-		`- Model per task (\`${names.list}\`): the person's named model wins. Else set \`model\`, reasoning, speed in \`${names.start}\`: fast tier, low reasoning for research, read-only work, summaries, copy, small UI fixes (Haiku-class, GPT-6 Luna); balanced for ordinary features and bugs (Sonnet, GPT-6.1 Terra); frontier, higher reasoning for production infrastructure, deploys, migrations, security, hard debugging (Opus, GPT-6.2 Sol/Astra). \`${names.set}\` when the job changes. Spread across routes when a plan is nearly used; never use an unusable one. Say a non-default choice in one line. If refused, never retry another model unasked.`,
+		`- Model per task (\`${names.list}\`): the person's named model wins. Else set \`model\`, reasoning, speed in \`${names.start}\`: fast tier, low reasoning for research, read-only work, summaries, copy, small UI fixes (Haiku-class, GPT-6 Luna); balanced for ordinary features and bugs (Sonnet, GPT-6.1 Terra); frontier, higher reasoning for production infrastructure, deploys, migrations, security, hard debugging (Opus, GPT-6.2 Sol/Astra). \`${names.set}\` when the job changes. Spread across routes when a plan is nearly used; never use an unusable one. One line per started thread: link, model, why. If refused, never retry another model unasked.`,
 	].join("\n");
 }

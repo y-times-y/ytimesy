@@ -6374,6 +6374,22 @@ details.environment-build[open] > summary .session-activity-chevron {
 	outline: 1px solid #9ac2ff;
 	outline-offset: 1px;
 }
+/* A model named in a reply: its maker's logo and its name (model-chip.tsx). */
+.model-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 18px;
+	padding: 0 6px 0 5px;
+	border-radius: 5px;
+	background: rgba(255, 255, 255, 0.08);
+	line-height: 18px;
+	white-space: nowrap;
+	vertical-align: top;
+}
+.model-chip > svg {
+	flex: 0 0 auto;
+}
 .session-markdown p.session-event-line {
 	display: flex;
 	align-items: center;
