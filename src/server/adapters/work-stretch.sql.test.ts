@@ -258,6 +258,108 @@ it("adds no write: a turn's start and end write as many rows as without the trig
 	expect(await writes("enable")).toBe(without);
 });
 
+it("an error in any lookup never fails the turn's write: the time is only left out", async () => {
+	const child = await session("Helper", thread);
+	const broken = (table: string) =>
+		`alter table ${table} rename to ${table}_gone;`;
+	const cases: [string, string][] = [
+		["a missing queue", broken("agent_peer_inbox")],
+		["a missing report table", broken("agent_task_event")],
+		[
+			"a missing item column",
+			"alter table agent_session_item rename item to it",
+		],
+		[
+			"a failing read",
+			`${broken("agent_peer_inbox")} create view agent_peer_inbox as select $q$x$q$::text as id, id as recipient_id, (1/(length(title)*0))=1 as accepted from agent_session`,
+		],
+	];
+	for (const [what, sql] of cases)
+		for (const [from, to] of [
+			["running", "completed"],
+			["completed", "running"],
+		] as const) {
+			await status(thread, from);
+			await db.exec("begin");
+			await age(7);
+			// Only this trigger is under test: the others read the same tables.
+			await db.exec(
+				"alter table agent_session disable trigger user; alter table agent_session enable trigger agent_session_work_started_at",
+			);
+			await db.exec(sql);
+			const { affectedRows } = await db.query(
+				"update agent_session set turn_status=$2,title=$3 where id=$1",
+				[thread, to, what],
+			);
+			const { rows } = await db.query(
+				"select turn_status,title,work_started_at from agent_session where id=$1",
+				[thread],
+			);
+			await db.exec("rollback");
+			expect(affectedRows, what).toBe(1);
+			expect(rows, `${what}, ${from} to ${to}`).toEqual([
+				{ turn_status: to, title: what, work_started_at: null },
+			]);
+		}
+	expect(child).toBeTruthy();
+});
+
+it("a command card with an unreadable end never fails a turn's start", async () => {
+	await start();
+	await command({ id: "c1", label: "x", startedAt: 1 });
+	await end();
+	await db.query(
+		`update agent_session_item set item=jsonb_set(jsonb_set(item,'{background,exitCode}','0'),'{background,endedAt}','"soon"') where session_id=$1`,
+		[thread],
+	);
+	await age(5);
+	await start();
+	const { rows } = await db.query(
+		"select turn_status,work_started_at from agent_session where id=$1",
+		[thread],
+	);
+	expect(rows).toEqual([{ turn_status: "running", work_started_at: null }]);
+});
+
+it("the rollback takes the trigger out under live code: turns and the list go on without the time", async () => {
+	await start();
+	await age(9);
+	const sql = readFileSync(
+		"supabase/rollbacks/20261231200000_work_started_at.sql",
+		"utf8",
+	);
+	try {
+		// As psql runs it, and safe to run again.
+		await db.exec(sql);
+		await db.exec(sql);
+		const { rows } = await db.query<{ triggers: number; functions: number }>(
+			`select (select count(*)::int from pg_trigger where tgname='agent_session_work_started_at') as triggers,
+			 (select count(*)::int from pg_proc where proname='agent_session_work_started_at') as functions`,
+		);
+		expect(rows).toEqual([{ triggers: 0, functions: 0 }]);
+		expect(await minutes(), "nothing stands still").toBeNull();
+		await end();
+		await start();
+		expect(await minutes()).toBeNull();
+		const listed = (await listSidebarAgentSessions(user, project.id)).find(
+			(row) => row.id === thread,
+		);
+		expect(listed?.turnStatus).toBe("running");
+		expect(listed?.workedSince).toBeUndefined();
+	} finally {
+		// The migration can be applied again after it.
+		await db.exec(
+			readFileSync(
+				"supabase/migrations/20261231200000_work_started_at.sql",
+				"utf8",
+			),
+		);
+	}
+	await end();
+	await start();
+	expect(await minutes()).toBe(0);
+});
+
 it("only the trigger writes the column", () => {
 	const writers = globSync([
 		"src/**/*.ts",
