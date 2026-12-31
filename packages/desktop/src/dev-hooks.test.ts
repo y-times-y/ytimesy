@@ -15,6 +15,7 @@ import {
 	devPickChatFolder,
 	devSessionCookie,
 	devSoftwareGl,
+	devVirtualDisplay,
 	localModelBaseUrl,
 	suppressNativeDialogs,
 } from "./dev-hooks.ts";
@@ -230,6 +231,25 @@ it("reads the CLI registry from this computer only, and never in an installed ap
 				env: { YTIMESY_DEV_CLI_REGISTRY: hostile },
 			}),
 		).toBeUndefined();
+});
+
+describe("devVirtualDisplay", () => {
+	it("shows a hidden run's windows on a display nobody sees, never in a packaged build", () => {
+		const env = { YTIMESY_DEV_VIRTUAL_DISPLAY: "1" };
+		expect(devVirtualDisplay({ packaged: false, env })).toBe(true);
+		expect(devVirtualDisplay({ packaged: false, env: {} })).toBe(false);
+		expect(devVirtualDisplay({ packaged: true, env })).toBe(false);
+	});
+	it("is on where the journeys run under xvfb", () => {
+		const workflow = fs.readFileSync(
+			path.join(
+				import.meta.dirname,
+				"../../../.github/workflows/e2e-linux.yml",
+			),
+			"utf8",
+		);
+		expect(workflow).toContain('YTIMESY_DEV_VIRTUAL_DISPLAY: "1"');
+	});
 });
 
 describe("suppressNativeDialogs", () => {
