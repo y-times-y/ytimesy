@@ -271,7 +271,7 @@ it("retains the review base and completion receipts through checkpoint restorati
 				writeFile(path, contents),
 			readTextFile: (path: string) => readFile(path, "utf8"),
 		};
-		const payload = await exportGuestCheckpoint(
+		const { payload } = await exportGuestCheckpoint(
 			host,
 			[repo],
 			null,

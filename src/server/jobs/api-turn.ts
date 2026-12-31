@@ -323,6 +323,11 @@ import {
 } from "../services/memory-recall-budget";
 import { sessionAttachments } from "../services/message-attachments";
 import {
+	missingWorkNote,
+	missingWorkNotice,
+	missingWorkOnNewMachine,
+} from "../services/missing-work";
+import {
 	type ModelAgentInput,
 	type ModelAgentRuntime,
 	ModelSwitchAtCompaction,
@@ -1885,7 +1890,16 @@ async function runApiTurnAttempt(
 			}
 			execution = await preparing;
 			timing?.mark("workspacePrepared");
-			if (execution.replacedFrom !== undefined)
+			const missing = await missingWorkOnNewMachine(owner, execution);
+			if (missing) {
+				workspaceNote ??= missingWorkNote(missing);
+				const id = SessionItemId(`${turn.id}:missing-work`);
+				items = [
+					...items.filter((item) => item.id !== id),
+					{ kind: "notice", id, message: missingWorkNotice(missing) },
+				];
+				progress.offer(items);
+			} else if (execution.replacedFrom !== undefined)
 				workspaceNote ??= workspaceReplacedNote();
 			if (remembersDirectory) {
 				const { cwd } = execution;

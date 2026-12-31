@@ -17,6 +17,7 @@ import {
 	storageUsage,
 } from "#/domain/storage-retention";
 import { NOT_CANARY_CHAT } from "../canary-chat";
+import { PARTIAL_COPY_PREFIX } from "../checkpoints/records";
 import { database } from "../database";
 import { alertOwner } from "../owner-alerts";
 import { readFreestyleApiKey } from "./api-key";
@@ -219,6 +220,8 @@ const CHAT_SETTLED =
 /** SQL over `s`: a workspace checkpoint newer than the chat's last change, taken on this very machine (the recovery path). */
 const CHECKPOINT_ON_THIS_MACHINE =
 	"exists (select 1 from session_checkpoint c where c.session_id=s.id and c.executor_id=s.provider_ref and c.created_at >= s.updated_at)";
+/** SQL over `s`: such a copy, but one that had to leave files out: they are only on the machine. */
+const PARTIAL_CHECKPOINT_OF_THIS_MACHINE = `exists (select 1 from session_checkpoint c where c.session_id=s.id and c.executor_id='${PARTIAL_COPY_PREFIX}'||s.provider_ref and c.created_at >= s.updated_at)`;
 /** SQL over `s`: the chat's work survives its machine going. */
 const CHAT_WORK_SAFE = `(s.archived_at is not null or ${CHECKPOINT_ON_THIS_MACHINE})`;
 /** SQL over `s`: the machine is no project's template, no build's and not mid-retention. */
@@ -325,6 +328,7 @@ export async function leastRecentlyUsedEvictionCandidates(): Promise<
 		   bool_and(${CHECKPOINT_ON_THIS_MACHINE}) checkpointed,
 		   coalesce(json_agg(json_build_object('user_id', s.user_id, 'id', s.id))
 		     filter (where not ${CHECKPOINT_ON_THIS_MACHINE}
+		       and not ${PARTIAL_CHECKPOINT_OF_THIS_MACHINE}
 		       and not exists (select 1 from session_checkpoint_failure f where f.session_id=s.id and f.retry_after>now())),
 		     '[]') sessions_to_capture
 		 from agent_session s

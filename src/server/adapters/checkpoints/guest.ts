@@ -28,6 +28,24 @@ export const REGENERABLE_FOLDERS = [
 	".npm",
 ] as const;
 
+/** The most characters a copy may have: it is moved, encrypted and stored as one text. */
+export const CHECKPOINT_LIMIT = 20_000_000;
+
+/** Work a copy does not hold, by name, so nothing goes missing unsaid. */
+export type LeftOutFile = {
+	/** The repository's path on the machine it was copied from. */
+	readonly repository: string;
+	readonly name: string;
+	readonly bytes: number;
+	readonly why: "too-large" | "link" | "folder" | "unreadable";
+};
+
+export type ExportedCheckpoint = {
+	readonly payload: string;
+	/** False when the payload names files it had to leave out. */
+	readonly complete: boolean;
+};
+
 export type CheckpointExportOptions = {
 	/**
 	 * Each repository path's branch on GitHub. The work is also saved as only
@@ -36,14 +54,19 @@ export type CheckpointExportOptions = {
 	readonly baseBranches?: Readonly<Record<string, string>>;
 	/** The machine's home folder: what the chat left there is noted, not saved. */
 	readonly home?: string;
+	/** Smaller than CHECKPOINT_LIMIT only in tests. */
+	readonly limit?: number;
 };
 
 /**
  * Notes the files a copy does not hold (ignored ones such as .env, and
  * files in the home folder), by hash only, so a restore can tell whether the
- * new machine has the same ones. None: too many to tell.
+ * new machine has the same ones. None: too many to tell, or one cannot be read.
  */
 const LEFT_OUT_SCRIPT = `
+def noted(note,*args):
+ try: return note(*args)
+ except (OSError,UnicodeError,subprocess.CalledProcessError): return None
 def left_out(base,names):
  found={};total=0
  for name in names:
@@ -74,6 +97,56 @@ def outside(home,paths):
  return found
 `;
 
+/**
+ * Untracked files and edits of tracked ones, within the copy's limit: files
+ * are sized before they are read (one of several GB ended the export, and with
+ * it the copy of everything else), and what does not fit is named.
+ */
+const BOUNDED_WORK_SCRIPT = `
+left=[]
+def leave(path,name,why):
+ try: size=os.lstat(os.path.join(path,name)).st_size
+ except OSError: size=0
+ left.append({'repository':path,'name':name,'bytes':size,'why':why})
+def size_of(path,name):
+ try: return os.lstat(os.path.join(path,name)).st_size
+ except OSError: return 0
+def names_of(output): return [n for n in output.decode('utf-8','surrogateescape').split('\\0') if n]
+def untracked(path):
+ found=[]
+ for name in names_of(git(path,'ls-files','--others','--exclude-standard','-z')):
+  if regen.intersection(name.split('/')[:-1]): continue
+  file=os.path.join(path,name)
+  if os.path.islink(file): leave(path,name,'link')
+  elif os.path.isdir(file): leave(path,name,'folder')
+  elif os.path.isfile(file): found.append((size_of(path,name),name))
+ return found
+# The most names a copy lists; the rest are counted.
+def named_left(room):
+ named=[]
+ for item in sorted(left,key=lambda f:-f['bytes'])[:200]:
+  room-=len(json.dumps(item))+2
+  if room<0: break
+  named.append(item)
+ return named
+def edits(path,room):
+ def diffs(*spec): return git(path,'diff','--binary','HEAD',*spec),git(path,'diff','--cached','--binary','HEAD',*spec)
+ changed=set(names_of(git(path,'diff','--name-only','--no-renames','-z','HEAD'))+names_of(git(path,'diff','--cached','--name-only','--no-renames','-z','HEAD')))
+ if sum(size_of(path,name) for name in changed)<=10*limit:
+  both=diffs()
+  if sum(map(len,both))*4//3<=room: return both
+ large=sorted(name for name in changed if size_of(path,name)>1000000)
+ for name in large: leave(path,name,'too-large')
+ return diffs('--','.',*[':(top,exclude,literal)'+name for name in large])
+def add_files(repos,room):
+ for size,name,repo in sorted(((size,name,repo) for repo in repos for size,name in repo.pop('untracked')),key=lambda f:f[:2]):
+  cost=(size+2)//3*4+len(json.dumps(name))+6
+  if cost>room: leave(repo['path'],name,'too-large');continue
+  try: repo['files'][name]=enc(pathlib.Path(repo['path'],name).read_bytes())
+  except OSError: leave(repo['path'],name,'unreadable');continue
+  room-=cost
+`;
+
 /** Export only Git work and per-chat native state, never auth files or dependencies. */
 function exportCheckpointScript(
 	repositories: readonly string[],
@@ -87,13 +160,16 @@ repos=json.loads(${JSON.stringify(JSON.stringify(repositories))})
 bases=json.loads(${JSON.stringify(JSON.stringify(options.baseBranches ?? {}))})
 home=${options.home ? JSON.stringify(options.home) : "None"}
 root=${nativeRoot === null ? "None" : JSON.stringify(nativeRoot)}
+limit=${options.limit ?? CHECKPOINT_LIMIT}
 def git(path,*args):
  return subprocess.check_output(['git','-C',path,*args])
 def enc(data): return base64.b64encode(data).decode()
-def too_large():
- print('checkpoint-too-large',flush=True)
+def step(name): print('checkpoint-step:'+name,flush=True)
+def too_large(what):
+ print('checkpoint-too-large:'+what,flush=True)
  raise SystemExit(3)
 ${LEFT_OUT_SCRIPT}
+${BOUNDED_WORK_SCRIPT}
 # Only what the chat added to its GitHub branch: a machine made from the
 # project already has the rest. Refs are listed because a bundle leaves out
 # those that point at a commit GitHub has.
@@ -104,7 +180,7 @@ def additions(path,temp):
  bundle=''
  if git(path,'rev-list','-n','1','HEAD',*refs,'--not',tip).strip():
   git(path,'bundle','create',temp+'/added.bundle','HEAD',*refs,'^'+tip)
-  if os.path.getsize(temp+'/added.bundle')*4//3>20000000: too_large()
+  if os.path.getsize(temp+'/added.bundle')*4//3>limit: too_large('commits')
   bundle=enc(pathlib.Path(temp+'/added.bundle').read_bytes())
  return {'head':git(path,'rev-parse','HEAD').decode().strip(),'refs':refs,'bundle':bundle}
 result={'repositories':[],'native':{}}
@@ -115,24 +191,26 @@ def packed(path):
  return (int(stats.get('size-pack','0'))+int(stats.get('size','0')))*1024
 # With the additions saved, a whole copy is only a spare: kept while small.
 def on_github(path): return bases.get(path) and subprocess.run(['git','-C',path,'rev-parse','-q','--verify','refs/remotes/origin/'+bases[path]+'^{commit}'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
-whole=sum(packed(path) for path in repos)*4//3<=(4000000 if all(on_github(path) for path in repos) else 20000000)
+room=limit
+whole=sum(packed(path) for path in repos)*4//3<=(limit//5 if all(on_github(path) for path in repos) else limit)
 for path in repos:
  with tempfile.TemporaryDirectory() as temp:
   bundle=temp+'/repo.bundle'
+  step('commits')
   added=additions(path,temp)
-  if added is None and not whole: too_large()
+  if added is None and not whole: too_large('history')
   if whole: git(path,'bundle','create',bundle,'HEAD','--all')
-  files={}
-  for name in git(path,'ls-files','--others','--exclude-standard','-z').decode().split('\\0'):
-   if not name: continue
-   if regen.intersection(name.split('/')[:-1]): continue
-   file=pathlib.Path(path)/name
-   if file.is_symlink(): raise RuntimeError('Untracked symlink must be tracked before checkpointing')
-   files[name]=enc(file.read_bytes())
+  room-=len(added['bundle']) if added else os.path.getsize(bundle)*4//3
+  step('edits')
+  work,index=map(enc,edits(path,room))
+  room-=len(work)+len(index)
+  step('files')
+  others=untracked(path)
+  step('notes')
   branch=git(path,'symbolic-ref','--short','HEAD').decode().strip()
   shallow=pathlib.Path(git(path,'rev-parse','--git-path','shallow').decode().strip())
   if not shallow.is_absolute(): shallow=pathlib.Path(path)/shallow
-  result['repositories'].append({'path':path,'branch':branch,'bundle':enc(pathlib.Path(bundle).read_bytes()) if whole else '','added':added,'ignored':ignored(path),'shallow':shallow.read_text() if shallow.exists() else '', 'work':enc(git(path,'diff','--binary','HEAD')),'index':enc(git(path,'diff','--cached','--binary','HEAD')),'files':files})
+  result['repositories'].append({'path':path,'branch':branch,'bundle':enc(pathlib.Path(bundle).read_bytes()) if whole else '','added':added,'ignored':noted(ignored,path),'shallow':shallow.read_text() if shallow.exists() else '', 'work':work,'index':index,'files':{},'untracked':others})
 if root:
  native=pathlib.Path(root)
  for folder in ['home/.codex/sessions','home/.codex/archived_sessions']:
@@ -149,22 +227,51 @@ if root:
  for name in ['ytimesy-codex-thread-state.json']:
   file=native/name
   if file.exists(): result['native'][name]=enc(file.read_bytes())
-if home: result['outside']=outside(home,repos)
-payload=json.dumps(result)
-if len(payload)>20000000 and all(repo['added'] for repo in result['repositories']):
+if home: result['outside']=noted(outside,home,repos)
+step('fit')
+# A spare whole copy never takes the room of a file. The names of what is left
+# out need room too.
+spare=all(repo['added'] for repo in result['repositories'])
+def length(): return len(json.dumps(result))
+wholes=[repo['bundle'] for repo in result['repositories']]
+if spare:
  for repo in result['repositories']: repo['bundle']=''
- payload=json.dumps(result)
-if len(payload)>20000000: too_large()
+add_files(result['repositories'],limit-length()-limit//100)
+result['leftOut']=named_left(limit//100)
+result['leftOutMore']=len(left)-len(result['leftOut'])
+if spare and length()+sum(map(len,wholes))<=limit:
+ for repo,bundle in zip(result['repositories'],wholes): repo['bundle']=bundle
+payload=json.dumps(result)
+if len(payload)>limit: too_large('edits')
+if left: print('checkpoint-left-out',flush=True)
 pathlib.Path(${JSON.stringify(output)}).write_text(payload)
 os.chmod(${JSON.stringify(output)},0o600)`)} `;
 }
 
 /** The chat's work is over the checkpoint's size limit. */
 export class CheckpointTooLarge extends Error {
-	constructor() {
-		super("The workspace is too large to checkpoint.");
+	constructor(what = "work") {
+		super(`The workspace is too large to checkpoint (${what}).`);
 		this.name = "CheckpointTooLarge";
 	}
+}
+
+function lastStep(stdout: string) {
+	return stdout
+		.match(/checkpoint-step:(\w+)/g)
+		?.at(-1)
+		?.split(":")[1];
+}
+
+/** A killed or timed out export says nothing itself: its exit code, time and step do. */
+function exportFailure(
+	result: Awaited<ReturnType<GitTransferHost["exec"]>>,
+	elapsedMs: number,
+) {
+	const lastLine = (result.stderr ?? "").trim().split("\n").at(-1) ?? "";
+	return new Error(
+		`Could not capture checkpoint; the previous checkpoint remains available. Exit ${result.exitCode} after ${Math.round(elapsedMs / 1000)} s at step ${lastStep(result.stdout) ?? "unknown"}. ${lastLine.slice(0, 200)}`.trim(),
+	);
 }
 
 export async function exportGuestCheckpoint(
@@ -173,23 +280,26 @@ export async function exportGuestCheckpoint(
 	nativeRoot: string | null,
 	output: string,
 	options: CheckpointExportOptions = {},
-) {
+): Promise<ExportedCheckpoint> {
 	if (!host.readTextFile)
 		throw new Error("Checkpoint file transfer unavailable.");
+	const startedAt = Date.now();
 	try {
 		const result = await host.exec(
 			exportCheckpointScript(repositories, nativeRoot, output, options),
 			120_000,
 		);
-		if (result.exitCode === 3 && result.stdout.includes("checkpoint-too-large"))
-			throw new CheckpointTooLarge();
+		const tooLarge = /checkpoint-too-large:(\w+)/.exec(result.stdout);
+		if (result.exitCode === 3 && tooLarge)
+			throw new CheckpointTooLarge(tooLarge[1]);
 		if (result.exitCode !== 0)
-			throw new Error(
-				`Could not capture checkpoint; the previous checkpoint remains available. ${(result.stderr ?? "").trim().split("\n").slice(-1)[0]?.slice(0, 200) ?? ""}`.trim(),
-			);
+			throw exportFailure(result, Date.now() - startedAt);
 		const text = await host.readTextFile(output);
 		if (!text) throw new Error("Checkpoint capture returned no data.");
-		return text;
+		return {
+			payload: text,
+			complete: !result.stdout.includes("checkpoint-left-out"),
+		};
 	} finally {
 		await host.exec(`rm -f ${quote(output)}`, 10_000).catch(() => undefined);
 	}
@@ -203,11 +313,21 @@ export class CheckpointBaseMissing extends Error {
 	}
 }
 
+export type RestoredCheckpoint = {
+	readonly complete: boolean;
+	readonly leftOut?: {
+		readonly files: readonly LeftOutFile[];
+		/** Left out as well, beyond the ones named. */
+		readonly more: number;
+	};
+};
+
 /**
  * Puts the saved work on a new machine. In the checkout the machine came
  * with when it can (its installed dependencies stay), else in a checkout
  * rebuilt from the copy. `complete` is true only when the files the copy
  * leaves out are also the same there: nothing of the chat's is missing.
+ * `leftOut` names the work the copy had no room for; absent when it has it all.
  */
 export async function restoreGuestCheckpoint(
 	host: GitTransferHost,
@@ -216,7 +336,7 @@ export async function restoreGuestCheckpoint(
 	nativeRoot: string | null,
 	transfer: string,
 	options: { readonly home?: string } = {},
-): Promise<{ complete: boolean }> {
+): Promise<RestoredCheckpoint> {
 	await host.writeTextFile(transfer, payload);
 	const script = `import pathlib,json,base64,subprocess,os,tempfile,shutil,re,hashlib
 regen=set(json.loads(${JSON.stringify(JSON.stringify(REGENERABLE_FOLDERS))}))
@@ -266,9 +386,10 @@ def receive(repo):
    if subprocess.run(['git','-C',str(target),'bundle','unbundle',str(bundle)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode: return False
  return all(has(target,commit) for commit in [added['head'],*added['refs'].values()])
 def complete():
+ if data.get('leftOut'): return False
  for repo in data['repositories']:
-  if repo.get('ignored') is None or ignored(repo['path'])!=repo['ignored']: return False
- return home is not None and data.get('outside') is not None and outside(home,allowed)==data['outside']
+  if repo.get('ignored') is None or noted(ignored,repo['path'])!=repo['ignored']: return False
+ return home is not None and data.get('outside') is not None and noted(outside,home,allowed)==data['outside']
 received=[receive(repo) for repo in data['repositories']]
 if any(not ok and not repo['bundle'] for ok,repo in zip(received,data['repositories'])):
  print('checkpoint-base-missing',flush=True)
@@ -309,6 +430,7 @@ if root:
   file=pathlib.Path(root)/name
   safe_parents(file,pathlib.Path(root))
   file.parent.mkdir(parents=True,exist_ok=True);file.write_bytes(dec(content));os.chmod(file,0o600)
+if data.get('leftOut'): print('left-out:'+json.dumps({'files':data['leftOut'],'more':data.get('leftOutMore',0)}))
 print('restored complete' if complete() else 'restored')`;
 	try {
 		const result = await host.exec(`python3 -c ${quote(script)}`, 120_000);
@@ -319,7 +441,11 @@ print('restored complete' if complete() else 'restored')`;
 			throw new CheckpointBaseMissing();
 		if (result.exitCode !== 0 || !result.stdout.includes("restored"))
 			throw new Error("Checkpoint restore failed; no agent turn was started.");
-		return { complete: result.stdout.includes("restored complete") };
+		const leftOut = /^left-out:(.*)$/m.exec(result.stdout)?.[1];
+		return {
+			complete: /^restored complete$/m.test(result.stdout),
+			...(leftOut ? { leftOut: JSON.parse(leftOut) } : {}),
+		};
 	} finally {
 		await host.exec(`rm -f ${quote(transfer)}`, 10_000).catch(() => undefined);
 	}

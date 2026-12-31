@@ -40,7 +40,8 @@ vi.mock("../adapters/checkpoints/guest", async (original) => ({
 vi.mock("../adapters/github/git-broker", () => ({
 	receiveBrokeredRepository: mocks.receive,
 }));
-vi.mock("../adapters/checkpoints/records", () => ({
+vi.mock("../adapters/checkpoints/records", async (original) => ({
+	...(await original<typeof import("../adapters/checkpoints/records")>()),
 	checkpointForSession: mocks.previous,
 	saveSessionCheckpoint: mocks.save,
 	confirmUnchangedCheckpoint: mocks.confirm,
@@ -101,7 +102,7 @@ beforeEach(() => {
 	mocks.download.mockResolvedValue(
 		JSON.stringify({ workspace: "before", native: null }),
 	);
-	mocks.capture.mockResolvedValue("after");
+	mocks.capture.mockResolvedValue({ payload: "after", complete: true });
 	mocks.upload.mockResolvedValue("new");
 	mocks.recordFailure.mockResolvedValue(undefined);
 	mocks.clearFailure.mockResolvedValue(undefined);
@@ -151,7 +152,7 @@ it("captures an EC2 chat's repository where its host cloned it (/workspace)", as
 });
 
 it("deduplicates storage only after comparing a fresh capture", async () => {
-	mocks.capture.mockResolvedValue("before");
+	mocks.capture.mockResolvedValue({ payload: "before", complete: true });
 	await captureSessionCheckpoint(machines, "owner", "chat");
 	expect(mocks.capture).toHaveBeenCalled();
 	expect(mocks.confirm).toHaveBeenCalledWith("owner", "chat", fingerprint);
@@ -420,4 +421,43 @@ it("notes how long the machine had run when its work was saved", async () => {
 	expect(JSON.parse(mocks.upload.mock.calls[0]?.[3])).toMatchObject({
 		runSeconds: 1234,
 	});
+});
+
+it("a partial copy is never recorded as a copy of the machine, so the machine that holds the rest stays", async () => {
+	mocks.capture.mockResolvedValue({ payload: "most of it", complete: false });
+	await captureSessionCheckpoint(machines, "owner", "chat");
+	expect(mocks.save).toHaveBeenCalledWith(
+		expect.objectContaining({ executorId: "partial:vm" }),
+	);
+	expect(mocks.clearFailure).toHaveBeenCalledWith("chat");
+});
+
+it("an unchanged partial copy is not stored again", async () => {
+	mocks.previous.mockResolvedValue({
+		object_path: "old",
+		executor_id: "partial:vm",
+		runner_id: null,
+		turn_fingerprint: fingerprint,
+		workspace_sha256: createHash("sha256").update("before").digest("hex"),
+	});
+	mocks.capture.mockResolvedValue({ payload: "before", complete: false });
+	await captureSessionCheckpoint(machines, "owner", "chat");
+	expect(mocks.confirm).toHaveBeenCalled();
+	expect(mocks.upload).not.toHaveBeenCalled();
+});
+
+it("a helper on its parent's machine never looks at the home folder", async () => {
+	mocks.session.mockResolvedValue({
+		...session,
+		agentRole: "reviewer",
+		parentSessionId: "parent",
+	});
+	await captureSessionCheckpoint(machines, "owner", "chat");
+	expect(mocks.capture).toHaveBeenCalledWith(
+		expect.anything(),
+		[],
+		null,
+		expect.any(String),
+		{ baseBranches: {} },
+	);
 });

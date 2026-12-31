@@ -101,6 +101,27 @@ export async function clearCheckpointFailure(sessionId: string) {
 	);
 }
 
+/**
+ * A copy that had to leave files out is saved under this prefix. Whatever may
+ * delete a machine asks for a copy under the machine's own name, so the
+ * machine that still holds those files is never deleted for a partial copy.
+ */
+export const PARTIAL_COPY_PREFIX = "partial:";
+
+export function checkpointExecutorId(vm: string, complete: boolean) {
+	return complete ? vm : `${PARTIAL_COPY_PREFIX}${vm}`;
+}
+
+/** The copy, complete or partial, was taken on this machine. */
+export function isCheckpointOf(
+	checkpoint: { readonly executor_id: string },
+	vm: string,
+) {
+	return [true, false].some(
+		(complete) => checkpoint.executor_id === checkpointExecutorId(vm, complete),
+	);
+}
+
 export async function checkpointForSession(userId: string, sessionId: string) {
 	const { rows } = await database().query<{
 		object_path: string;

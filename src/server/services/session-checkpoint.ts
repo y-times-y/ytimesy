@@ -27,6 +27,7 @@ import {
 import {
 	type CheckpointRunClaim,
 	type CheckpointStage,
+	checkpointExecutorId,
 	checkpointForSession,
 	clearCheckpointFailure,
 	confirmUnchangedCheckpoint,
@@ -166,7 +167,7 @@ async function captureSessionCheckpointStages(
 				);
 		const transfer = `/tmp/ytimesy-checkpoint-${randomUUID()}`;
 		progress.stage = "export";
-		let workspace: string | null = await exportGuestCheckpoint(
+		const exported = await exportGuestCheckpoint(
 			host(selected, session.providerRef),
 			paths,
 			null,
@@ -178,11 +179,18 @@ async function captureSessionCheckpointStages(
 						return path ? [[path, repository.branch]] : [];
 					}),
 				),
-				...((session.machineProvider ?? DEFAULT_MACHINE_PROVIDER) ===
-				"freestyle"
+				// A helper on its parent's machine has no files of its own there, and
+				// a reader's user may not even list the home folder.
+				...(paths.length &&
+				(session.machineProvider ?? DEFAULT_MACHINE_PROVIDER) === "freestyle"
 					? { home: providerHome("freestyle") }
 					: {}),
 			},
+		);
+		let workspace: string | null = exported.payload;
+		const executorId = checkpointExecutorId(
+			session.providerRef,
+			exported.complete,
 		);
 		const workspaceSha256 = createHash("sha256")
 			.update(workspace)
@@ -211,7 +219,7 @@ async function captureSessionCheckpointStages(
 		}
 		// Transcript equality says nothing about terminal edits. Deduplicate only a fresh file capture.
 		if (
-			previous?.executor_id === session.providerRef &&
+			previous?.executor_id === executorId &&
 			previous.turn_fingerprint === fingerprint &&
 			previous.workspace_sha256 === workspaceSha256
 		) {
@@ -235,7 +243,7 @@ async function captureSessionCheckpointStages(
 				sessionId,
 				path,
 				fingerprint,
-				executorId: session.providerRef,
+				executorId,
 				runnerId: previous?.runner_id ?? null,
 				workspaceSha256,
 			});

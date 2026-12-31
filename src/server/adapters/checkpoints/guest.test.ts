@@ -1,10 +1,25 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import {
+	chmod,
+	mkdir,
+	mkdtemp,
+	readFile,
+	rm,
+	symlink,
+	truncate,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
-import { exportGuestCheckpoint, restoreGuestCheckpoint } from "./guest";
+import {
+	CHECKPOINT_LIMIT,
+	CheckpointTooLarge,
+	exportGuestCheckpoint,
+	restoreGuestCheckpoint,
+} from "./guest";
 
 const exec = promisify(execFile);
 const host = {
@@ -12,8 +27,13 @@ const host = {
 		try {
 			const r = await exec("bash", ["-c", command]);
 			return { ...r, exitCode: 0 };
-		} catch {
-			return { exitCode: 1, stdout: "", stderr: "failed" };
+		} catch (error) {
+			const failed = error as { code: number; stdout: string };
+			return {
+				exitCode: failed.code,
+				stdout: failed.stdout,
+				stderr: "failed",
+			};
 		}
 	},
 	writeTextFile: (path: string, contents: string) => writeFile(path, contents),
@@ -42,7 +62,7 @@ it("restores a shallow checkout without inventing missing parent history", async
 			);
 		}
 		await exec("git", ["clone", "--depth=1", `file://${source}`, repo]);
-		const payload = await exportGuestCheckpoint(
+		const { payload } = await exportGuestCheckpoint(
 			host,
 			[repo],
 			null,
@@ -101,7 +121,7 @@ it("restores committed, staged, unstaged and untracked work without copying auth
 			join(native, "home/.codex/sessions/thread.jsonl"),
 			"history",
 		);
-		const payload = await exportGuestCheckpoint(
+		const { payload } = await exportGuestCheckpoint(
 			host,
 			[repo],
 			native,
@@ -181,7 +201,8 @@ it("leaves untracked regenerable folders out of the export and keeps every other
 		])
 			await writeFile(join(repo, file), file);
 		const payload = JSON.parse(
-			await exportGuestCheckpoint(host, [repo], null, join(temp, "e.json")),
+			(await exportGuestCheckpoint(host, [repo], null, join(temp, "e.json")))
+				.payload,
 		);
 		expect(Object.keys(payload.repositories[0].files).sort()).toEqual([
 			"build/hand-written.sh",
@@ -255,7 +276,7 @@ it("a project too large to copy whole keeps the chat's commits, branches and edi
 		await git(old.repo, "add", "file.txt");
 		await writeFile(join(old.repo, "file.txt"), "unstaged\n");
 		await writeFile(join(old.repo, "new.txt"), "new");
-		const payload = await exportGuestCheckpoint(
+		const { payload } = await exportGuestCheckpoint(
 			host,
 			[old.repo],
 			null,
@@ -337,7 +358,7 @@ it("says when the new machine is missing something the copy leaves out", async (
 		for (const [name, change] of cases) {
 			const old = await machine(`old-${name}`);
 			await change(old);
-			const payload = await exportGuestCheckpoint(
+			const { payload } = await exportGuestCheckpoint(
 				host,
 				[old.repo],
 				null,
@@ -370,7 +391,7 @@ it("an image older than the work says so and is left as it was", async () => {
 		await writeFile(join(old.repo, "committed.txt"), "committed");
 		await git(old.repo, "add", ".");
 		await git(old.repo, "commit", "-qm", "work");
-		const payload = await exportGuestCheckpoint(
+		const { payload } = await exportGuestCheckpoint(
 			host,
 			[old.repo],
 			null,
@@ -411,4 +432,201 @@ it("an image older than the work says so and is left as it was", async () => {
 			"newer\n",
 		);
 	});
+});
+
+/** Saves `old`'s work within `limit` and restores it on a machine of the same project. */
+async function moveWithin(
+	limit: number,
+	temp: string,
+	old: { home: string; repo: string },
+	fresh: { home: string; repo: string },
+) {
+	const exported = await exportGuestCheckpoint(
+		host,
+		[old.repo],
+		null,
+		join(temp, "e.json"),
+		{ baseBranches: { [old.repo]: "main" }, home: old.home, limit },
+	);
+	expect(exported.payload.length).toBeLessThanOrEqual(limit);
+	const restored = await restoreGuestCheckpoint(
+		host,
+		movedTo(exported.payload, fresh.repo, false),
+		[fresh.repo],
+		null,
+		join(temp, "r.json"),
+		{ home: fresh.home },
+	);
+	return { ...exported, restored };
+}
+
+it("a file too large for the copy is named, and everything else is saved and restored", async () => {
+	await inTemp(async (temp) => {
+		const { git, machine } = await project(temp);
+		const old = await machine("old");
+		await writeFile(join(old.repo, "committed.txt"), "committed");
+		await git(old.repo, "add", ".");
+		await git(old.repo, "commit", "-qm", "work");
+		await writeFile(join(old.repo, "file.txt"), "edited\n");
+		await writeFile(join(old.repo, "new.ts"), "new");
+		// Sparse: far larger than the memory an export may use, no disk needed.
+		await writeFile(join(old.repo, "model.bin"), "");
+		await truncate(join(old.repo, "model.bin"), 50_000_000_000);
+		await writeFile(join(old.repo, "medium.bin"), "x".repeat(300_000));
+		const fresh = await machine("fresh");
+		const moved = await moveWithin(200_000, temp, old, fresh);
+		expect(moved.complete).toBe(false);
+		expect(moved.restored).toEqual({
+			complete: false,
+			leftOut: {
+				files: [
+					{
+						repository: old.repo,
+						name: "model.bin",
+						bytes: 50_000_000_000,
+						why: "too-large",
+					},
+					{
+						repository: old.repo,
+						name: "medium.bin",
+						bytes: 300_000,
+						why: "too-large",
+					},
+				],
+				more: 0,
+			},
+		});
+		const read = (name: string) => readFile(join(fresh.repo, name), "utf8");
+		expect(await read("committed.txt")).toBe("committed");
+		expect(await read("file.txt")).toBe("edited\n");
+		expect(await read("new.ts")).toBe("new");
+		await expect(read("model.bin")).rejects.toThrow();
+	});
+});
+
+it("a large changed file never keeps the other edits from being saved", async () => {
+	await inTemp(async (temp) => {
+		const { git, machine } = await project(temp);
+		const old = await machine("old");
+		// Not compressible: a diff of it is as large as the file.
+		const noise = randomBytes(1_500_000);
+		await writeFile(join(old.repo, "staged [1].bin"), noise);
+		await git(old.repo, "add", "staged [1].bin");
+		await writeFile(join(old.repo, "file.txt"), "edited\n");
+		await writeFile(join(old.repo, "staged.ts"), "staged");
+		await git(old.repo, "add", "staged.ts");
+		const fresh = await machine("fresh");
+		const { restored } = await moveWithin(400_000, temp, old, fresh);
+		expect(restored.leftOut?.files.map(({ name }) => name)).toEqual([
+			"staged [1].bin",
+		]);
+		expect(await readFile(join(fresh.repo, "file.txt"), "utf8")).toBe(
+			"edited\n",
+		);
+		expect((await git(fresh.repo, "show", ":staged.ts")).stdout).toBe("staged");
+	});
+});
+
+it("links, nested repositories and unreadable files are named instead of failing the copy", async () => {
+	await inTemp(async (temp) => {
+		const { git, machine } = await project(temp);
+		const old = await machine("old");
+		await symlink("/etc/hosts", join(old.repo, "link"));
+		await mkdir(join(old.repo, "nested"));
+		await git(join(old.repo, "nested"), "init", "-q");
+		await writeFile(join(old.repo, "nested/inner.txt"), "inner");
+		await writeFile(join(old.repo, "locked.txt"), "locked");
+		await chmod(join(old.repo, "locked.txt"), 0o000);
+		await writeFile(join(old.repo, "new.ts"), "new");
+		const fresh = await machine("fresh");
+		const { complete, restored } = await moveWithin(
+			CHECKPOINT_LIMIT,
+			temp,
+			old,
+			fresh,
+		);
+		expect(complete).toBe(false);
+		expect(
+			Object.fromEntries(
+				(restored.leftOut?.files ?? []).map(({ name, why }) => [name, why]),
+			),
+		).toEqual({
+			link: "link",
+			"nested/": "folder",
+			"locked.txt": "unreadable",
+		});
+		expect(await readFile(join(fresh.repo, "new.ts"), "utf8")).toBe("new");
+	});
+});
+
+it("names at most 200 files and counts the rest", async () => {
+	await inTemp(async (temp) => {
+		const { machine } = await project(temp);
+		const old = await machine("old");
+		await Promise.all(
+			Array.from({ length: 230 }, (_, index) =>
+				symlink("target", join(old.repo, `link-${index}`)),
+			),
+		);
+		const { restored } = await moveWithin(
+			CHECKPOINT_LIMIT,
+			temp,
+			old,
+			await machine("fresh"),
+		);
+		expect(restored.leftOut?.files).toHaveLength(200);
+		expect(restored.leftOut?.more).toBe(30);
+	});
+});
+
+it("a home folder that cannot be read never fails the copy, which then does not count as everything", async () => {
+	await inTemp(async (temp) => {
+		const { machine } = await project(temp);
+		const old = await machine("old");
+		await writeFile(join(old.repo, "new.ts"), "new");
+		const fresh = await machine("fresh");
+		const { complete, restored } = await moveWithin(
+			CHECKPOINT_LIMIT,
+			temp,
+			{ ...old, home: join(temp, "no-such-home") },
+			fresh,
+		);
+		expect(complete).toBe(true);
+		expect(restored).toEqual({ complete: false });
+		expect(await readFile(join(fresh.repo, "new.ts"), "utf8")).toBe("new");
+	});
+});
+
+it("commits over the limit fail by name, as they cannot be split", async () => {
+	await inTemp(async (temp) => {
+		const { git, machine } = await project(temp);
+		const old = await machine("old");
+		await writeFile(join(old.repo, "big.bin"), randomBytes(500_000));
+		await git(old.repo, "add", ".");
+		await git(old.repo, "commit", "-qm", "big");
+		await expect(
+			moveWithin(200_000, temp, old, await machine("fresh")),
+		).rejects.toThrow(new CheckpointTooLarge("commits"));
+	});
+});
+
+it("a killed export says its exit code and the step it reached", async () => {
+	await expect(
+		exportGuestCheckpoint(
+			{
+				...host,
+				exec: async (command) =>
+					command.startsWith("rm ")
+						? { exitCode: 0, stdout: "", stderr: "" }
+						: {
+								exitCode: 137,
+								stdout: "checkpoint-step:commits\ncheckpoint-step:files\n",
+								stderr: "",
+							},
+			},
+			["/repo"],
+			null,
+			"/tmp/e.json",
+		),
+	).rejects.toThrow(/Exit 137 after 0 s at step files\./);
 });

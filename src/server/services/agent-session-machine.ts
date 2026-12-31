@@ -53,7 +53,10 @@ import {
 } from "#/server/adapters/workspaces";
 import { chatCleanupTargets } from "../adapters/account-deletion";
 import { reserveAgentTaskStart } from "../adapters/agent-capacity";
-import { checkpointForSession } from "../adapters/checkpoints/records";
+import {
+	checkpointForSession,
+	isCheckpointOf,
+} from "../adapters/checkpoints/records";
 import {
 	checkpointStorageConfigured,
 	removeChatObjects,
@@ -101,6 +104,12 @@ import { cancelServerTurn } from "./cancel-server-turn";
 import { startEnvironmentServices } from "./environment-services";
 import { WorkspaceProvisionError } from "./errors";
 import { detachedFromTurn } from "./machine-call-signal";
+import {
+	leaveMissingWorkNote,
+	type MissingWork,
+	missingAfterRestore,
+	NOTHING_SAVED,
+} from "./missing-work";
 import {
 	currentSavedWork,
 	restoreSessionWorkspace,
@@ -541,17 +550,23 @@ export async function bindAgentSessionMachine(
 						input.userId,
 						session.id,
 					);
-					if (!checkpoint || checkpoint.executor_id !== session.providerRef)
+					if (
+						!checkpoint ||
+						!session.providerRef ||
+						!isCheckpointOf(checkpoint, session.providerRef)
+					)
 						throw new Error(
 							"No checkpoint exists for the lost workspace; recovery stopped without discarding edits.",
 						);
 					// The copy is a Freestyle machine, also for a chat that left EC2.
-					await restoreSessionWorkspace(
-						machines,
-						input.userId,
-						session.id,
-						newId,
-						"freestyle",
+					return missingAfterRestore(
+						await restoreSessionWorkspace(
+							machines,
+							input.userId,
+							session.id,
+							newId,
+							"freestyle",
+						),
 					);
 				}
 			: undefined,
@@ -745,6 +760,14 @@ export async function bindAgentSessionMachine(
 	await turnSpan("bind:networkPolicy", () =>
 		applyProjectNetworkPolicy(machines, policy, executed.providerRef),
 	);
+	if (executed.missingWork)
+		await leaveMissingWorkNote(
+			machines,
+			executed.providerRef,
+			executed.missingWork,
+		).catch(() =>
+			console.warn("Could not note what a replaced machine is missing."),
+		);
 	// A fresh copy of the template has none of the project's saved services
 	// running: they start in the background, and how each went is added to
 	// the environment report the agent reads.
@@ -1089,7 +1112,10 @@ async function runSessionMachinePlan(input: {
 		vmId: string,
 		cause: unknown,
 	) => Promise<boolean>;
-	readonly restoreMissingWorkspace?: (newId: string) => Promise<void>;
+	/** Resolves to what the copy could not hold, if anything. */
+	readonly restoreMissingWorkspace?: (
+		newId: string,
+	) => Promise<MissingWork | undefined>;
 	/**
 	 * An EC2 chat whose workspace is gone (its spot host was reclaimed) moves
 	 * to Freestyle before its replacement is made, so the copy comes from the
@@ -1148,6 +1174,8 @@ async function runSessionMachinePlan(input: {
 	replacedProviderRef?: string;
 	/** The lost EC2 workspace was replaced on Freestyle (leaveEc2). */
 	movedToFreestyle?: true;
+	/** The machine was gone, and the new one lacks this. */
+	missingWork?: MissingWork;
 }> {
 	let snapshotId = input.templateSnapshotId;
 	let plan = sessionMachinePlan({
@@ -1249,9 +1277,12 @@ async function runSessionMachinePlan(input: {
 					await input.saveSessionProviderRef(recreated.providerRef);
 					return {
 						providerRef: recreated.providerRef,
-						planKind: recreated.restoredWork
-							? "recover-checkpoint"
-							: "recover-read-only",
+						...(recreated.restoredWork
+							? { planKind: "recover-checkpoint" }
+							: {
+									planKind: "recover-read-only",
+									missingWork: NOTHING_SAVED,
+								}),
 					};
 				}
 				if (input.leaveEc2) await input.leaveEc2();
@@ -1267,8 +1298,9 @@ async function runSessionMachinePlan(input: {
 					replacement,
 				);
 				await resetCopiedSessionScratch(input.machines, replacement);
+				let missing: MissingWork | undefined;
 				try {
-					await input.restoreMissingWorkspace(replacement);
+					missing = await input.restoreMissingWorkspace(replacement);
 				} catch (restoreFailure) {
 					// No checkpoint: the VM and its unpushed edits are already gone,
 					// so refusing helps nobody. A root chat continues on the fresh
@@ -1286,16 +1318,26 @@ async function runSessionMachinePlan(input: {
 					await input.saveSessionProviderRef(replacement);
 					return {
 						providerRef: replacement,
-						planKind: restoredWork ? "recover-checkpoint" : "recover-read-only",
+						...(restoredWork
+							? { planKind: "recover-checkpoint" }
+							: {
+									planKind: "recover-read-only",
+									missingWork: NOTHING_SAVED,
+								}),
 						...moved,
 					};
 				}
 				// The work-in-progress ref is newer than any checkpoint: it is saved at every turn's end.
-				if (input.leaveEc2) await input.restoreEc2WorkInProgress?.(replacement);
+				if (
+					input.leaveEc2 &&
+					(await input.restoreEc2WorkInProgress?.(replacement))
+				)
+					missing = undefined;
 				await input.saveSessionProviderRef(replacement);
 				return {
 					providerRef: replacement,
 					planKind: "recover-checkpoint",
+					...(missing ? { missingWork: missing } : {}),
 					...moved,
 				};
 			}
@@ -1419,7 +1461,11 @@ async function runSessionMachinePlan(input: {
 				);
 				await input.saveSessionProviderRef(booted);
 				await resetCopiedSessionScratch(input.machines, booted);
-				return { providerRef: booted, planKind: "recover-read-only" };
+				return {
+					providerRef: booted,
+					planKind: "recover-read-only",
+					missingWork: NOTHING_SAVED,
+				};
 			}
 			if (!input.replaceMissingReadOnly || !gone || !snapshotId) {
 				throw cause;
@@ -1432,7 +1478,11 @@ async function runSessionMachinePlan(input: {
 			);
 			await input.saveSessionProviderRef(replacement);
 			await resetCopiedSessionScratch(input.machines, replacement);
-			return { providerRef: replacement, planKind: "recover-read-only" };
+			return {
+				providerRef: replacement,
+				planKind: "recover-read-only",
+				missingWork: NOTHING_SAVED,
+			};
 		}
 		if (!input.sessionProviderRef)
 			await input.saveSessionProviderRef(plan.providerRef);
