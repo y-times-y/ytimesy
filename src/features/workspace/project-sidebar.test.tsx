@@ -1155,6 +1155,26 @@ describe("Y projects: the Y² and Threads sections", () => {
 		expect(hydrated.match(/data-group="done"/g)).toHaveLength(5);
 	});
 
+	it("while hydrating, sends only the Settled rows this browser may have pinned, with the full count", () => {
+		const settled = (html: string) =>
+			[
+				...sections(html).threads.matchAll(/data-chat-id="([^"]+)"[^>]*/g),
+			].flatMap(([row, id]) =>
+				row.includes("data-done-overflow") && id ? [id] : [],
+			);
+		const all = settled(view(false));
+		expect(all).toHaveLength(7);
+		const last = all.at(-1) ?? "";
+		const count = /Settled<\/span><span class="sidebar-status-count">7</;
+		const none = view(false, { savedPins: [] });
+		expect(settled(none)).toEqual([]);
+		expect(none).toMatch(count);
+		const one = view(false, { savedPins: [last.slice(0, 8)] });
+		expect(settled(one)).toEqual([last]);
+		// Once hydrated the saved pins decide, as before.
+		expect(view(true, { savedPins: [] })).toBe(view(true));
+	});
+
 	it("shows the project's last activity as the age when nothing needs the person", () => {
 		const calm: SidebarChat[] = [
 			{ id: "y2", title: "Y²", role: "y2", updatedAt: at },
