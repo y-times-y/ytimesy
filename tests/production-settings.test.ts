@@ -14,6 +14,7 @@ import {
 	PROJECT_FORWARDED_SETTINGS,
 	productionAnalyticsSettings,
 	productionRuntimeSettings,
+	secretDeployEnvironment,
 } from "../scripts/production-settings";
 import {
 	PRODUCTION_TOOLS_IMAGE,
@@ -500,6 +501,21 @@ it("the origin's own build gets the browser analytics key: without it the live s
 		YTIMESY_ORIGIN_RUNTIME_JSON: '{"APP_URL":"https://example.test"}',
 	});
 	expect(publish).not.toHaveProperty("DATABASE_URL");
+});
+
+it("the servers' own Node reaches the check of the release through both clean environments", () => {
+	const workflow = {
+		SERVER_NODE: "/opt/node22/bin/node",
+		YTIMESY_ORIGIN_PUBLISH: "1",
+		AWS_ACCESS_KEY_ID: "id",
+		DATABASE_URL: "postgres://never",
+	};
+	const deploy = secretDeployEnvironment(workflow, null);
+	expect(deploy).not.toHaveProperty("DATABASE_URL");
+	expect(deploy.AWS_ACCESS_KEY_ID).toBe("id");
+	expect(originPublishEnvironment(deploy, {}).SERVER_NODE).toBe(
+		workflow.SERVER_NODE,
+	);
 });
 
 it("a release whose browser files do not hold the analytics key is refused", () => {
