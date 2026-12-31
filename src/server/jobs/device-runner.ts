@@ -1297,6 +1297,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 						helperLink?.isHelper(chatId)
 							? helperLink.waiting().includes(chatId)
 							: chatSettled(ownSend.chatState(chatId) ?? ""),
+					stopped: (chatId) =>
+						ownSend.store.lastTurn(chatId)?.state === "cancelled",
 					observe: async ({ chatId, folder, ids }) => {
 						const own = ids.filter((id) => !isClaudeCommandId(id));
 						const seen = own.length

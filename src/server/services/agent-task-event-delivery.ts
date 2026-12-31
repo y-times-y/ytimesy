@@ -18,6 +18,7 @@ import {
 	serverPeerMessageAccepted,
 	stageServerPeerMessage,
 } from "#/server/adapters/server-peer-inbox";
+import { lastTurnWasStopped } from "../adapters/stopped-chat";
 import { sendHarnessWorkspaceTask } from "./harness-workspace-session";
 import { machinesForAgentSession } from "./session-workspace-machines";
 import type { WorkspaceMachines } from "./workspace-machines";
@@ -181,6 +182,11 @@ export async function deliverParentTaskNotification(
 		throw new Error(
 			"Task notification awaits the parent's next model safe point.",
 		);
+	}
+	// Stopped by the person: kept for their next message, never a reason to start.
+	if (await lastTurnWasStopped(parent.userId, parent.id)) {
+		await stageServerPeerMessage(parent.id, notificationId, runtimeText);
+		return;
 	}
 	await removePendingServerPeerMessage(parent.id, notificationId);
 	if (!parent.listedModelId) {

@@ -38,6 +38,7 @@ import {
 	serverPeerMessageAccepted,
 	stageServerPeerMessage,
 } from "./server-peer-inbox";
+import { lastTurnWasStopped } from "./stopped-chat";
 import { helperForksDueForRelease } from "./subagents";
 import { LOCAL_DEVICE_COLUMNS_SQL } from "./test-local-device-columns";
 import { ensureTranscriptSchema } from "./transcript-test-schema";
@@ -967,4 +968,17 @@ describe("Stop while a lead is starting a helper", () => {
 			task_state: "working",
 		});
 	});
+});
+
+it("knows a chat whose newest turn the person stopped, until they send again", async () => {
+	await asHelper();
+	await sendMessage("start");
+	expect(await lastTurnWasStopped(USER, chat)).toBe(false);
+	const turn = await claimed();
+	await stopChatAndHelpers(USER, chat);
+	await finalizeApiTurn(turn, "cancelled", turn.items);
+	expect(await lastTurnWasStopped(USER, chat)).toBe(true);
+	expect(await lastTurnWasStopped(randomUUID(), chat)).toBe(false);
+	await sendMessage("go on");
+	expect(await lastTurnWasStopped(USER, chat)).toBe(false);
 });

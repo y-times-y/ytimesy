@@ -20,6 +20,10 @@ const mocks = vi.hoisted(() => ({
 	defer: vi.fn(),
 	delivered: vi.fn(),
 	session: vi.fn(),
+	stopped: vi.fn(),
+}));
+vi.mock("../adapters/stopped-chat", () => ({
+	lastTurnWasStopped: mocks.stopped,
 }));
 vi.mock("#/server/adapters/agent-task-events", () => ({
 	claimAgentTaskEvent: mocks.claim,
@@ -46,6 +50,7 @@ vi.mock("./session-workspace-machines", () => ({
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.accepted.mockResolvedValue(false);
+	mocks.stopped.mockResolvedValue(false);
 	mocks.claimWaiting.mockResolvedValue([]);
 	mocks.defer.mockResolvedValue(true);
 	mocks.send.mockReturnValue(
@@ -302,4 +307,24 @@ describe("a report a waiter takes while it is being delivered", () => {
 		).rejects.toThrow("safe point");
 		expect(mocks.remove).not.toHaveBeenCalled();
 	});
+});
+
+// Production 2026-12-30: Stop was pressed, and 2 s later a report from a helper
+// that had already failed started the chat again.
+it("a chat the person stopped keeps a report for their next message instead of starting on it", async () => {
+	mocks.stopped.mockResolvedValue(true);
+	await deliverParentTaskNotification(
+		{} as never,
+		{ ...parent, turnStatus: "idle", parentSessionId: null },
+		"event-1",
+		"Child finished",
+	);
+	expect(mocks.stopped).toHaveBeenCalledWith("owner", "parent");
+	expect(mocks.stage).toHaveBeenCalledWith(
+		"parent",
+		"event-1",
+		"Child finished",
+	);
+	expect(mocks.ack).not.toHaveBeenCalled();
+	expect(mocks.send).not.toHaveBeenCalled();
 });
