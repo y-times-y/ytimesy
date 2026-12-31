@@ -1,4 +1,21 @@
 {
-	"cli": { "appVersionSource": "local" },
-	"build": { "production": {} }
+	"cli": { "appVersionSource": "remote" },
+	"build": {
+		"production": {
+			"autoIncrement": true,
+			"env": { "EXPO_PUBLIC_YTIMESY_URL": "https://ytimesy.com" },
+			"ios": { "image": "macos-tahoe-26.6-xcode-27.1" }
+		}
+	},
+	"submit": {
+		"production": {
+			"ios": {
+				"ascAppId": "6854869463",
+				"appleTeamId": "BD8JW9XU46",
+				"ascApiKeyPath": "$EXPO_ASC_API_KEY_PATH",
+				"ascApiKeyId": "$EXPO_ASC_KEY_ID",
+				"ascApiKeyIssuerId": "$EXPO_ASC_ISSUER_ID"
+			}
+		}
+	}
 }
