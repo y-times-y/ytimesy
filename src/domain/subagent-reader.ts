@@ -97,6 +97,9 @@ export function readerPreparationScript(input: {
 	].join("\n");
 }
 
+/** How long a reader waits for another's pass before it makes its own. */
+const READER_PASS_WAIT_SECONDS = 200;
+
 /** Checkout files a reader never reads, whatever their mode or ACL says. */
 const READER_PRIVATE_CHECKOUT_FILES = `\\( -name '.env*' -o -name .git-credentials -o -name .netrc \\)`;
 
@@ -112,13 +115,19 @@ const READER_PRIVATE_CHECKOUT_FILES = `\\( -name '.env*' -o -name .git-credentia
  * credential files then lose the grant and their world bits. Files another
  * user owns (root after a restore, sudo installs) need sudo; if neither
  * works the reader still starts, and reads what it can.
+ *
+ * It touches every file, node_modules included, which takes minutes on a
+ * machine that just woke. So readers started together share one pass: each
+ * waits for the lock, and skips its own when a whole pass began after it
+ * asked. The record is in the builder's home, where a reader cannot write:
+ * a forged one would leave dotenv files readable.
  */
 export function readerCheckoutAccessScript(checkout: string) {
 	const c = shellQuote(checkout);
 	const u = READER_LINUX_USER;
 	return `ytimesy_reader_grant() {
   if command -v setfacl >/dev/null 2>&1; then
-    $1 find ${c} -type d -exec setfacl -m u:${u}:rX,d:u:${u}:rX {} + && $1 find ${c} -type f -exec setfacl -m u:${u}:rX {} +
+    $1 find ${c} \\( -type d -exec setfacl -m u:${u}:rX,d:u:${u}:rX {} + \\) -o \\( -type f -exec setfacl -m u:${u}:rX {} + \\)
   else
     $1 find ${c} \\( -type d -o -type f \\) -exec chmod o+rX {} +
   fi
@@ -127,9 +136,27 @@ ytimesy_reader_revoke() {
   $1 find ${c} -type f ${READER_PRIVATE_CHECKOUT_FILES} -exec chmod o-rwx {} + || return 1
   if command -v setfacl >/dev/null 2>&1; then $1 find ${c} -type f ${READER_PRIVATE_CHECKOUT_FILES} -exec setfacl -x u:${u} {} +; fi
 }
-if [ -d ${c} ]; then
+ytimesy_reader_pass() {
   ytimesy_reader_grant "sudo -n" 2>/dev/null || ytimesy_reader_grant "" 2>/dev/null || true
   ytimesy_reader_revoke "sudo -n" 2>/dev/null || ytimesy_reader_revoke "" 2>/dev/null || true
+}
+if [ -d ${c} ]; then
+  ytimesy_passes="\${HOME:-}/.ytimesy/reader-access"
+  if [ -n "\${HOME:-}" ] && command -v flock >/dev/null 2>&1 && mkdir -p "$ytimesy_passes"; then
+    ytimesy_asked=$(date +%s%N)
+    ytimesy_pass="$ytimesy_passes/$(printf %s ${c} | cksum | cut -d' ' -f1)"
+    (
+      flock -w ${READER_PASS_WAIT_SECONDS} 9 || true
+      ytimesy_last=$(cat "$ytimesy_pass" 2>/dev/null || true)
+      if [ "\${ytimesy_last:-0}" -lt "$ytimesy_asked" ]; then
+        ytimesy_began=$(date +%s%N)
+        ytimesy_reader_pass
+        printf %s "$ytimesy_began" > "$ytimesy_pass"
+      fi
+    ) 9>"$ytimesy_pass.lock"
+  else
+    ytimesy_reader_pass
+  fi
 fi`;
 }
 

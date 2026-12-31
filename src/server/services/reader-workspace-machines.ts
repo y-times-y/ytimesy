@@ -11,6 +11,13 @@ import type { WorkspaceMachines } from "./workspace-machines";
 /** Runtime control files the reader's own runtime reads with the provider's privileges. */
 const RUNTIME_READABLE = new Set<string>([PROJECT_CWD_PATH]);
 
+/**
+ * The machine's own limit for one command. Setting up touches every file of
+ * the checkout; 30 seconds ended three subagents at once on a machine that
+ * had just woken (2026-12-31).
+ */
+const READER_SETUP_MS = 300_000;
+
 const prepared = new Map<string, Promise<void>>();
 
 /**
@@ -54,7 +61,7 @@ export function readerWorkspaceMachines(
 						checkout: checkout?.startsWith("/") ? checkout : undefined,
 						...(worktree ? { worktree } : {}),
 					})}\nsudo -n install -d -o ${READER_LINUX_USER} -g ${READER_LINUX_USER} -m 0700 ${posixShellQuoted(sessionRoot)}`,
-					30_000,
+					READER_SETUP_MS,
 				);
 				if (result.exitCode !== 0)
 					throw new Error(
