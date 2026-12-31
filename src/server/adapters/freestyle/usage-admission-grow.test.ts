@@ -132,12 +132,36 @@ it("a refused resize puts the hold back to the size the machine kept", async () 
 	await expect(admitVmResume(vm, data, 60)).resolves.toBeDefined();
 });
 
-it("a paused machine grows without a hold; its next resume buys one at the new size", async () => {
+it("a paused machine's hold is at the new rate before it grows, and its next resume is admitted", async () => {
 	data = { ...data, state: "paused", totalRunSeconds: 1100 } as VmData;
 	await growAdmittedVm(vm, large, resize);
-	expect(events).toEqual(["resize"]);
+	expect(events.map((event) => event.split(" ")[0])).toEqual([
+		"hold",
+		"cap",
+		"resize",
+	]);
+	expect(row.hourly_micro_usd).toBe(String(computeHourlyMicroUsd(large)));
+	await expect(admitVmResume(vm, data, 60)).resolves.toBeDefined();
+});
+
+it("a growth without an answer never locks the thread out: paid at the higher rate while it may still land, then at the real one", async () => {
+	await expect(
+		growAdmittedVm(vm, large, async () => {
+			throw new Error("socket hang up");
+		}),
+	).rejects.toThrow("socket hang up");
+	const at = (rate: typeof large) => String(computeHourlyMicroUsd(rate));
+	// It needs more runtime at once: still the larger rate.
+	await admitVmResume(vm, data, 3_000);
+	expect(row.hourly_micro_usd).toBe(at(large));
+	row.updated_at = new Date(Date.now() - 11 * 60_000);
 	await admitVmResume(vm, data, 60);
-	expect(mocks.reserve.mock.calls.at(-1)?.[0].hourlyMicroUsd).toBe(
-		computeHourlyMicroUsd(large),
+	expect(row.hourly_micro_usd).toBe(at(medium));
+});
+
+it("a machine larger than what is paid for, not grown here, is still refused", async () => {
+	data = { ...data, resources: large } as VmData;
+	await expect(admitVmResume(vm, data, 60)).rejects.toThrow(
+		"resources changed",
 	);
 });

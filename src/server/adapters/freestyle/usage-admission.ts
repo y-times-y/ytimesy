@@ -242,6 +242,9 @@ function heldUsage(row: Admission, totalSeconds: number) {
 	);
 }
 
+/** A resize without an answer never lands later than this. */
+const LATE_RESIZE_MS = 10 * 60_000;
+
 /** A running machine's total by the clock: the provider's counter may lag while it runs. */
 function runningSeconds(row: Admission, now = Date.now()) {
 	return (
@@ -271,6 +274,8 @@ async function admittedCap(
 		renew?: boolean;
 		/** The new cap must reach at least totalSeconds plus this. */
 		minimumSeconds?: number;
+		/** growAdmittedVm changes the machine's size itself: the hold goes to the new rate. */
+		resizing?: boolean;
 	} = {},
 ): Promise<{ cap: number; row: Admission }> {
 	if (!Number.isFinite(totalSeconds) || totalSeconds < 0)
@@ -278,6 +283,7 @@ async function admittedCap(
 	const context = read ?? (await admissionContext(client, slug));
 	const userId = verifiedOwner(context);
 	const previous = context.admission;
+	let hourlyMicroUsd = computeHourlyMicroUsd(resources);
 	if (previous) {
 		if (previous.vm_id && previous.vm_id !== vmId)
 			throw new Error(
@@ -285,14 +291,21 @@ async function admittedCap(
 			);
 		if (previous.user_id !== userId)
 			throw new Error("VM usage ownership changed.");
-		// The machine grew since (growAdmittedVm): what it ran settles at the
-		// rate it was admitted at, and it goes on under a hold at its new rate.
-		const resized =
-			Number(previous.hourly_micro_usd) !== computeHourlyMicroUsd(resources);
-		if (resized && vmId !== undefined && !settled)
-			totalSeconds = Math.max(totalSeconds, runningSeconds(previous));
+		const paidRate = Number(previous.hourly_micro_usd);
+		// Larger than what is paid for, and not by growAdmittedVm.
+		if (!options.resizing && paidRate < hourlyMicroUsd)
+			throw new Error(
+				"VM resources changed; its budget must be reconciled before resuming.",
+			);
+		// Paid for a growth that got no answer: it may still land for a while.
 		if (
-			!resized &&
+			!options.resizing &&
+			paidRate > hourlyMicroUsd &&
+			Date.now() - new Date(previous.updated_at).getTime() < LATE_RESIZE_MS
+		)
+			hourlyMicroUsd = paidRate;
+		if (
+			paidRate === hourlyMicroUsd &&
 			!options.renew &&
 			resumeCapDecision({
 				metered: true,
@@ -313,7 +326,6 @@ async function admittedCap(
 				consumedMicroUsd: heldUsage(previous, totalSeconds),
 			}
 		: undefined;
-	const hourlyMicroUsd = computeHourlyMicroUsd(resources);
 	const holdFor = (runSeconds: number) =>
 		Math.ceil(
 			((runSeconds + PROVIDER_STOP_BUFFER_SECONDS) * hourlyMicroUsd) / 3600,
@@ -540,11 +552,9 @@ export async function admitVmResume(
 const GROW_SECONDS = 300;
 
 /**
- * Grows a VM in place under its admission's lease; `resize` runs once the
- * higher rate is paid for. A paused machine runs nothing: its next resume
- * buys the hold for the size it then has. For a running one the hold at the
- * new rate is saved first, so a machine is never larger than what is paid;
- * when the resize is refused the hold goes back to the size it kept.
+ * Grows a VM in place under its admission's lease; `resize` runs once a hold
+ * at the higher rate is saved, so a machine is never larger than what is
+ * paid. When the resize is refused the hold goes back to the size it kept.
  */
 export async function growAdmittedVm(
 	vm: Vm,
@@ -557,15 +567,15 @@ export async function growAdmittedVm(
 	if (!slug) throw new Error("VM usage identity is missing.");
 	await lockedVm(slug, async (client) => {
 		const latest = await vm.data();
-		if (settledState(latest.state)) return resize();
 		if (latest.totalRunSeconds == null)
 			throw new Error("VM runtime counter is unavailable.");
+		const settled = settledState(latest.state);
 		const readmit = async (resources: VmResources) => {
 			const context = await admissionContext(client, slug);
 			const row = context.admission;
 			const total = Math.max(
 				latest.totalRunSeconds ?? 0,
-				row ? runningSeconds(row) : 0,
+				row && !settled ? runningSeconds(row) : 0,
 			);
 			const { cap } = await admittedCap(
 				slug,
@@ -574,15 +584,18 @@ export async function growAdmittedVm(
 				client,
 				latest.id,
 				GROW_SECONDS,
-				false,
+				settled,
 				context,
 				// Never below what the machine may run now, so it is never past its hold.
 				{
 					renew: true,
-					minimumSeconds: Math.max(
-						0,
-						Math.ceil((latest.maxRunTotalSeconds ?? 0) - Math.floor(total)),
-					),
+					resizing: true,
+					minimumSeconds: settled
+						? 0
+						: Math.max(
+								0,
+								Math.ceil((latest.maxRunTotalSeconds ?? 0) - Math.floor(total)),
+							),
 				},
 			);
 			const updated: VmData | undefined = await vm.update({
@@ -591,11 +604,12 @@ export async function growAdmittedVm(
 			});
 			if ((updated ?? (await vm.data())).maxRunTotalSeconds !== cap)
 				throw new Error("Provider did not confirm the execution budget.");
-			recentAdmissions.set(latest.id, {
-				cap,
-				usedSeconds: total,
-				at: Date.now(),
-			});
+			if (!settled)
+				recentAdmissions.set(latest.id, {
+					cap,
+					usedSeconds: total,
+					at: Date.now(),
+				});
 		};
 		await readmit(target);
 		try {
