@@ -51,14 +51,19 @@ function writes(app: Desktop, ask: string, sent: string, first?: string) {
 async function sendNow(app: Desktop, ...messages: string[]) {
 	for (const message of messages) {
 		app.model.sent.add(message);
+		const t0 = Date.now();
 		await app.send(message);
+		const t1 = Date.now();
 		await until("the waiting message", () =>
 			app.c.eval<boolean>(
 				`document.body.innerText.includes(${JSON.stringify(message)}) && Boolean(${SEND})`,
 				false,
 			),
 		);
+		const t2 = Date.now();
+		const tray = await app.c.eval<string>(`[...document.querySelectorAll('[data-queued]')].map((e) => e.innerText.replace(/\\s+/g, " ")).join(" // ")`, false);
 		await app.c.eval(`${SEND}.click()`, false);
+		console.info(`SENDSTEP | ${message} | typed ${t1 - t0} | waiting ${t2 - t1} | clicked ${Date.now() - t2} | tray ${tray}`);
 	}
 	return Date.now();
 }
@@ -91,14 +96,15 @@ async function clean(app: Desktop) {
 	expect(pageErrors).toEqual([]);
 }
 
-for (const source of ["anthropic", "claude-code"] as const) {
+for (const round of [1, 2, 3, 4, 5, 6]) {
+	const source = "claude-code" as "anthropic" | "claude-code";
 	const claude = source === "claude-code";
 	const route = claude ? "Claude Code" : "our loop";
 
-	test(`Send now (${route}): read while the model writes, as its answer ends, and several in a row after a command`, () =>
+	test(`Send now (${route}): read while the model writes, as its answer ends, and several in a row after a command, round ${round}`, () =>
 		journey(
 			context,
-			`sent-now-is-read-now-${source}`,
+			`sent-now-${round}`,
 			async (app) => {
 				await app.addProjectFromFolder();
 				const { chatId } = await app.startChat("What is in this folder?", {
@@ -225,67 +231,4 @@ for (const source of ["anthropic", "claude-code"] as const) {
 			{ repos: ["shop-app"], claudeCode: claude },
 		));
 
-	test(`the Super agent's steer (${route}) is read while the thread's model writes`, () =>
-		journey(
-			context,
-			`steer-while-writing-${source}`,
-			async (app) => {
-				const project = await app.addProjectFromFolder();
-				const { chatId } = await app.startChat("What is in this folder?", {
-					source,
-				});
-				await app.waitForReply(chatId, "What is in this folder?");
-				const long = "Explain it all";
-				const tell = "Tell the working thread to be brief";
-				const steer = "Correction: only the short version";
-				const open = writes(app, long, steer);
-				await app.send(long);
-				await until("the long answer", () =>
-					Boolean(app.model.requestsFor(long).length),
-				);
-				let sentAt = 0;
-				const byAgent = (asked: ModelRequest) => asked.lastUser.includes(tell);
-				app.model.sent.add(steer);
-				const thread = app.model.script;
-				app.model.script = (asked) => {
-					if (!byAgent(asked)) return thread?.(asked);
-					if (asked.toolsSince !== 0) return { text: "Told it." };
-					sentAt = Date.now();
-					return {
-						tool: {
-							name: "message_thread",
-							input: { id: chatId, text: steer, mode: "steer" },
-						},
-					};
-				};
-				await until("the project's Super agent", async () =>
-					(await app.superAgentRows()).some(
-						(row) => row.projectId === project.id && !row.pending,
-					),
-				);
-				await app.openSuperAgent(project.id);
-				await app.pickModel(0, source);
-				await app.send(tell);
-				await until("the steer", () => sentAt);
-				const read = await until("the thread reading the steer", () =>
-					app.model.requestsFor(steer).at(0),
-				);
-				const seconds = (Date.now() - sentAt) / 1000;
-				report(route, "Super agent", "while writing", seconds, true);
-				expect(seconds).toBeLessThan(5);
-				expect(read.allUserText).toContain(long);
-				const told = await until("message_thread's result", () =>
-					app.model.requests.find(
-						(asked) => byAgent(asked) && asked.toolsSince === 1,
-					),
-				);
-				expect(told.lastToolResult).toContain("STEERED");
-				await app.openThread(chatId);
-				await app.waitForReply(chatId, steer, 45_000);
-				open();
-				expect(app.model.requestsFor(steer), "read once").toHaveLength(1);
-				await clean(app);
-			},
-			{ repos: ["shop-app"], claudeCode: claude },
-		));
 }

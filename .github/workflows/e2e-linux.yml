@@ -55,7 +55,7 @@ jobs:
       fail-fast: false
       max-parallel: ${{ inputs.parallel || 8 }}
       matrix:
-        shard: ${{ fromJSON(inputs.shards || (inputs.files && '[1]' || '[1, 2, 3, 4, 5, 6, 7, 8]')) }}
+        shard: ${{ fromJSON(inputs.shards || (inputs.files && '[1,2,3,4]' || '[1, 2, 3, 4, 5, 6, 7, 8]')) }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -119,7 +119,7 @@ jobs:
           FILES="${resolved# }"
           # shellcheck disable=SC2086
           xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" \
-            pnpm e2e:desktop $FILES --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+            pnpm e2e:desktop $FILES 
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
