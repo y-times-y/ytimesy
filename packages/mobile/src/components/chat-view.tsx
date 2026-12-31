@@ -61,6 +61,7 @@ import { chatWebUrl } from "@/lib/links";
 import { openSheet } from "@/lib/open-sheet";
 import { color, space } from "@/lib/theme";
 import { isStepRunning, type TimelineRow } from "@/lib/timeline";
+import { column } from "@/lib/wide";
 import { markSeen, useApp } from "@/stores/app";
 import { type ChatHandle, type ChatState, chatFor } from "@/stores/chat";
 import { nameChat, newThread } from "@/stores/here";
@@ -349,7 +350,7 @@ function Transcript({
 	if (loading) return <Loading />;
 	if (!rows.length)
 		return error ? (
-			<View style={styles.alone}>
+			<View style={[styles.alone, column]}>
 				<ErrorNote message={error} />
 			</View>
 		) : state.onComputer ? (
@@ -396,11 +397,13 @@ function Transcript({
 				ref={list}
 				style={drawn ? null : styles.hidden}
 				renderItem={({ item }) => (
-					<TimelineRowView
-						chat={chat}
-						isLast={item.id === last?.id}
-						row={item}
-					/>
+					<View style={column}>
+						<TimelineRowView
+							chat={chat}
+							isLast={item.id === last?.id}
+							row={item}
+						/>
+					</View>
 				)}
 				testID="transcript"
 			/>
@@ -438,7 +441,7 @@ function Footer({ state, since }: { state: ChatState; since: string | null }) {
 	const busy = (state.turnStatus === "running" || state.sending) && !says;
 	const failure = state.refused ?? state.error;
 	return (
-		<View style={styles.footer}>
+		<View style={[styles.footer, column]}>
 			{busy ? (
 				<View style={styles.working} testID="working-line">
 					<Spinner size={13} />

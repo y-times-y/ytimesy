@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
+import { NOTICE_SWITCHES } from "#/domain/thread-notices";
 import { Button, ErrorNote, Toggle, Txt } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
 import { space } from "@/lib/theme";
@@ -8,11 +9,6 @@ import {
 	setNotifications,
 	useNotifications,
 } from "@/stores/notifications";
-
-const KINDS = [
-	{ setting: "needsYou", title: "A thread needs you" },
-	{ setting: "finished", title: "A thread finishes" },
-] as const;
 
 /** Which threads the phone tells about, or the way to let it. */
 export function NotificationSettings() {
@@ -28,11 +24,14 @@ export function NotificationSettings() {
 				Notifications
 			</Txt>
 			{state.allowed ? (
-				KINDS.map(({ setting, title }) => (
+				NOTICE_SWITCHES.map(({ setting, title, hint }) => (
 					<View key={setting} style={styles.row}>
-						<Txt size="row" style={styles.grow}>
-							{title}
-						</Txt>
+						<View style={styles.grow}>
+							<Txt size="row">{title}</Txt>
+							<Txt size="small" tone="muted">
+								{hint}
+							</Txt>
+						</View>
 						<Toggle
 							label={title}
 							on={state[setting]}

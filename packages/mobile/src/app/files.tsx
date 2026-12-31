@@ -9,6 +9,7 @@ import { Empty, Icon, Loading, Press, Txt } from "@/components/ui";
 import { call, errorMessage } from "@/lib/api";
 import { type FileEntry, findFiles, folderEntries } from "@/lib/files";
 import { color, space } from "@/lib/theme";
+import { column } from "@/lib/wide";
 
 /** Each thread's listing, so going into a folder shows it at once. */
 const listings = new Map<string, readonly string[]>();
@@ -85,7 +86,7 @@ export default function FilesScreen() {
 				/>
 			) : (
 				<>
-					<View style={styles.search}>
+					<View style={[styles.search, column]}>
 						<Field
 							accessibilityLabel="Find a file"
 							onChangeText={setQuery}
@@ -110,7 +111,7 @@ export default function FilesScreen() {
 								accessibilityLabel={item.path}
 								onPress={() => open(item)}
 								sink={0.99}
-								style={styles.row}
+								style={[styles.row, column]}
 							>
 								<Icon
 									of={item.folder ? Folder : File}

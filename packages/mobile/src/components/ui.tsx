@@ -17,6 +17,7 @@ import Animated, {
 	useSharedValue,
 	withTiming,
 } from "react-native-reanimated";
+import { rememberPressed } from "@/lib/pressed";
 import { color, radius, space, type } from "@/lib/theme";
 
 type Size = keyof typeof type;
@@ -91,6 +92,7 @@ export function Press({
 			{...props}
 			onPressIn={(event) => {
 				held.value = withTiming(1, { duration: PRESS_MS });
+				rememberPressed(event);
 				props.onPressIn?.(event);
 			}}
 			onPressOut={(event) => {

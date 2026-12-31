@@ -48,17 +48,31 @@ final class Journeys: XCTestCase {
 	}
 
 	/// On the sidebar's list, signed in: through the sign-in page when the app asks.
+	/// On an iPad the list is already beside the thread, its foot under the keyboard.
+	private func openSidebar() {
+		if UIDevice.current.userInterfaceIdiom == .pad { return hideKeyboard() }
+		id("open-sidebar").tap()
+	}
+
+	/// The iPad's keyboard has its own key for it.
+	private func hideKeyboard() {
+		let hide = app.keyboards.buttons["Hide keyboard"]
+		if hide.exists { hide.tap() }
+		usleep(800_000)
+	}
+
 	private func arrive() {
 		let github = id("sign-in-github")
 		let menu = id("open-sidebar")
 		let end = Date().addingTimeInterval(40)
-		while Date() < end, !github.exists, !menu.exists { usleep(300_000) }
+		while Date() < end, !github.exists, !menu.exists, !id("open-settings").exists { usleep(300_000) }
 		if github.exists {
 			github.tap()
 			allowBrowser()
 		}
 		see("What should we build?", 20)
-		menu.tap()
+		// On an iPad the list is already beside the thread.
+		if menu.exists { menu.tap() }
 		XCTAssertTrue(id("open-settings").waitForExistence(timeout: 10))
 		usleep(700_000)
 		XCTAssertTrue(id("open-settings").isHittable, "the sidebar did not open")
@@ -134,11 +148,11 @@ final class Journeys: XCTestCase {
 		let end = Date().addingTimeInterval(10)
 		while Date() < end, !(try read("state")["phone"] is [String: Any]) { usleep(200_000) }
 		XCTAssertNotNil(try read("state")["phone"] as? [String: Any], "the phone did not register")
-		id("open-sidebar").tap()
+		openSidebar()
 		XCTAssertTrue(id("open-settings").waitForExistence(timeout: 10))
 		usleep(700_000)
 		id("open-settings").tap()
-		see("A thread needs you")
+		see("Your agent is waiting for you")
 		id("notify-finished").tap()
 		usleep(1_500_000)
 		let phone = try read("state")["phone"] as? [String: Any]
@@ -360,7 +374,7 @@ final class Journeys: XCTestCase {
 		id("chat-menu").tap()
 		app.buttons["Archive"].firstMatch.tap()
 		see("What should we build?")
-		id("open-sidebar").tap()
+		openSidebar()
 		id("open-settings").tap()
 		app.buttons["Archived"].firstMatch.tap()
 		see("Upgrade dependencies")
@@ -373,6 +387,8 @@ final class Journeys: XCTestCase {
 		see("Upgrade dependencies")
 		id("open-settings").tap()
 		app.buttons["AI plans"].firstMatch.tap()
+		XCTAssertTrue(app.buttons["ChatGPT plan actions"].firstMatch.waitForExistence(timeout: 10))
+		sleep(1)  // The sheet is still sliding in: a tap would miss.
 		app.buttons["ChatGPT plan actions"].firstMatch.tap()
 		keep("setup-b2-plans")
 		app.buttons["Disconnect"].firstMatch.tap()
@@ -431,7 +447,12 @@ final class Journeys: XCTestCase {
 		see("Open these in ytimesy on MacBook")
 		XCTAssertFalse(app.buttons["Terminal"].firstMatch.isEnabled, "the terminal is on the computer")
 		keep("setup-c3b-menu")
-		app.buttons["Cancel"].firstMatch.tap()
+		// An iPad's menu has no Cancel: a tap beside it closes it.
+		if UIDevice.current.userInterfaceIdiom == .pad {
+			app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
+		} else {
+			app.buttons["Cancel"].firstMatch.tap()
+		}
 		compose("and the cart")
 		send()
 		see("I ran the checks and they pass.", 20)
@@ -444,13 +465,14 @@ final class Journeys: XCTestCase {
 		app.swipeDown(velocity: .fast)
 		_ = try read("computer?mode=off")
 		see("Reconnecting", 25)
-		id("open-sidebar").tap()
+		openSidebar()
 		see("Off, or ytimesy is not open there", 30)
 		keep("setup-c6-off")
 	}
 
 	/// The sidebar follows a swipe from anywhere, but not one over wide code.
 	func test17SwipeForTheSidebar() throws {
+		try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "there the sidebar does not slide")
 		arrive()
 		element("Fix flaky checkout test").tap()
 		XCTAssertTrue(id("chat-menu").waitForExistence(timeout: 10))
@@ -478,6 +500,35 @@ final class Journeys: XCTestCase {
 		keep("setup-w1-swiped")
 		swipe(from: 0.7, to: 0.1, y: app.frame.height * 0.5)
 		XCTAssertFalse(id("open-settings").isHittable, "a swipe back did not close it")
+	}
+
+	/// On an iPad: the list stays beside the thread, and turning it loses nothing.
+	func test18WideScreen() throws {
+		try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "an iPad's layout")
+		XCUIDevice.shared.orientation = .portrait
+		arrive()
+		XCTAssertFalse(id("open-sidebar").exists, "a button for a sidebar that is already there")
+		keep("wide-1-new")
+		element("Fix flaky checkout test").tap()
+		XCTAssertTrue(id("transcript").waitForExistence(timeout: 10))
+		XCTAssertTrue(id("open-settings").isHittable, "opening a thread hid the list")
+		let field = id("composer-input")
+		XCTAssertLessThanOrEqual(field.frame.width, 760, "the composer is stretched")
+		XCTAssertGreaterThan(field.frame.minX, id("side").frame.maxX, "the composer is under the list")
+		compose("half a thought")
+		keep("wide-2-typing")
+		// Beside whatever draft an earlier run left in this thread.
+		let typed = field.value as? String ?? ""
+		XCTAssertTrue(typed.contains("half a thought"), typed)
+		XCUIDevice.shared.orientation = .landscapeLeft
+		usleep(1_500_000)
+		XCTAssertEqual(field.value as? String, typed, "turning it lost the draft")
+		keep("wide-3-turned")
+		hideKeyboard()
+		id("open-settings").tap()
+		see("test@example.test")
+		keep("wide-4-settings")
+		XCUIDevice.shared.orientation = .portrait
 	}
 
 	/// Every other screen, kept to look at.

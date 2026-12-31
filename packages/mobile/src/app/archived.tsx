@@ -6,6 +6,7 @@ import { Button, Empty, ErrorNote, Loading, Txt } from "@/components/ui";
 import { call, errorMessage } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 import { color, space } from "@/lib/theme";
+import { column } from "@/lib/wide";
 import { restore } from "@/stores/app";
 
 const left = (item: ArchivedItem) => {
@@ -65,7 +66,7 @@ export default function ArchivedScreen() {
 					extraData={busy}
 					keyExtractor={({ id }) => id}
 					renderItem={({ item }) => (
-						<View style={styles.row}>
+						<View style={[styles.row, column]}>
 							<View style={styles.names}>
 								<Txt numberOfLines={1} size="row">
 									{item.title}

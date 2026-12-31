@@ -66,7 +66,7 @@ export function NoticeSettingsSection() {
 				) : null}
 			</header>
 			<ul className="settings-group">
-				{NOTICE_SWITCHES.map(({ setting, title }) => (
+				{NOTICE_SWITCHES.map(({ setting, title, hint }) => (
 					<li key={setting} className="settings-row">
 						<div className="settings-row-text">
 							<label
@@ -75,6 +75,7 @@ export function NoticeSettingsSection() {
 							>
 								{title}
 							</label>
+							<span className="settings-row-meta">{hint}</span>
 						</div>
 						<div className="settings-row-actions">
 							<SettingsSwitch

@@ -733,9 +733,9 @@ def notifications():
     until(lambda: server()["phone"], "the phone registered")
     assert server()["phone"]["finished"] is True, server()["phone"]
     tap("Settings")
-    see("A thread needs you")
+    see("Your agent is waiting for you")
     shot("notifications")
-    tap("A thread finishes", last=True)
+    tap("Your agent is done", last=True)
     until(lambda: server()["phone"]["finished"] is False, "the switch reached the server")
     assert server()["phone"]["needsYou"] is True, server()["phone"]
 

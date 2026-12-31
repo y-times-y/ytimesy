@@ -29,6 +29,7 @@ import {
 import { errorMessage, getJson, postJson } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 import { color, space } from "@/lib/theme";
+import { column } from "@/lib/wide";
 import { readOpenPulls, useApp } from "@/stores/app";
 
 const PATH = "/api/github/pull-request";
@@ -131,7 +132,10 @@ export default function PullScreen() {
 	return (
 		<View style={styles.screen}>
 			{header}
-			<ScrollView contentContainerStyle={styles.content} testID="pull-screen">
+			<ScrollView
+				contentContainerStyle={[styles.content, column]}
+				testID="pull-screen"
+			>
 				<View style={styles.top}>
 					<Txt selectable size="title" tone="strong">
 						{pull.title}
@@ -168,42 +172,44 @@ export default function PullScreen() {
 				</View>
 			</ScrollView>
 			<View style={[styles.dock, { paddingBottom: insets.bottom + space.sm }]}>
-				{error ? <ErrorNote message={error} /> : null}
-				{pull.state === "open" ? (
-					<Button
-						busy={busy}
-						disabled={refusal !== null}
-						onPress={() =>
-							confirm({
-								title: `Merge #${pull.number} into ${pull.base}?`,
-								detail: failing
-									? `${failing} ${failing === 1 ? "check is" : "checks are"} failing.`
-									: undefined,
-								action: "Merge",
-								onConfirm: () =>
-									void act({ action: "merge", headSha: pull.headSha }),
-							})
-						}
-						testID="merge"
-						title={refusal ?? "Merge"}
-					/>
-				) : pull.state === "draft" ? (
-					<Button
-						busy={busy}
-						kind="quiet"
-						onPress={() => act({ action: "ready" })}
-						title="Ready for review"
-					/>
-				) : (
-					<Txt
-						size="label"
-						style={styles.done}
-						tone={pull.state === "merged" ? "merged" : "muted"}
-						weight="600"
-					>
-						{pull.state === "merged" ? "Merged" : "Closed"}
-					</Txt>
-				)}
+				<View style={[styles.act, column]}>
+					{error ? <ErrorNote message={error} /> : null}
+					{pull.state === "open" ? (
+						<Button
+							busy={busy}
+							disabled={refusal !== null}
+							onPress={() =>
+								confirm({
+									title: `Merge #${pull.number} into ${pull.base}?`,
+									detail: failing
+										? `${failing} ${failing === 1 ? "check is" : "checks are"} failing.`
+										: undefined,
+									action: "Merge",
+									onConfirm: () =>
+										void act({ action: "merge", headSha: pull.headSha }),
+								})
+							}
+							testID="merge"
+							title={refusal ?? "Merge"}
+						/>
+					) : pull.state === "draft" ? (
+						<Button
+							busy={busy}
+							kind="quiet"
+							onPress={() => act({ action: "ready" })}
+							title="Ready for review"
+						/>
+					) : (
+						<Txt
+							size="label"
+							style={styles.done}
+							tone={pull.state === "merged" ? "merged" : "muted"}
+							weight="600"
+						>
+							{pull.state === "merged" ? "Merged" : "Closed"}
+						</Txt>
+					)}
+				</View>
 			</View>
 		</View>
 	);
@@ -243,9 +249,9 @@ const styles = StyleSheet.create({
 		backgroundColor: color.background,
 		borderTopColor: color.line,
 		borderTopWidth: 1,
-		gap: space.sm,
 		paddingHorizontal: space.lg,
 		paddingTop: space.sm,
 	},
+	act: { gap: space.sm },
 	done: { padding: space.md, textAlign: "center" },
 });

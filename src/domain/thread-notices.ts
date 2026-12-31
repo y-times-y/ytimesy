@@ -18,11 +18,20 @@ export const NOTICE_DEFAULTS: NoticeSettings = {
 
 /** The switches in Settings, in order, with the same words on every device. */
 export const NOTICE_SWITCHES = [
-	{ setting: "needsYou", title: "A thread needs you" },
-	{ setting: "finished", title: "A thread finishes" },
+	{
+		setting: "needsYou",
+		title: "Your agent is waiting for you",
+		hint: "A question, an approval or a failed run",
+	},
+	{
+		setting: "finished",
+		title: "Your agent is done",
+		hint: "Its work is ready to look at",
+	},
 ] as const satisfies readonly {
 	setting: keyof NoticeSettings;
 	title: string;
+	hint: string;
 }[];
 
 /** A failed turn waits for the person too, so it goes with "needs you". */

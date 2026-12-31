@@ -12,6 +12,7 @@ import { BASE_URL } from "@/lib/config";
 import { signIn, signInWithApple } from "@/lib/sign-in";
 import { showApp } from "@/lib/splash";
 import { color, radius, space } from "@/lib/theme";
+import { column } from "@/lib/wide";
 import { adoptSession } from "@/stores/app";
 
 const WAYS = [
@@ -58,7 +59,7 @@ export default function SignInScreen() {
 				</Txt>
 			</View>
 			{error ? <ErrorNote message={error} /> : null}
-			<View style={styles.ways}>
+			<View style={[column, styles.ways]}>
 				{Platform.OS === "ios" ? (
 					// Apple's own button: its look and words are Apple's rules.
 					<Apple.AppleAuthenticationButton
@@ -124,7 +125,7 @@ const styles = StyleSheet.create({
 		gap: space.lg,
 		justifyContent: "center",
 	},
-	ways: { gap: space.md },
+	ways: { gap: space.md, maxWidth: 420 },
 	apple: { height: 46 },
 	waiting: { opacity: 0.35 },
 	center: { textAlign: "center" },

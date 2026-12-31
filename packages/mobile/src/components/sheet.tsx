@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { space } from "@/lib/theme";
+import { column } from "@/lib/wide";
 import { Txt } from "./ui";
 
 /** A sheet's title over its scrolling content. */
@@ -24,6 +25,7 @@ export function Sheet({
 		<Scroll
 			contentContainerStyle={[
 				styles.content,
+				column,
 				{ paddingBottom: insets.bottom + space.xl },
 			]}
 			keyboardShouldPersistTaps="handled"
