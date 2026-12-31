@@ -20,6 +20,7 @@ import {
 } from "#/domain/turn-box-protocol";
 import { subscriptionErrorOf } from "#/domain/turn-box-subscription";
 import type { CodexSelection } from "../adapters/codex-subscription-runtime";
+import type { ImportedSessionRow } from "../adapters/local-imports";
 import type { LimitRotation } from "../adapters/subscription-accounts";
 import type { YSquaredCrewClient } from "../adapters/y-squared-crew-client";
 import type { MachineGitStep } from "../services/machine-git";
@@ -164,9 +165,16 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		},
 		projectImportedSessions: async (userId, projectId) => {
 			ownUser(userId);
-			return once(`imported:${projectId}`, () =>
-				call("importedSessions", { projectId }),
-			);
+			return once(`imported:${projectId}`, async () => {
+				const sessions = await call<ImportedSessionRow[]>("importedSessions", {
+					projectId,
+				});
+				// JSON made the date a string.
+				return sessions.map((session) => ({
+					...session,
+					sourceUpdatedAt: new Date(session.sourceUpdatedAt),
+				}));
+			});
 		},
 		projectYMode: async (userId, projectId) => {
 			ownUser(userId);
