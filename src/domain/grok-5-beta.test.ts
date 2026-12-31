@@ -220,3 +220,29 @@ describe("a 403 that refuses one model", () => {
 		).toBe("not-eligible");
 	});
 });
+
+describe("Grok on a computer", () => {
+	const options = (own?: string[]) =>
+		localModelOptions(["xai"], own ? { xai: listed(...own) } : {}).map(
+			(model) => model.id,
+		);
+	const route = (id: string) => localRouteId("xai", id);
+
+	it("lists what that login's own account has, and the built-in list until it is read", () => {
+		expect(options(["grok-4.7", "grok-5-beta"])).toEqual([
+			route("grok-5-beta"),
+			route("grok-4.7"),
+		]);
+		expect(options(["grok-4.7"])).toEqual([route("grok-4.7")]);
+		expect(options()).toEqual([route("grok-4.7"), route("grok-4.6")]);
+		// xAI's other models (images, video) are not ours to list.
+		expect(options(["grok-4.7", "grok-imagine"])).toEqual([route("grok-4.7")]);
+		const rows = localSections(
+			localModelOptions(["xai"], { xai: listed("grok-5-beta") }),
+		).flatMap((section) => section.rows);
+		expect(rows.find((row) => row.label === "Grok 5 Beta")).toMatchObject({
+			route: route("grok-5-beta"),
+			via: "xai",
+		});
+	});
+});

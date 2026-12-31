@@ -416,6 +416,8 @@ export async function startScriptedModel(
 			/** Every user text in the request, joined. */
 			allUserText?: string;
 		}) => Decision;
+		/** The model ids xAI lists for the signed-in account. */
+		xaiModels?: () => readonly string[];
 	} = {},
 ) {
 	const requests: ModelRequest[] = [];
@@ -434,6 +436,14 @@ export async function startScriptedModel(
 			if (url.includes("/wham/usage")) {
 				response.setHeader("content-type", "application/json");
 				return response.end(JSON.stringify({ rate_limit: null }));
+			}
+			// What xAI lists for this Grok login or key (GET /v1/models).
+			if (url === "/xai/models") {
+				response.setHeader("content-type", "application/json");
+				const ids = options.xaiModels?.() ?? ["grok-4.7", "grok-4.6"];
+				return response.end(
+					JSON.stringify({ data: ids.map((id) => ({ id })) }),
+				);
 			}
 			// xAI's API (a Grok plan) speaks the same Responses format.
 			const xai = url.startsWith("/xai/responses");

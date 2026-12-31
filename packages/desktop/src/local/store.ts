@@ -74,6 +74,8 @@ type Saved = {
 	folderAliases?: Record<string, string>;
 	/** A plan's own models (the ChatGPT plan's catalog); not secret. */
 	planModels?: Partial<Record<LocalProvider, LocalPlanModel[]>>;
+	/** When each of those lists was read (epoch ms). */
+	planModelsReadAt?: Partial<Record<LocalProvider, number>>;
 };
 
 const EMPTY: Saved = { version: 1, keys: {}, folders: [] };
@@ -162,6 +164,9 @@ export class LocalChatsStore {
 						}
 					: {}),
 				...(value.planModels ? { planModels: value.planModels } : {}),
+				...(value.planModelsReadAt
+					? { planModelsReadAt: value.planModelsReadAt }
+					: {}),
 			};
 		} catch {
 			return structuredClone(EMPTY);
@@ -267,9 +272,27 @@ export class LocalChatsStore {
 		} else {
 			delete this.saved.keys[provider];
 			delete this.plain.keys[provider];
-			if (this.saved.planModels) delete this.saved.planModels[provider];
+			this.dropPlanModels(provider);
 		}
 		this.write();
+	}
+
+	private dropPlanModels(provider: LocalProvider) {
+		if (this.saved.planModels) delete this.saved.planModels[provider];
+		if (this.saved.planModelsReadAt)
+			delete this.saved.planModelsReadAt[provider];
+	}
+
+	/** Another login took this provider's place: the old login's models are not its own. */
+	forgetPlanModels(provider: LocalProvider) {
+		this.dropPlanModels(provider);
+		this.write();
+	}
+
+	/** When the provider's list was last read (epoch ms); 0 when never. */
+	planModelsReadAt(provider: LocalProvider): number {
+		const at = this.saved.planModelsReadAt?.[provider];
+		return typeof at === "number" ? at : 0;
 	}
 
 	/** A plan's models, as last read from its catalog (shown in the picker). */
@@ -290,6 +313,10 @@ export class LocalChatsStore {
 					// The plan lists a Fast speed for it (the picker's Speed row).
 					...(model.fast === true ? { fast: true } : {}),
 				})),
+		};
+		this.saved.planModelsReadAt = {
+			...this.saved.planModelsReadAt,
+			[provider]: Date.now(),
 		};
 		this.write();
 	}
