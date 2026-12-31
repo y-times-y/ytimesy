@@ -20,6 +20,7 @@ import {
 	serverPeerMessageAccepted,
 	stageServerPeerMessage,
 } from "../adapters/server-peer-inbox";
+import { lastTurnWasStopped } from "../adapters/stopped-chat";
 import { enqueuePeerMessage } from "../jobs/queue";
 import { sendHarnessWorkspaceTask } from "./harness-workspace-session";
 import { stopTurnKeepingQueue } from "./queued-user-messages";
@@ -137,6 +138,15 @@ export async function deliverAgentPeerMessage(
 		throw new PeerMessagePendingError(
 			"Steering awaits the subagent's next model safe point.",
 		);
+	}
+	// Its lead was stopped after sending this: Stop could not drop what was still
+	// on its way, and it must not start the helper that was stopped with it.
+	if (
+		!message.fromUser &&
+		(await lastTurnWasStopped(message.userId, message.senderId))
+	) {
+		await removePendingServerPeerMessage(recipient.id, messageId);
+		return;
 	}
 	// A turn may finish just before its safe-point consumer reads the mailbox.
 	// Remove unconsumed staging before starting a follow-up, avoiding double injection.

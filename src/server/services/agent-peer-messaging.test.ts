@@ -23,6 +23,10 @@ const fake = vi.hoisted(() => ({
 	),
 	restore: vi.fn(async () => {}),
 	stopKeeping: vi.fn(),
+	stopped: vi.fn(async (_user: string, _chat: string) => false),
+}));
+vi.mock("../adapters/stopped-chat", () => ({
+	lastTurnWasStopped: fake.stopped,
 }));
 vi.mock("../adapters/queued-user-messages", () => ({
 	queueUserMessageWhileRunning: fake.queueRunning,
@@ -222,6 +226,26 @@ describe("queued steering delivery", () => {
 			expect.stringContaining(message.message),
 		);
 		expect(fake.send).not.toHaveBeenCalled();
+	});
+	// Production 2026-12-30: the lead's message was still on its way when the
+	// person pressed Stop, and started the stopped helper a minute later.
+	it("a message of a stopped lead no longer starts its helper", async () => {
+		session("b", "root", { agentRole: "writer", turnStatus: "idle" });
+		fake.stopped.mockResolvedValueOnce(true);
+		await deliverAgentPeerMessage(machines, message, "job");
+		expect(fake.stopped).toHaveBeenCalledWith(message.userId, message.senderId);
+		expect(fake.send).not.toHaveBeenCalled();
+	});
+	it("a message the person wrote to a helper starts it, whatever happened to its lead", async () => {
+		session("b", "root", { agentRole: "writer", turnStatus: "idle" });
+		fake.stopped.mockResolvedValue(true);
+		await deliverAgentPeerMessage(
+			machines,
+			{ ...message, fromUser: true },
+			"job",
+		);
+		expect(fake.send).toHaveBeenCalledOnce();
+		fake.stopped.mockResolvedValue(false);
 	});
 	it("stages a busy subagent's steering without restarting its turn", async () => {
 		session("b", "root", { agentRole: "writer", turnStatus: "running" });

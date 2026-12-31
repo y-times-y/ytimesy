@@ -26,6 +26,8 @@ export type LocalBackgroundWakeDeps = {
 	} | null;
 	/** Whether no turn runs in the chat (a running turn observes its own commands). */
 	readonly idle: (chatId: string) => boolean;
+	/** Whether the person stopped the chat's last turn: a notice waits for their next message. */
+	readonly stopped?: (chatId: string) => boolean;
 	/** One observation on this computer, claiming the notice of an exit nobody learnt of (`fresh`). */
 	readonly observe: (input: {
 		readonly chatId: string;
@@ -61,6 +63,7 @@ export function createLocalBackgroundWake(deps: LocalBackgroundWakeDeps) {
 		if (!deps.idle(chatId)) return;
 		const waiting = pending.get(chatId);
 		if (waiting) {
+			if (deps.stopped?.(chatId)) return;
 			if (taken(await deps.wake(waiting).catch(() => null)))
 				pending.delete(chatId);
 			return;
@@ -84,7 +87,10 @@ export function createLocalBackgroundWake(deps: LocalBackgroundWakeDeps) {
 			modelId: open.modelId,
 			clientTurnId: randomUUID(),
 		};
-		if (!taken(await deps.wake(request).catch(() => null)))
+		if (
+			deps.stopped?.(chatId) ||
+			!taken(await deps.wake(request).catch(() => null))
+		)
 			pending.set(chatId, request);
 	}
 

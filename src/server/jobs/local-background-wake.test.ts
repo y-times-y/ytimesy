@@ -23,6 +23,8 @@ function fixture(
 		open?: boolean;
 		exits?: ReturnType<typeof exit>[];
 		wake?: unknown;
+		stopped?: () => boolean;
+		close?: () => void;
 	} = {},
 ) {
 	const wake = vi.fn(
@@ -36,6 +38,8 @@ function fixture(
 				: { ids: [COMMAND], folder: "/code/app", modelId: ROUTE },
 		idle: () => options.idle ?? true,
 		observe,
+		...(options.stopped ? { stopped: options.stopped } : {}),
+		...(options.close ? { close: options.close } : {}),
 		wake,
 		intervalMs: 60_000,
 	});
@@ -47,6 +51,22 @@ describe("background commands of a chat on this computer", () => {
 	// A person's report (desktop beta.6): a command the agent left running in a
 	// chat on This computer ended, and nothing told the chat: the server's
 	// watcher holds no record of such a chat.
+	it("a chat the person stopped is not started by a command that ends; it hears of it after their next message", async () => {
+		let stopped = true;
+		const close = vi.fn();
+		const f = fixture({
+			exits: [exit(true)],
+			stopped: () => stopped,
+			close,
+		});
+		await f.watcher.tick();
+		await f.watcher.tick();
+		expect(close).toHaveBeenCalled();
+		expect(f.wake).not.toHaveBeenCalled();
+		stopped = false;
+		await f.watcher.tick();
+		expect(f.wake).toHaveBeenCalledTimes(1);
+	});
 	it("wakes the idle chat with the command's notice when it exits, on the chat's own model", async () => {
 		const f = fixture({ exits: [exit(true)] });
 		await f.watcher.tick();
