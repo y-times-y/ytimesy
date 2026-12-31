@@ -105,6 +105,8 @@ jobs:
           # The runner's Electron has no SUID sandbox helper and no GPU.
           ADEMARK_EXTRA_ARGS: "--no-sandbox --disable-gpu --disable-dev-shm-usage"
           VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
+          # Nobody sees xvfb: draw the windows as for a person, not hidden (1 frame a second).
+          YTIMESY_DEV_VIRTUAL_DISPLAY: "1"
           FILES: ${{ inputs.files }}
         run: |
           # FILES is a space-separated list of journey files or bare journey
