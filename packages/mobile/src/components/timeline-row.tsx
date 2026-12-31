@@ -1,7 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import {
-	ArrowUp,
 	ArrowUpRight,
 	Check,
 	ChevronDown,
@@ -18,7 +17,6 @@ import {
 	type LucideIcon,
 	Pencil,
 	Terminal,
-	Trash2,
 	Wrench,
 } from "lucide-react-native";
 import { memo, useMemo, useState } from "react";
@@ -31,12 +29,12 @@ import {
 	secretRequestOutcome,
 } from "#/domain/secret-request";
 import type {
-	MessageSender,
 	NoticeSessionItem,
 	SessionItem,
 	UserMessageItem,
 } from "#/domain/session-item";
 import { userQuestionReply } from "#/domain/user-question";
+import { MESSAGE_SENDERS } from "#/domain/waiting-message";
 import { chatWebUrl } from "@/lib/links";
 import { openSheet } from "@/lib/open-sheet";
 import { color, radius, space } from "@/lib/theme";
@@ -55,6 +53,7 @@ import { Counts } from "./diff";
 import { Markdown, openLink } from "./markdown";
 import { showMenu } from "./menu";
 import { Button, Card, ErrorNote, Icon, Press, Txt } from "./ui";
+import { waitingMenu } from "./waiting";
 
 export const TimelineRowView = memo(function TimelineRowView({
 	row,
@@ -248,15 +247,6 @@ function PushCardFor({
 	);
 }
 
-/** Who wrote a message the person did not. */
-const SENDERS: Partial<Record<MessageSender, string>> = {
-	"super-agent": "Super agent",
-	helper: "Helper",
-	lead: "Main",
-	wake: "ytimesy",
-	app: "ytimesy",
-};
-
 function UserMessage({
 	item,
 	chat,
@@ -264,47 +254,21 @@ function UserMessage({
 	item: UserMessageItem;
 	chat: ChatHandle;
 }) {
-	const sender = item.sentBy ? SENDERS[item.sentBy] : undefined;
-	const waiting = item.queued === true && item.released !== true;
+	const sender = item.sentBy ? MESSAGE_SENDERS[item.sentBy] : undefined;
+	// The others behind a turn wait on the message box, not here.
+	const waiting = item.queued === true && item.heldForSetup === true;
 	const menu = () =>
-		showMenu({
-			items: [
-				...(waiting
-					? [
-							{
-								title: "Send now",
-								icon: ArrowUp,
-								onPress: () => void chat.sendQueuedNow(item.id),
-							},
-						]
-					: []),
-				{
-					title: "Copy",
-					icon: Copy,
-					onPress: () => void Clipboard.setStringAsync(item.text),
-				},
-				// Its files would be lost on the way back to the composer.
-				...(waiting && !item.attachments?.length
-					? [
-							{
-								title: "Edit",
-								icon: Pencil,
-								onPress: () => void chat.editQueued(item.id, item.text),
-							},
-						]
-					: []),
-				...(waiting
-					? [
-							{
-								title: "Remove",
-								icon: Trash2,
-								danger: true,
-								onPress: () => void chat.removeQueued(item.id),
-							},
-						]
-					: []),
-			],
-		});
+		waiting
+			? waitingMenu(chat, item)
+			: showMenu({
+					items: [
+						{
+							title: "Copy",
+							icon: Copy,
+							onPress: () => void Clipboard.setStringAsync(item.text),
+						},
+					],
+				});
 	return (
 		<View style={[styles.user, sender ? styles.fromOther : null]}>
 			{sender ? (
@@ -341,7 +305,7 @@ function UserMessage({
 			</Press>
 			{waiting ? (
 				<Txt size="tiny" tone="muted">
-					{item.heldForSetup ? "Waits for project setup" : "Queued"}
+					Waits for project setup
 				</Txt>
 			) : null}
 		</View>

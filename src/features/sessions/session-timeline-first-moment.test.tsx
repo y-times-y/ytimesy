@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { childTaskEventQueueText } from "#/domain/child-task-activity";
 import { SessionItemId } from "#/domain/ids";
 import type { SessionItem } from "#/domain/session-item";
+import { QueuedTray } from "./queued-tray";
 import { SessionTimeline } from "./session-timeline";
 
 const sent = {
@@ -89,26 +90,6 @@ it("does not show progress when the turn is idle", () => {
 	expect(html).not.toContain("Working on it…");
 });
 
-it("shows a queued message as stopping until the stopped turn settles", () => {
-	const queued = {
-		kind: "userMessage",
-		id: SessionItemId("u2"),
-		text: "Then run the tests",
-		queued: true,
-	} as const;
-	const render = (stopping: boolean) =>
-		renderToStaticMarkup(
-			<SessionTimeline
-				items={[sent, queued]}
-				turnStatus="idle"
-				stopping={stopping}
-			/>,
-		);
-	expect(render(false)).toContain("Queued in this chat");
-	expect(render(true)).toContain("Stopping…");
-	expect(render(true)).not.toContain("Queued in this chat");
-});
-
 it("names the workspace while the server is still preparing it", () => {
 	const html = renderToStaticMarkup(
 		<SessionTimeline
@@ -153,7 +134,10 @@ it("never shows a Super agent's wake waiting behind its answer as a queued messa
 		queued: true,
 	} as const;
 	const html = renderToStaticMarkup(
-		<SessionTimeline items={[sent, wake]} turnStatus="running" />,
+		<>
+			<SessionTimeline items={[sent, wake]} turnStatus="running" />
+			<QueuedTray items={[sent, wake]} />
+		</>,
 	);
 	expect(html).not.toContain("Something changed");
 	expect(html).not.toContain("Queued in this chat");
