@@ -130,25 +130,28 @@ const reasoningLabels: Record<string, string> = {
 	max: "Max",
 };
 
-export function isGrok5Beta(modelId: string) {
+function isGrok5Beta(modelId: string) {
 	return modelId === "grok-5-beta" || modelId === "x-ai/grok-5-beta";
 }
 
 /**
- * Grok's effort levels (xAI's reasoning guide): grok-4.5 and later take
- * low, medium and high (the default; reasoning cannot be turned off), and
- * xhigh from grok-4.6. Older Grok models take no effort setting. Grok 5 Beta
- * takes low, medium (the default), high and max, with no xhigh.
+ * Grok's effort levels, model by model as xAI's reasoning guide lists them
+ * (docs.x.ai, read 2026-12-31): a level a model does not take is refused, so
+ * a model missing here gets no effort setting. Reasoning cannot be turned
+ * off on these; without a level, high is the default (medium on Grok 5 Beta).
  */
+const GROK_EFFORT_LEVELS: Readonly<Record<string, readonly string[]>> = {
+	"grok-5-beta": ["low", "medium", "high", "max"],
+	"grok-4.7": ["low", "medium", "high", "xhigh"],
+	"grok-4.6": ["low", "medium", "high", "xhigh"],
+	"grok-4.5": ["low", "medium", "high"],
+};
+
 function grokEffortLevels(modelId: string): readonly string[] | null {
-	if (isGrok5Beta(modelId)) return ["low", "medium", "high", "max"];
-	const match = /^(?:x-ai\/)?grok-(\d+)\.(\d+)/.exec(modelId);
-	if (!match) return null;
-	const version = Number(match[1]) * 100 + Number(match[2]);
-	if (version < 405) return null;
-	return version >= 406
-		? ["low", "medium", "high", "xhigh"]
-		: ["low", "medium", "high"];
+	const id = modelId.replace(/^x-ai\//, "").replace(/-latest$/, "");
+	return Object.hasOwn(GROK_EFFORT_LEVELS, id)
+		? (GROK_EFFORT_LEVELS[id] ?? null)
+		: null;
 }
 
 /** Claude's effort levels, for the API and for a Claude subscription route alike. */
