@@ -228,6 +228,63 @@ export function productionAnalyticsSettings(
 }
 
 /**
+ * The clean environment scripts/deploy-production-from-secret.ts gives the
+ * deploy: only these names, so a chat's own settings cannot win over
+ * production's. A name the deploy needs and this leaves out is simply missing.
+ */
+export function secretDeployEnvironment(
+	env: Readonly<Record<string, string | undefined>>,
+	overlay: string | null,
+): Record<string, string | undefined> {
+	return {
+		PATH: env.PATH,
+		HOME: env.HOME,
+		// The servers' own Node, for what they load (server-node.ts).
+		SERVER_NODE: env.SERVER_NODE,
+		CLOUDFLARE_API_TOKEN: env.CLOUDFLARE_DEPLOY_TOKEN,
+		// The migration check (scripts/db-migrate.ts) reads the certificate
+		// itself; --preflight-only never reaches it.
+		SUPABASE_CA_CERT: env.SUPABASE_CA_CERT,
+		YTIMESY_GO_LIVE: "1",
+		// Who uploads the Workers, and the one-time takeover of Workers made
+		// before the infra/alchemy stacks existed (docs/infrastructure-as-code.md).
+		...(env.YTIMESY_DEPLOY_ENGINE
+			? { YTIMESY_DEPLOY_ENGINE: env.YTIMESY_DEPLOY_ENGINE }
+			: {}),
+		...(env.YTIMESY_INFRA_ADOPT
+			? { YTIMESY_INFRA_ADOPT: env.YTIMESY_INFRA_ADOPT }
+			: {}),
+		// The EC2 workspace host settings (the tunnel token and the owner-trial
+		// switches): only these names, only when the project has them.
+		...Object.fromEntries(
+			PROJECT_FORWARDED_SETTINGS.flatMap((name) =>
+				env[name] ? [[name, env[name]]] : [],
+			),
+		),
+		// The workspace hosts' Cloudflare Tunnels (infra/alchemy/src/workspace-host-tunnels.ts): off unless "true".
+		...(env.YTIMESY_WORKSPACE_HOST_TUNNELS
+			? {
+					YTIMESY_WORKSPACE_HOST_TUNNELS: env.YTIMESY_WORKSPACE_HOST_TUNNELS,
+				}
+			: {}),
+		...(overlay ? { YTIMESY_PRODUCTION_OVERLAY: overlay } : {}),
+		// The AWS origin is published by the deploy itself, from the settings it
+		// computes for the web Worker (deploy-production.ts publishOrigin): off
+		// unless asked for ("env": settings only; "1": settings and release).
+		...(env.YTIMESY_ORIGIN_PUBLISH
+			? {
+					YTIMESY_ORIGIN_PUBLISH: env.YTIMESY_ORIGIN_PUBLISH,
+					...Object.fromEntries(
+						Object.entries(env).filter(([name]) =>
+							/^(AWS_[A-Z_]+|YTIMESY_ORIGIN_SET_[A-Z0-9_]+)$/.test(name),
+						),
+					),
+				}
+			: {}),
+	};
+}
+
+/**
  * What publishing the AWS origin runs with: the settings the deploy computed,
  * AWS access, and the public VITE_ values its own web build embeds. The origin
  * serves the site's visitors; built without VITE_POSTHOG_PROJECT_TOKEN it
@@ -241,6 +298,7 @@ export function originPublishEnvironment(
 		PATH: env.PATH,
 		HOME: env.HOME,
 		SUPABASE_CA_CERT: env.SUPABASE_CA_CERT,
+		SERVER_NODE: env.SERVER_NODE,
 		YTIMESY_ORIGIN_RUNTIME_JSON: JSON.stringify(runtime),
 		...Object.fromEntries(
 			Object.entries(env).filter(([name]) =>
