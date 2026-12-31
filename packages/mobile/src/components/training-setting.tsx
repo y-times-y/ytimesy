@@ -50,9 +50,12 @@ export function TrainingSetting() {
 				Privacy
 			</Txt>
 			<View style={styles.row}>
-				<Txt size="row" style={styles.grow}>
-					Help improve ytimesy
-				</Txt>
+				<View style={styles.grow}>
+					<Txt size="row">Help improve ytimesy</Txt>
+					<Txt size="small" tone="muted">
+						Cloud threads only
+					</Txt>
+				</View>
 				{on === null ? null : (
 					<Toggle
 						label="Help improve ytimesy"
@@ -68,6 +71,6 @@ export function TrainingSetting() {
 }
 
 const styles = StyleSheet.create({
-	row: { alignItems: "center", flexDirection: "row", minHeight: 48 },
+	row: { alignItems: "center", flexDirection: "row", minHeight: 56 },
 	grow: { flex: 1 },
 });

@@ -45,9 +45,14 @@ export default function AiPermissionSheet() {
 			{training === null ? null : (
 				<Card>
 					<View style={styles.row}>
-						<Txt size="row" style={styles.grow} tone="strong">
-							Help improve ytimesy
-						</Txt>
+						<View style={styles.grow}>
+							<Txt size="row" tone="strong">
+								Help improve ytimesy
+							</Txt>
+							<Txt size="label" tone="secondary">
+								Cloud threads only
+							</Txt>
+						</View>
 						{training === undefined ? null : (
 							<Toggle
 								label="Help improve ytimesy"
@@ -58,9 +63,8 @@ export default function AiPermissionSheet() {
 						)}
 					</View>
 					<Txt size="small" tone="muted">
-						Lets us learn from your messages, code and test results in cloud
-						threads. Never from threads on your computer or from what the AI
-						writes. Change it anytime in Settings.
+						Lets us learn from your messages, code and test results. Never from
+						what the AI writes. Change it anytime in Settings.
 					</Txt>
 					<Txt
 						accessibilityRole="link"
