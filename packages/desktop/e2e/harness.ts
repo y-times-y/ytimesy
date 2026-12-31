@@ -2094,14 +2094,42 @@ export class Desktop {
 				const look = () => this.c.eval<string>(`JSON.stringify({value: ${COMPOSER}?.value, focused: document.activeElement === ${COMPOSER}, active: document.activeElement?.outerHTML.slice(0,160), disabled: ${COMPOSER}?.disabled, readOnly: ${COMPOSER}?.readOnly, rows: [...document.querySelectorAll('button[aria-label="Send queued message"]')].length, log: (window.__keys||[]).slice(-12)})`, false).catch((e) => String(e));
 				await this.c.eval(`if(!window.__keys){window.__keys=[];const t0=performance.now();for(const k of ["keydown","input","submit","focusin","focusout"])addEventListener(k,(e)=>window.__keys.push([Math.round(performance.now()),k,e.key||"",e.target.tagName,e.defaultPrevented]),true);addEventListener("keydown",(e)=>{const x=e;setTimeout(()=>window.__keys.push([Math.round(performance.now()),"after",x.key,x.defaultPrevented]),0)},true);}`, false);
 				const before = await look();
+				await this.c.eval(`(()=>{const t0=performance.now();let last="",prev=t0;window.__trace=[];clearInterval(window.__sampler);window.__sampler=setInterval(()=>{const now=performance.now();if(now-prev>300)window.__trace.push([Math.round(prev-t0),"STALL",Math.round(now-prev)]);prev=now;const c=${COMPOSER};const state=JSON.stringify([c&&c.value,c&&c.getAttribute("aria-busy"),document.activeElement===c,document.querySelector('#session-harness-select')?.textContent?.trim(),[...document.querySelectorAll('[data-queued]')].map((e)=>e.innerText.replace(/\\s+/g," ")),[...document.querySelectorAll('[role=alert],[role=status]')].map((e)=>e.textContent.trim()).filter(Boolean).slice(0,8),!!document.querySelector('button[aria-label^="Stop"]')]);if(state!==last){last=state;window.__trace.push([Math.round(now-t0),state]);}if(now-t0>12000)clearInterval(window.__sampler);},50)})()`, false);
+				await this.c.send("Profiler.enable", {}).catch(() => undefined);
+				await this.c.send("Profiler.setSamplingInterval", { interval: 1000 }).catch(() => undefined);
+				await this.c.send("Profiler.start", {}).catch((e) => console.info("PROFILER", String(e)));
 				await enter();
 				const seen = await waitFor(
 					this.c,
 					`document.body.innerText.includes(${JSON.stringify(text)})`,
 					4000,
 				);
-				if (!seen || attempt > 0)
-					console.info(`LOSTENTER | ${text} | attempt ${attempt} | seen ${seen} | ${Date.now() - at} ms | before ${before} | after ${await look()}`);
+				const took = Date.now() - at;
+				const done = (await this.c.send("Profiler.stop", {}).catch(() => undefined)) as any;
+				if (took > 800 && done?.profile) {
+					const { nodes, samples, timeDeltas } = done.profile;
+					const byId = new Map<number, any>(nodes.map((n: any) => [n.id, n]));
+					const parent = new Map<number, number>();
+					for (const n of nodes) for (const c of n.children ?? []) parent.set(c, n.id);
+					const name = (n: any) => `${n.callFrame.functionName || "(anon)"}@${n.callFrame.url.split("/").pop()}:${n.callFrame.lineNumber + 1}:${n.callFrame.columnNumber + 1}`;
+					const self = new Map<string, number>();
+					const total = new Map<string, number>();
+					const stacks = new Map<string, number>();
+					samples.forEach((id: number, i: number) => {
+						const ms = (timeDeltas[i + 1] ?? 0) / 1000;
+						const leaf = name(byId.get(id));
+						self.set(leaf, (self.get(leaf) ?? 0) + ms);
+						const seenNames = new Set<string>();
+						const path: string[] = [];
+						for (let at: number | undefined = id; at !== undefined; at = parent.get(at)) { const n = name(byId.get(at)); path.push(n); if (!seenNames.has(n)) { seenNames.add(n); total.set(n, (total.get(n) ?? 0) + ms); } }
+						const key = path.slice(0, 14).join(" < ");
+						stacks.set(key, (stacks.get(key) ?? 0) + ms);
+					});
+					const top = (m: Map<string, number>, n: number) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${Math.round(v)}ms ${k}`);
+					console.info(`PROFILE | ${text} | ${took} ms\nPSELF ${top(self, 12).join("\nPSELF ")}\nPTOTAL ${top(total, 25).join("\nPTOTAL ")}\nPSTACK ${top(stacks, 5).join("\nPSTACK ")}`);
+				}
+				if (!seen || attempt > 0 || took > 800)
+					console.info(`LOSTENTER | ${text} | attempt ${attempt} | seen ${seen} | ${Date.now() - at} ms | before ${before} | after ${await look()} | trace ${await this.c.eval<string>("JSON.stringify(window.__trace||[])", false)}`);
 				if (seen) return;
 			} catch (error) {
 				console.info(`LOSTENTER | ${text} | attempt ${attempt} | threw ${String(error).slice(0, 200)}`);
