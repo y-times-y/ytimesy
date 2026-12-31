@@ -31,6 +31,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
+import { childTaskPublicItems } from "#/domain/child-task-activity";
 import { liveStepLabel, liveStepOf } from "#/domain/live-step";
 import { threadColor } from "#/domain/thread-color";
 import { startingTurnLabel } from "#/domain/turn-phase";
@@ -426,7 +427,7 @@ function Transcript({
 /** What the turn is doing, when no row already says so; then any failure. */
 function Footer({ state, since }: { state: ChatState; since: string | null }) {
 	const step = liveStepOf(state.items);
-	const last = state.items.findLast(
+	const last = childTaskPublicItems(state.items).findLast(
 		(item) =>
 			(item.kind !== "userMessage" || !item.queued) &&
 			!(item.kind === "reasoning" && item.step),

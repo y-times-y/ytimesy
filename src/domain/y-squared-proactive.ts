@@ -17,12 +17,23 @@ export const Y_SQUARED_SCHEDULE_TOOL = "schedule";
  */
 export const Y_SQUARED_QUIET_REPLY = "NOTHING_TO_REPORT";
 
+const quietLetters = (text: string) => text.replace(/[\s.`*_"']/g, "");
+const QUIET_LETTERS = quietLetters(Y_SQUARED_QUIET_REPLY);
+
 /** Whether a reply is the quiet marker (case, spacing, quotes and a closing full stop ignored). */
 export function isYSquaredQuietReply(text: string) {
-	return (
-		text.replace(/[\s.`*_"']/g, "").toUpperCase() ===
-		Y_SQUARED_QUIET_REPLY.replace(/_/g, "")
-	);
+	return quietLetters(text).toUpperCase() === QUIET_LETTERS;
+}
+
+/** Whether a reply still being written can become the quiet marker: "Nothing" can, "Nothing new" cannot. */
+export function mayBecomeYSquaredQuietReply(text: string) {
+	return QUIET_LETTERS.startsWith(quietLetters(text).toUpperCase());
+}
+
+/** Whether a finished reply is the marker cut off before its end ("NOTHING_TO"). Only capitals: "Nothing." is an answer. */
+export function isCutYSquaredQuietReply(text: string) {
+	const letters = quietLetters(text);
+	return letters !== "" && QUIET_LETTERS.startsWith(letters);
 }
 
 /** Most active schedules a project may hold. */

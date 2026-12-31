@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { applyApiProgress } from "./api-progress";
 import {
 	childTaskAnchorId,
 	childTaskEventQueueText,
@@ -12,7 +13,11 @@ import {
 	withoutWakeTurnStarts,
 } from "./child-task-activity";
 import { SessionItemId } from "./ids";
-import { type SessionItem, sessionItemsQueuedWithUser } from "./session-item";
+import {
+	type SessionItem,
+	sessionItemsQueuedWithUser,
+	showTurnWorking,
+} from "./session-item";
 import { settledTurnItems } from "./turn-end";
 
 it("hides internal wakeups and historical forwarded results without hiding ordinary chat", () => {
@@ -199,6 +204,112 @@ describe("a quiet wake reply never hides the answer to a person's message", () =
 				(item) => item.kind === "agentMessage",
 			),
 		).toBe(true);
+	});
+});
+
+// The owner's report: "NOTHING_TO..." showed in the Super agent's chat while a
+// quiet wake's reply was still being written.
+describe("a quiet reply never shows while it is written", () => {
+	const person: SessionItem = {
+		kind: "userMessage",
+		id: SessionItemId("p1"),
+		text: "Fix the parser",
+		sentBy: "person",
+	};
+	const answer: SessionItem = {
+		kind: "agentMessage",
+		id: SessionItemId("a1"),
+		text: "Started a thread for it.",
+	};
+	const wake: SessionItem = {
+		kind: "userMessage",
+		id: SessionItemId("w1"),
+		text: `${childTaskEventQueueText("y2:1")}\nSomething changed.`,
+	};
+	/** What the chat shows of the reply after each piece, on the stored items and on the copy a page holds. */
+	function shownWhileWritten(
+		before: readonly SessionItem[],
+		pieces: readonly string[],
+	) {
+		const held = childTaskPublicItems(before);
+		let written: readonly SessionItem[] = [];
+		const shown: (string | null)[] = [];
+		const look = () => {
+			const [stored, page] = [before, held].map((start) => {
+				const reply = childTaskPublicItems([...start, ...written]).at(-1);
+				return reply?.kind === "agentMessage" && reply.id !== answer.id
+					? reply.text
+					: null;
+			});
+			expect(page).toBe(stored);
+			shown.push(stored ?? null);
+		};
+		for (const text of pieces) {
+			written = applyApiProgress(written, "turn", {
+				type: "text-delta",
+				id: "reply",
+				text,
+			});
+			look();
+		}
+		written = applyApiProgress(written, "turn", { type: "finish" });
+		look();
+		return shown;
+	}
+
+	it("hides the marker streamed in pieces, also after a person's earlier turn", () => {
+		const pieces = ["NO", "THING", "_TO", "_", "REPORT"];
+		expect(shownWhileWritten([wake], pieces)).toEqual(Array(6).fill(null));
+		expect(shownWhileWritten([person, answer, wake], pieces)).toEqual(
+			Array(6).fill(null),
+		);
+	});
+
+	it("hides a marker cut off before its end", () => {
+		expect(
+			shownWhileWritten([person, answer, wake], ["NOTHING", "_TO"]),
+		).toEqual([null, null, null]);
+	});
+
+	it("shows a normal reply that starts with Nothing in full", () => {
+		expect(
+			shownWhileWritten(
+				[person, answer, wake],
+				["Nothing", " to report", " on the parser, but the tests fail."],
+			).slice(-2),
+		).toEqual(
+			Array(2).fill("Nothing to report on the parser, but the tests fail."),
+		);
+		expect(
+			shownWhileWritten([person, answer, wake], ["Nothing", "."]).at(-1),
+		).toBe("Nothing.");
+	});
+
+	it("keeps the working line while the marker is held back", () => {
+		const partial = applyApiProgress([], "turn", {
+			type: "text-delta",
+			id: "reply",
+			text: "NOTHING_TO",
+		});
+		expect(
+			showTurnWorking(childTaskPublicItems([wake, ...partial]), "running"),
+		).toBe(true);
+	});
+
+	it("holds back nothing of an answer to the person", () => {
+		expect(shownWhileWritten([person], ["NOTHING", " changed"])).toEqual([
+			"NOTHING",
+			"NOTHING changed",
+			"NOTHING changed",
+		]);
+	});
+
+	it("holds back the start of the marker when one row is read without its turn, and shows it once finished", () => {
+		expect(shownWhileWritten([], ["NOTHING", "_TO"])).toEqual([
+			null,
+			null,
+			"NOTHING_TO",
+		]);
 	});
 });
 

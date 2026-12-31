@@ -1,3 +1,4 @@
+import { childTaskPublicItems } from "#/domain/child-task-activity";
 import {
 	type FileChangeEntry,
 	liveActivityStatus,
@@ -58,7 +59,7 @@ export function timelineRows(items: readonly SessionItem[]): TimelineRow[] {
 			rows.push({ kind: "work", id: `work-${run[0].id}`, items: run });
 		run = [];
 	};
-	for (const item of items) {
+	for (const item of childTaskPublicItems(items)) {
 		if (isSilent(item) || isWaiting(item)) continue;
 		if (isStep(item)) run.push(item);
 		else {
