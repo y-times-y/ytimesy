@@ -89,7 +89,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 it("pays the larger rate before a running machine grows, and settles what it ran at the old one", async () => {
-	await growAdmittedVm(vm, large, resize);
+	await growAdmittedVm(vm, async () => large, resize);
 	expect(events.map((event) => event.split(" ")[0])).toEqual([
 		"hold",
 		"cap",
@@ -107,14 +107,16 @@ it("pays the larger rate before a running machine grows, and settles what it ran
 });
 
 it("the grown machine's next operation is admitted, not refused for its new size", async () => {
-	await growAdmittedVm(vm, large, resize);
+	await growAdmittedVm(vm, async () => large, resize);
 	await expect(admitVmResume(vm, data, 60)).resolves.toBeDefined();
 });
 
 it("a usage limit leaves the machine and its hold as they were", async () => {
 	mocks.reserve.mockRejectedValue(new Error("limit"));
 	const before = { ...row };
-	await expect(growAdmittedVm(vm, large, resize)).rejects.toThrow("limit");
+	await expect(growAdmittedVm(vm, async () => large, resize)).rejects.toThrow(
+		"limit",
+	);
 	expect(events).toEqual([]);
 	expect(row).toEqual(before);
 });
@@ -124,9 +126,13 @@ it("a refused resize puts the hold back to the size the machine kept", async () 
 		message: "no",
 	} as never);
 	await expect(
-		growAdmittedVm(vm, large, async () => {
-			throw refused;
-		}),
+		growAdmittedVm(
+			vm,
+			async () => large,
+			async () => {
+				throw refused;
+			},
+		),
 	).rejects.toBe(refused);
 	expect(row.hourly_micro_usd).toBe(String(computeHourlyMicroUsd(medium)));
 	await expect(admitVmResume(vm, data, 60)).resolves.toBeDefined();
@@ -134,7 +140,7 @@ it("a refused resize puts the hold back to the size the machine kept", async () 
 
 it("a paused machine's hold is at the new rate before it grows, and its next resume is admitted", async () => {
 	data = { ...data, state: "paused", totalRunSeconds: 1100 } as VmData;
-	await growAdmittedVm(vm, large, resize);
+	await growAdmittedVm(vm, async () => large, resize);
 	expect(events.map((event) => event.split(" ")[0])).toEqual([
 		"hold",
 		"cap",
@@ -146,9 +152,13 @@ it("a paused machine's hold is at the new rate before it grows, and its next res
 
 it("a growth without an answer never locks the thread out: paid at the higher rate while it may still land, then at the real one", async () => {
 	await expect(
-		growAdmittedVm(vm, large, async () => {
-			throw new Error("socket hang up");
-		}),
+		growAdmittedVm(
+			vm,
+			async () => large,
+			async () => {
+				throw new Error("socket hang up");
+			},
+		),
 	).rejects.toThrow("socket hang up");
 	const at = (rate: typeof large) => String(computeHourlyMicroUsd(rate));
 	// It needs more runtime at once: still the larger rate.
@@ -164,4 +174,20 @@ it("a machine larger than what is paid for, not grown here, is still refused", a
 	await expect(admitVmResume(vm, data, 60)).rejects.toThrow(
 		"resources changed",
 	);
+});
+
+it("decides from the machine as it is under the lease, so a growth that came first is never undone", async () => {
+	const seen: unknown[] = [];
+	// Another agent's growth landed while this one waited for the lease.
+	data = { ...data, resources: large } as VmData;
+	await growAdmittedVm(
+		vm,
+		async (latest) => {
+			seen.push(latest.resources);
+			return null;
+		},
+		resize,
+	);
+	expect(seen).toEqual([large]);
+	expect(events).toEqual([]);
 });

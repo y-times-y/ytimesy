@@ -263,7 +263,11 @@ const grow = (size: "small" | "medium" | "large") =>
 		"owner",
 	);
 it("grows a thread's running machine in place, and never makes another", async () => {
-	expect(await grow("large")).toEqual({ kind: "grown", memoryGiB: 16 });
+	expect(await grow("large")).toEqual({
+		kind: "grown",
+		fromGiB: 4,
+		memoryGiB: 16,
+	});
 	expect(provider.resize).toHaveBeenCalledWith({
 		cpu: 4,
 		memory: 16384,
@@ -274,7 +278,11 @@ it("grows a thread's running machine in place, and never makes another", async (
 });
 it("grows a paused machine's CPU and memory without waking it; its disk only grows while it runs", async () => {
 	provider.state = "paused";
-	expect(await grow("medium")).toEqual({ kind: "grown", memoryGiB: 8 });
+	expect(await grow("medium")).toEqual({
+		kind: "grown",
+		fromGiB: 4,
+		memoryGiB: 8,
+	});
 	expect(provider.resize).toHaveBeenCalledWith({ cpu: 4, memory: 8192 });
 });
 it("leaves a machine that is larger or already right alone, and says which", async () => {

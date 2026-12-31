@@ -463,7 +463,7 @@ describe("ySquaredTools write tools", () => {
 		const order: string[] = [];
 		const changeMachine = vi.fn(async () => {
 			order.push("grow");
-			return { kind: "grown" as const, memoryGiB: 16 };
+			return { kind: "grown" as const, fromGiB: 8, memoryGiB: 16 };
 		});
 		const { f, tools } = machineTools(changeMachine);
 		f.send.mockImplementationOnce(async () => {

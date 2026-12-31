@@ -2,6 +2,7 @@ import { jsonSchema, type ModelMessage, type ToolSet, tool } from "ai";
 import { isUserRequestMessage } from "#/domain/api-conversation";
 import type { MachineChange } from "#/domain/machine-size";
 import { attachedMemory, withRecalled } from "#/domain/memory-repo";
+import type { OwnMachineAnswer } from "#/domain/own-machine";
 import {
 	type PeerInboxRow,
 	planPeerInjection,
@@ -420,6 +421,8 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		wakes: ({ input }) => call<string>("wakes", { input }),
 		// The edge decides when it settles the turn (settleHelperReport).
 		parkWaitingHelper: async () => false,
+		ownMachine: ({ request }) =>
+			call<OwnMachineAnswer>("ownMachine", { request }),
 		ownModel: ({ request, running }) =>
 			call<OwnModelAnswer>("ownModel", { request, running }),
 		peerThreadRead: ({ id }) =>

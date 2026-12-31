@@ -292,6 +292,40 @@ it.each([
 	},
 );
 
+it("tells the agent its machine's size after the instructions, and again only when it changed", async () => {
+	const fixture = await fixtureRepository();
+	try {
+		const task: ModelMessage = { role: "user", content: "Fix the API" };
+		const turn = (line: string, history: ModelMessage[]) =>
+			automaticRepositoryContext({
+				tools: {},
+				workspace: async () => fixture.workspace,
+				machineLine: async () => line,
+				signal: new AbortController().signal,
+				onEvent: async () => {},
+				instructionMessages: { turnStart: true },
+			}).prepare(history);
+		const first = await turn("Your machine: 8 GB", [task]);
+		expect(text(first[0])).toMatch(/^# Repository instructions/);
+		expect(first.slice(1)).toEqual([
+			{ role: "user", content: "Your machine: 8 GB" },
+			task,
+		]);
+		const later: ModelMessage[] = [
+			...first,
+			{ role: "assistant", content: "Done." },
+			{ role: "user", content: "Now test it" },
+		];
+		expect(await turn("Your machine: 8 GB", later)).toEqual(later);
+		expect(await turn("Your machine: 16 GB", later)).toEqual([
+			...later,
+			{ role: "user", content: "Your machine: 16 GB" },
+		]);
+	} finally {
+		await fixture.cleanup();
+	}
+});
+
 it("a first request sent before its workspace was ready gets the instructions at the next step", async () => {
 	const fixture = await fixtureRepository();
 	try {

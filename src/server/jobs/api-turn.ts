@@ -118,6 +118,12 @@ import {
 	cleanNextSuggestion,
 	nextSuggestionAllowed,
 } from "#/domain/next-suggestion";
+import {
+	CHANGE_MACHINE_TOOL,
+	machineFactsLine,
+	machineInUse,
+	worksOnParentMachine,
+} from "#/domain/own-machine";
 import { CHANGE_MODEL_TOOL } from "#/domain/own-model";
 import { PAID_MODEL_ASKING_TOOLS } from "#/domain/paid-model-tools";
 import { posixShellCommand, posixShellQuoted } from "#/domain/posix-command";
@@ -309,6 +315,7 @@ import {
 	cancellableMachines,
 	untilAborted,
 } from "../services/machine-call-signal";
+import { readMachineFacts } from "../services/machine-facts";
 import { type MachineGitStep, machineGitStep } from "../services/machine-git";
 import {
 	recoveringMachines,
@@ -335,6 +342,7 @@ import {
 	type NextSuggestionPrefix,
 } from "../services/next-message-suggestion";
 import { openCustomizeTools } from "../services/open-customize-tool";
+import { changeMachineTools } from "../services/own-machine-tool";
 import { changeModelTools } from "../services/own-model-tool";
 import { planTool } from "../services/plan-tool";
 import { pluginSkillTools } from "../services/plugin-skill-tools";
@@ -2164,7 +2172,30 @@ async function runApiTurnAttempt(
 		// A helper only where something would wake it: not a computer's helper whose chat the server keeps.
 		const wakeableHelper =
 			!evaluation && helperMayWake(owner) && (ports.wakesHelpers?.() ?? true);
+		// A computer's memory is not ours to change; one-off measurements keep the machine they were given.
+		const changesOwnMachine =
+			!noWorkspace &&
+			!evaluation &&
+			!sideConversation &&
+			!ports.contentStaysHere &&
+			turn.executor !== "device";
+		const machineLine = async (
+			ready: Pick<AgentToolWorkspace, "machines" | "vm">,
+		) => {
+			const facts = await readMachineFacts(ready);
+			return facts
+				? machineFactsLine(
+						facts,
+						!owner.parentSessionId
+							? "leads"
+							: worksOnParentMachine(owner)
+								? "shared"
+								: "alone",
+					)
+				: null;
+		};
 		const repositoryContext = automaticRepositoryContext({
+			...(changesOwnMachine ? { machineLine } : {}),
 			tools: originalTools,
 			workspace: checkout,
 			signal: abort.signal,
@@ -2598,6 +2629,22 @@ async function runApiTurnAttempt(
 							commandTools: originalTools,
 						})
 					: {},
+			ownMachine: changesOwnMachine
+				? changeMachineTools({
+						leads: AGENT_TOOL in delegation,
+						look: async () => {
+							const facts = await readMachineFacts(await workspace());
+							return facts ? machineInUse(facts) : null;
+						},
+						answer: (request) =>
+							ports.ownMachine({
+								userId: owner.userId,
+								sessionId: owner.id,
+								request,
+								machines,
+							}),
+					})
+				: {},
 			ownModel: changesOwnModel
 				? changeModelTools({
 						helper: !!owner.parentSessionId,
@@ -3678,6 +3725,7 @@ async function runApiTurnAttempt(
 						sessionId: owner.id,
 						turnId: turn.id,
 						pullRequestNote: pullRequestNote(items) ?? undefined,
+						...(changesOwnMachine ? { machineLine } : {}),
 						modelId: route.modelId,
 						...(suggestionWanted ? { promptSuggestions: true } : {}),
 						// The effort chosen in the picker (Claude Code's `effort`).
@@ -5226,6 +5274,8 @@ function turnTools(input: {
 	describeSecret: ToolSet;
 	/** wake_me, for a person's root chat's own agent and its helpers. */
 	wakes: ToolSet;
+	/** change_machine, on a cloud machine. */
+	ownMachine: ToolSet;
 	/** change_model, where the agent can also list the models. */
 	ownModel: ToolSet;
 	/** move_to_cloud, in a root chat on a computer. */
@@ -5271,6 +5321,7 @@ function turnTools(input: {
 					...input.saveSecret,
 					...input.describeSecret,
 					...input.wakes,
+					...input.ownMachine,
 					...input.ownModel,
 					...input.moveToCloud,
 				},
@@ -5304,6 +5355,7 @@ function inLeanToolOrder(
 		AGENT_SEND_TOOL,
 		SUBAGENT_MODELS_TOOL,
 		CHANGE_MODEL_TOOL,
+		CHANGE_MACHINE_TOOL,
 		...groups.webSearch,
 		REQUEST_PROJECT_SECRET_TOOL,
 		ASK_USER_TOOL,

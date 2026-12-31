@@ -640,6 +640,8 @@ function harnessToolActivity(
 			return { verb: "Asked you to choose" };
 		case "change_model":
 			return { verb: "Changed its model", target: text("model") };
+		case "change_machine":
+			return { verb: "Asked for more memory", target: text("size") };
 		case "agent_models":
 			return { verb: "Looked up models" };
 		case "request_project_secret": {

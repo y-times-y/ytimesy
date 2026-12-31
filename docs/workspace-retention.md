@@ -31,6 +31,13 @@ and memory without a reboot; a paused one has them at its next start. The usage
 hold at the new rate is bought first (`growAdmittedVm`). It never shrinks, and
 an overflow machine keeps its size; the tool's answer says which happened.
 
+Every agent on a cloud machine can do the same itself with `change_machine`
+(`own-machine.ts`), up to 16 GB: its thread's machine, or for a lead a
+subagent's. Readers and writers in a worktree share the lead's machine, so
+whoever asks grows that one; a writer on a fork has its own. What an agent
+grows is not saved as the thread's size: `machine_size` stays what a person or
+the Super agent chose.
+
 ## Proposal 2026-11-29: per-user limits (`src/domain/platform-limits.ts`, one file)
 
 Default disk 16 GiB (new machines only: a copy cannot shrink, so existing

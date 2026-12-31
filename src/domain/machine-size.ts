@@ -69,7 +69,12 @@ export type MachineChange =
 	/** No machine yet: its first one is made at this size. */
 	| { readonly kind: "first-start" }
 	/** It has the size now, files and processes kept. */
-	| { readonly kind: "grown" | "same"; readonly memoryGiB: number }
+	| {
+			readonly kind: "grown";
+			readonly fromGiB: number;
+			readonly memoryGiB: number;
+	  }
+	| { readonly kind: "same"; readonly memoryGiB: number }
 	/** A machine only grows: it keeps what it has. */
 	| { readonly kind: "cannot-shrink"; readonly memoryGiB: number }
 	/** An overflow machine keeps the size it was made with. */
