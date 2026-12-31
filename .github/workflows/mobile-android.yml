@@ -1,7 +1,8 @@
 name: Mobile (Android journeys)
 # A release build of the phone app on an emulator, driven like a person drives
 # it, against the made-up server in packages/mobile/mock-server. Only when the
-# app itself changes. No secrets: the build is signed with the public debug key.
+# app itself changes. The build is signed with the public debug key; only the
+# separate "sign" job, for a real phone's build, holds the permanent key.
 on:
   pull_request:
     paths:
@@ -66,11 +67,51 @@ jobs:
           if [ "$ABI" = x86_64 ]; then
             sed -i 's/<application /<application android:usesCleartextTraffic="true" /' android/app/src/main/AndroidManifest.xml
           fi
+          # A phone takes an update only when this number does not go down.
+          if [ "$ABI" = arm64-v8a ]; then
+            sed -i "s/versionCode 1$/versionCode $GITHUB_RUN_NUMBER/" android/app/build.gradle
+            grep -q "versionCode $GITHUB_RUN_NUMBER$" android/app/build.gradle
+          fi
           cd android && ./gradlew assembleRelease -PreactNativeArchitectures="$ABI" --console=plain
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.phone && 'android-phone' || 'android-app' }}
+          name: ${{ inputs.phone && 'android-phone-unsigned' || 'android-app' }}
           path: packages/mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+  # Apart from the build, so no dependency's build script runs beside the key.
+  sign:
+    needs: app
+    if: ${{ inputs.phone }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-phone-unsigned
+      - name: Sign with the permanent key
+        env:
+          SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+          # The certificate every installed app carries. An app signed with
+          # another one could not update them.
+          CERTIFICATE: 45a0587cd65d90df14fc72ed1427aa06f9fca25132cbbe5fd77e2b1082e7cced
+        run: |
+          set -euo pipefail
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          key="$RUNNER_TEMP/signing.p12"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf %s "$SIGNING_KEY" | base64 -d > "$key")
+          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias ytimesy \
+            --ks-pass env:SIGNING_PASSWORD --out ytimesy-android.apk app-release.apk
+          "$tools/zipalign" -c -P 16 4 ytimesy-android.apk
+          "$tools/apksigner" verify --print-certs ytimesy-android.apk | tee certs.txt
+          test "$(grep -c 'certificate SHA-256' certs.txt)" = 1
+          grep -q "SHA-256 digest: $CERTIFICATE" certs.txt
+          "$tools/aapt2" dump badging ytimesy-android.apk | head -1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-phone
+          path: ytimesy-android.apk
           if-no-files-found: error
   journeys:
     needs: app
