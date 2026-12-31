@@ -30,7 +30,7 @@ Log signatures to search in the Cloudflare edge/web logs and the box journal:
 
 ## Where to see the daily count
 
-- Email: the **daily digest** goes to the owner address (`YTIMESY_ALERT_EMAIL`, default het@ytimesy.com) at 07:00 UTC, about the previous UTC day: total, user-visible, recovered, counts by kind/cause, the six days before, and canary runs/failures. Pure logic: `src/domain/interruption-report.ts`.
+- Email: the **daily digest** goes to the owner address (`YTIMESY_ALERT_EMAIL`, default het@ytimesy.com) at 07:00 UTC, about the previous UTC day, for real people: total, user-visible, recovered, per person (hashed), counts by kind/cause, the six days before, and canary runs/failures. Our own test accounts (the test account, load users, the canary) are one line at the end and count nowhere else, nor in the machine failure rate. Pure logic: `src/domain/interruption-report.ts`.
 - SQL: `select date_trunc('day', at) d, kind, cause, count(*), count(*) filter (where user_visible) from interruption_event group by 1,2,3 order by 1 desc;`
 - Alert: any user-visible interruption emails the owner (kind `interruption`, key = UTC hour), so at most one email per hour.
 
