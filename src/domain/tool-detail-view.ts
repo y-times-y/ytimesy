@@ -1,4 +1,5 @@
 import { leanToolRole } from "./harness-model-profile";
+import { CHANGE_MACHINE_TOOL, machineChangeDetail } from "./machine-change-row";
 import {
 	type McpCallName,
 	type McpResult,
@@ -47,6 +48,8 @@ export type ToolDetailView =
 			input?: string;
 			result: McpResult | null;
 	  }
+	/** A call in words, and its result as plain lines. */
+	| { kind: "call"; call: string; lines: string[] }
 	| { kind: "fields"; input?: string; output?: string };
 
 function json(text: string | undefined): Record<string, unknown> | null {
@@ -186,6 +189,8 @@ export function toolDetailView(item: DynamicToolCallItem): ToolDetailView {
 			input: mcpCallArguments(item),
 			result: mcpResult(item.output),
 		};
+	if (item.tool === CHANGE_MACHINE_TOOL)
+		return { kind: "call", ...machineChangeDetail(item) };
 	const input = json(item.input) ?? {};
 	const text = (...keys: string[]) => {
 		for (const key of keys) {

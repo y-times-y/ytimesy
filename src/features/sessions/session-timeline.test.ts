@@ -59,6 +59,35 @@ function renderTimeline(
 	);
 }
 
+it("shows an agent's machine change as a tool row with its own icon, opened in plain lines", () => {
+	const html = renderToString(
+		createElement(
+			RenderFoldedBodies.Provider,
+			{ value: true },
+			createElement(SessionTimeline, {
+				items: [
+					{
+						kind: "dynamicToolCall",
+						id: SessionItemId("m"),
+						tool: "change_machine",
+						input: '{"size":"large"}',
+						output:
+							'{"changed":true,"fromGiB":8,"toGiB":16,"next":"Run again what was killed."}',
+						status: "completed",
+					},
+				],
+				turnStatus: "completed",
+			}),
+		),
+	);
+	expect(html).toContain('data-kind="dynamicToolCall"');
+	expect(html).toContain("lucide-memory-stick");
+	expect(html).toContain("Upgraded its machine");
+	expect(html).toContain("8 GB → 16 GB");
+	expect(html).toContain("change_machine, size: large");
+	expect(html).not.toContain("fromGiB");
+});
+
 describe("a continued chat's first item", () => {
 	it("renders the handoff summary card before the first message", () => {
 		const html = renderTimeline(

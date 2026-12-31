@@ -11,6 +11,12 @@ describe("timeline", () => {
 		const rows = timelineRows(items({ kind: "userMessage", id: "u", text: "go" }, command("c1"), edit("f1", "a.ts"), { kind: "agentMessage", id: "a", text: "ok" }, command("c2")));
 		expect(rows.map((row) => row.id)).toEqual(["u", "work-c1", "a", "work-c2"]);
 	});
+	it("keeps a grown machine in view between the steps around it, in words", () => {
+		const grown = { kind: "dynamicToolCall", id: "m", tool: "change_machine", status: "completed", input: '{"size":"large"}', output: '{"changed":true,"fromGiB":8,"toGiB":16}' };
+		const rows = timelineRows(items(command("c1"), command("c2"), grown, command("c3")));
+		expect(rows.map((row) => row.id)).toEqual(["work-c1", "work-m", "work-c3"]);
+		expect(stepLabel(items(grown)[0] as SessionItem).title).toBe("Upgraded its machine 8 GB → 16 GB");
+	});
 	it("says nothing for an empty reply, and does not split steps around it", () => {
 		expect(timelineRows(items(command("c1"), { kind: "agentMessage", id: "a", text: " " }, command("c2")))).toHaveLength(1);
 	});
