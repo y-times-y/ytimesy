@@ -9,6 +9,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, inject, test } from "vitest";
+import { claudeCodeTooOld } from "../../../../src/domain/cli-model-requirements";
 import {
 	inApp,
 	openSettings,
@@ -29,13 +30,22 @@ const context = inject("e2e");
 
 const OLD = "2.1.300";
 const NEW = "2.1.358";
+/** A version the built-in list is content with, and what the site then asks for. */
+const CONTENT = "2.1.358";
+const RAISED = "2.1.390";
+const NEWEST = "2.1.400";
+let newest = NEW;
 let registry: Server;
 let registryUrl = "";
 beforeAll(async () => {
-	registry = createServer((_request, response) => {
+	registry = createServer((request, response) => {
 		response.setHeader("content-type", "application/json");
 		response.end(
-			JSON.stringify({ name: "@anthropic-ai/claude-code", version: NEW }),
+			JSON.stringify(
+				request.url === "/api/version"
+					? { build: "later", claudeCodeNeeds: { "claude-next-1": RAISED } }
+					: { name: "@anthropic-ai/claude-code", version: newest },
+			),
 		);
 	});
 	await new Promise<void>((done) => registry.listen(0, "127.0.0.1", done));
@@ -48,14 +58,14 @@ const read = (dir: string, name: string) =>
 	existsSync(file(dir, name)) ? readFileSync(file(dir, name), "utf8") : "";
 
 /** The old CLI in the journey's home, and what the app is told about it. */
-function oldClaude(dir: string) {
+function oldClaude(dir: string, version = OLD, updatesTo = NEW) {
 	const real = join(dir, "home/.local/share/claude/versions", OLD);
 	const link = join(dir, "home/.local/bin/claude");
 	if (!existsSync(link)) {
 		mkdirSync(join(real, ".."), { recursive: true });
 		mkdirSync(join(link, ".."), { recursive: true });
 		mkdirSync(join(dir, "cli"), { recursive: true });
-		writeFileSync(file(dir, "version"), OLD);
+		writeFileSync(file(dir, "version"), version);
 		const at = JSON.stringify(join(dir, "cli"));
 		writeFileSync(
 			real,
@@ -66,7 +76,7 @@ case "$1" in
   update)
     echo "update" >> "$D/updates"
     if [ -e "$D/refuse" ]; then echo "EACCES: permission denied" >&2; exit 1; fi
-    printf '${NEW}' > "$D/version"; exit 0;;
+    printf '${updatesTo}' > "$D/version"; exit 0;;
 esac
 echo "$(cat "$D/version")" >> "$D/runs"
 exec ${JSON.stringify(join(dir, "bin", "claude"))} "$@"
@@ -172,6 +182,42 @@ test("an update waits for a running Claude turn; one that fails leaves the old v
 				writeFileSync(file(dir, "refuse"), "");
 				writeFileSync(file(dir, "version"), NEW);
 				return env;
+			},
+		},
+	));
+
+test("a model the website lists later makes a Claude Code update that this app's own list was content with", () =>
+	journey(
+		context,
+		"claude-need-raised",
+		async (app) => {
+			// Without the raised need there is nothing to update for.
+			expect(claudeCodeTooOld(CONTENT)).toBe(false);
+			// The real site serves the list in the shape the app reads.
+			const served = (await (
+				await fetch(`${context.origin}/api/version`)
+			).json()) as { claudeCodeNeeds: Record<string, string> };
+			expect(served.claudeCodeNeeds["claude-opus-5-6"]).toBe("2.1.354");
+
+			await app.addProjectFromFolder();
+			await until("the update", async () =>
+				read(app.dir, "version").startsWith(NEWEST),
+			);
+			const text = "Which version answers now?";
+			const { chatId } = await app.startChat(text, { source: "claude-code" });
+			await app.waitForReply(chatId, text);
+			expect(lastRun(app.dir)).toBe(NEWEST);
+			expect(read(app.dir, "updates").trim()).toBe("update");
+		},
+		{
+			repos: ["shop-app"],
+			claudeCode: true,
+			env: (dir) => {
+				newest = NEWEST;
+				return {
+					...oldClaude(dir, CONTENT, NEWEST),
+					YTIMESY_DEV_CLAUDE_NEEDS_ORIGIN: registryUrl,
+				};
 			},
 		},
 	));

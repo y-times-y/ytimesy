@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
 	claudeAutoUpdateFirstCheck,
 	devAddFolder,
+	devClaudeNeedsOrigin,
 	devCliRegistry,
 	devComputerAnswers,
 	devFakeUpdate,
@@ -232,6 +233,17 @@ it("reads the CLI registry from this computer only, and never in an installed ap
 				env: { YTIMESY_DEV_CLI_REGISTRY: hostile },
 			}),
 		).toBeUndefined();
+});
+
+it("the served list of model needs comes from another place only in development, on this computer", () => {
+	const at = (packaged: boolean, value: string) =>
+		devClaudeNeedsOrigin({
+			packaged,
+			env: { YTIMESY_DEV_CLAUDE_NEEDS_ORIGIN: value },
+		});
+	expect(at(false, "http://127.0.0.1:4555/")).toBe("http://127.0.0.1:4555");
+	expect(at(true, "http://127.0.0.1:4555/")).toBeUndefined();
+	expect(at(false, "https://evil.example")).toBeUndefined();
 });
 
 it("an unpackaged run leaves the developer's own Claude Code alone unless asked", () => {

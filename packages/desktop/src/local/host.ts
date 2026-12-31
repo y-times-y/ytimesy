@@ -93,6 +93,7 @@ import {
 	devAddFolder,
 	devAutoConfirm,
 	devAutoRecoveryFile,
+	devClaudeNeedsOrigin,
 	devCliRegistry,
 	devCodexBackend,
 	devCrashRunnerFile,
@@ -141,6 +142,7 @@ import {
 	updatesTurnedOff,
 	WAITING_CHECK_MS,
 } from "./cli-tools/auto-update.ts";
+import { createClaudeNeeds } from "./cli-tools/claude-needs.ts";
 import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
 import { createLatest } from "./cli-tools/latest.ts";
 import { createCliTools } from "./cli-tools/manager.ts";
@@ -2150,7 +2152,13 @@ export async function startLocalChats(input: {
 		manager: cliTools,
 		setAutoUpdate: (on) => autoUpdate?.set(on),
 	});
+	const claudeNeeds = createClaudeNeeds({
+		origin:
+			devClaudeNeedsOrigin({ packaged: app.isPackaged, env }) ??
+			input.appOrigin,
+	});
 	autoUpdate = createAutoUpdate({
+		needs: claudeNeeds.read,
 		file: path.join(input.userData, "cli-auto-update.json"),
 		claude: async () =>
 			(await cliTools.status()).tools.find((tool) => tool.id === "claude"),

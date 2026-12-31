@@ -15,7 +15,10 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { claudeCodeTooOld } from "../../../../../src/domain/cli-model-requirements.ts";
+import {
+	type ClaudeCodeNeeds,
+	claudeCodeTooOld,
+} from "../../../../../src/domain/cli-model-requirements.ts";
 import {
 	type CliAutoUpdateView,
 	type CliToolState,
@@ -62,6 +65,8 @@ export function createAutoUpdate(input: {
 	/** Where the choice and the last try are kept. */
 	readonly file: string;
 	readonly claude: () => Promise<CliToolState | undefined>;
+	/** The website's list of what each model needs (claude-needs.ts); none when it did not answer. */
+	readonly needs?: () => Promise<ClaudeCodeNeeds>;
 	/** A turn or a helper of ytimesy runs now. */
 	readonly busy: () => boolean;
 	/** A `claude` runs anywhere on this computer. */
@@ -97,7 +102,9 @@ export function createAutoUpdate(input: {
 	const look = async (): Promise<AutoUpdateCheck> => {
 		if (saved.off || input.turnedOff()) return "off";
 		const tool = await input.claude();
-		if (!tool?.version || !tool.latest || !claudeCodeTooOld(tool.version))
+		if (!tool?.version || !tool.latest) return "current";
+		const needs = (await input.needs?.()) ?? {};
+		if (!claudeCodeTooOld(tool.version, { needs, newest: tool.latest }))
 			return "current";
 		if ((compareVersions(tool.version, tool.latest) ?? 0) >= 0)
 			return "current";
