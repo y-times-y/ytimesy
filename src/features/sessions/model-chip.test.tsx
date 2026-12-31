@@ -7,7 +7,7 @@ const chips = (text: string, streaming = false) =>
 		...renderToStaticMarkup(
 			<AgentMarkdown text={text} streaming={streaming} />,
 		).matchAll(/class="model-chip"><svg.*?<\/svg><span>(.*?)<\/span><\/span>/g),
-	].map(([, name]) => (name ?? "").replace(/<[^>]*>/g, ""));
+	].map(([, name]) => (name ?? "").split(/<[^>]*>/).join(""));
 
 it("draws a model named in a reply with its logo, in bold and in lists too", () => {
 	expect(
