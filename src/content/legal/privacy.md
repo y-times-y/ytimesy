@@ -1,6 +1,6 @@
 # ytimesy Privacy Policy
 
-Last updated: 2026-11-16.
+Last updated: 2026-12-31.
 
 This policy explains what ytimesy ("ytimesy", "we") collects when you use
 ytimesy, why, who else receives it, how long we keep it, and your choices. It
@@ -39,9 +39,9 @@ signing in, you acknowledge this policy.
 ## 1. What we collect
 
 **Account.** Name, email address, profile image, and the identity you sign in
-with (email and password, GitHub, or Google). Passwords are stored only as
-hashes. GitHub sign-in asks only for your profile and email (`user:email`).
-Sign-in tokens from GitHub or Google are stored encrypted. For each signed-in
+with (email and password, GitHub, Google, or Apple where offered). Passwords
+are stored only as hashes. GitHub sign-in asks only for your profile and email (`user:email`).
+Sign-in tokens from GitHub, Google or Apple are stored encrypted. For each signed-in
 session we store the IP address and browser user agent. We record which
 version of the Terms and this policy you accepted, when, and where (sign-up,
 sign-in, or the in-app update notice).
@@ -178,6 +178,16 @@ verification resend use Cloudflare Turnstile to block bots.
 from noreply@ytimesy.com; replies go to support@ytimesy.com. Mail you send to
 our addresses is forwarded to a mailbox hosted by Google.
 
+**Phone notifications.** If you allow notifications in the phone app, we store
+a notification token for that phone and which notifications you want. When a
+cloud thread finishes, fails or needs you, we send your phone the thread's
+title, a short status such as "Finished", and the ids that open the right
+thread. The title can contain words from your messages. The rest of the thread
+and your code are not sent. Notifications travel through Expo, then Google's
+Firebase on Android or Apple on iPhone. You can turn them off in the app's
+settings or your phone's settings. We delete the token when you sign out or
+delete your account.
+
 **Cookies and browser storage.** We use a sign-in cookie, a few cookies
 that remember interface state (such as open panels) and the referral
 attribution cookie described above (`yt_first_touch`) and, after you open an
@@ -312,7 +322,9 @@ service to us.
 | Supabase, Inc. | Main database (Postgres): account, projects, chats, usage, encrypted credentials | Account, content, credentials (encrypted), usage | United States (AWS us-east-2, Ohio) |
 | Freestyle | Workspace virtual machines, previews and machine snapshots | Repository copies, workspace files, command output, project secrets on the machine | Chosen by Freestyle |
 | PostHog, Inc. | Product analytics, error reports and masked session replays | Account id or a random visitor identifier, product events, error reports, masked replays | United States |
-| Google LLC | Sign-in with Google (if you use it); mailbox for email sent to our addresses | Account; email you send us | United States |
+| Google LLC | Sign-in with Google (if you use it); mailbox for email sent to our addresses; delivering phone notifications on Android (Firebase) | Account; email you send us; notification token, thread title, status and thread ids | United States |
+| Expo (650 Industries, Inc.) | Delivering phone notifications | Notification token, thread title, status and thread ids | United States |
+| Apple Inc. | Sign-in with Apple (if you use it); delivering phone notifications on iPhone | Account; notification token, thread title, status and thread ids | United States |
 | GitHub, Inc. | Sign-in and repository access | Account, repository content | United States |
 
 **Providers you choose.** Model providers you connect (OpenAI, Anthropic,
@@ -345,6 +357,7 @@ whoever can see the repository on GitHub.
 | Memory repository and embeddings | Until you clear memory or delete your account |
 | Credentials, keys, secrets | Until you remove them or delete your account |
 | Signed-in sessions (with IP address and user agent) | Until you sign out or they expire |
+| Phone notification token and choices | Until you sign out on that phone, we learn the app was removed from it, or you delete your account; not used once that phone's sign-in expires |
 | Sign-in, verification and device-login codes | Until used or expired |
 | Training setting changes | The current setting until you delete your account; the change history is kept after deletion as proof of consent and withdrawal |
 | Cloud usage ledger (amounts and times, linked to your account id) | Kept after account deletion as our spend record |
