@@ -886,6 +886,194 @@ function sameDirectory(a: string, b: string) {
 	return real(a) === real(b);
 }
 
+/**
+ * Worktrees made while the person still types a new chat's first message
+ * (prepareChatWorktree). Each is noted in a file until its chat's first turn
+ * takes it, so one that was never used is removed: when the message does not
+ * come, or at the next start after the app ended without doing so.
+ */
+type PreparedWorktree = {
+	readonly folder: string;
+	readonly repository: string;
+	readonly directory: string;
+	readonly branch: string;
+	/** The commit it was made from: the chat starts from the newest one. */
+	readonly head: string;
+};
+const prepared = new Map<
+	string,
+	{
+		readonly made: Promise<PreparedWorktree | null>;
+		removed?: Promise<void>;
+	}
+>();
+
+const preparedNotes = (env: NodeJS.ProcessEnv) =>
+	path.join(
+		env.YTIMESY_STATE_DIR ?? path.join(env.HOME ?? os.homedir(), ".ytimesy"),
+		"prepared-worktrees",
+	);
+const preparedNote = (env: NodeJS.ProcessEnv, sessionId: string) =>
+	path.join(
+		preparedNotes(env),
+		`${sessionId.replace(/[^0-9a-f-]/gi, "")}.json`,
+	);
+
+/** Removes a worktree nothing was done in, and its branch; git refuses one with changes, which stays. */
+async function removePrepared(
+	{ repository, directory, branch, head }: PreparedWorktree,
+	env: NodeJS.ProcessEnv,
+) {
+	if (fs.existsSync(directory)) {
+		const at = await git(directory, ["rev-parse", "HEAD"], env).catch(() => "");
+		if (at !== head) return;
+		if (!(await gitOk(repository, ["worktree", "remove", directory], env)))
+			return;
+	}
+	// Only while it is still at the commit it was made from.
+	await gitOk(
+		repository,
+		["update-ref", "-d", `refs/heads/${branch}`, head],
+		env,
+	);
+}
+
+/**
+ * Makes a new chat's worktree before its first message. Null where that is
+ * more than a plain checkout (nothing committed, a folder inside a repository,
+ * a checkout hook of the person's, a branch or folder that exists already):
+ * the first turn does it then, as ever.
+ */
+export async function prepareChatWorktree(
+	folder: string,
+	sessionId: string,
+	env: NodeJS.ProcessEnv,
+	chatBranch?: ChatBranchRecord,
+): Promise<{ repository: string; directory: string } | null> {
+	if (prepared.has(sessionId) || chatBranch?.recorded(sessionId)) return null;
+	const note = preparedNote(env, sessionId);
+	const make = async (): Promise<PreparedWorktree | null> => {
+		const [top, head, hooks] = (
+			await git(
+				folder,
+				["rev-parse", "--show-toplevel", "HEAD", "--git-path", "hooks"],
+				env,
+			)
+		).split("\n");
+		if (!top || !head || !hooks || !sameDirectory(folder, top)) return null;
+		if (fs.existsSync(path.resolve(folder, hooks, "post-checkout")))
+			return null;
+		const repository = path.resolve(top);
+		const { directory, branch } = chatWorktreePlace(repository, sessionId);
+		if (fs.existsSync(directory)) return null;
+		if (
+			chooseChatBranch(sessionId, await localBranchNames(repository, env)) !==
+			branch
+		)
+			return null;
+		const worktree = { folder, repository, directory, branch, head };
+		fs.mkdirSync(path.dirname(note), { recursive: true });
+		fs.writeFileSync(note, JSON.stringify(worktree), { mode: 0o600 });
+		try {
+			await git(
+				repository,
+				["worktree", "add", "-b", branch, directory, head],
+				env,
+			);
+		} catch (error) {
+			await removePrepared(worktree, env);
+			fs.rmSync(note, { force: true });
+			throw error;
+		}
+		shareInstalledDependencies(repository, directory, env);
+		return worktree;
+	};
+	const entry = { made: make().catch(() => null) };
+	prepared.set(sessionId, entry);
+	const made = await entry.made;
+	if (!made && prepared.get(sessionId) === entry) prepared.delete(sessionId);
+	return made;
+}
+
+/** The message did not come: the chat's prepared worktree goes, unless its turn took it. */
+export async function dropPreparedWorktree(
+	sessionId: string,
+	env: NodeJS.ProcessEnv,
+) {
+	const entry = prepared.get(sessionId);
+	if (!entry) return;
+	entry.removed ??= (async () => {
+		const made = await entry.made;
+		if (made) await removePrepared(made, env);
+		fs.rmSync(preparedNote(env, sessionId), { force: true });
+	})()
+		.catch(() => undefined)
+		.finally(() => {
+			if (prepared.get(sessionId) === entry) prepared.delete(sessionId);
+		});
+	await entry.removed;
+}
+
+/** Removes what an app that ended while the person typed left. */
+export async function removeLeftWorktrees(env: NodeJS.ProcessEnv) {
+	const notes = preparedNotes(env);
+	const names = await fs.promises.readdir(notes).catch(() => []);
+	for (const name of names) {
+		const note = path.join(notes, name);
+		try {
+			const left = JSON.parse(
+				fs.readFileSync(note, "utf8"),
+			) as PreparedWorktree;
+			const place = chatWorktreePlace(
+				left.repository,
+				name.replace(/\.json$/, ""),
+			);
+			// Only what this file can have been written for.
+			if (place.directory === left.directory && place.branch === left.branch)
+				await removePrepared(left, env);
+		} catch {
+			// Not readable: nothing is known to remove.
+		}
+		fs.rmSync(note, { force: true });
+	}
+}
+
+/** The first turn takes the prepared worktree, if it is what the turn would make now. */
+async function takePreparedWorktree(
+	folder: string,
+	sessionId: string,
+	env: NodeJS.ProcessEnv,
+): Promise<PreparedWorktree | null> {
+	const entry = prepared.get(sessionId);
+	if (!entry) return null;
+	const made = await entry.made;
+	if (entry.removed || !made) {
+		await entry.removed;
+		return null;
+	}
+	const [head, branch, at] = await Promise.all([
+		git(folder, ["rev-parse", "HEAD"], env).catch(() => ""),
+		git(made.directory, ["symbolic-ref", "--short", "HEAD"], env).catch(
+			() => "",
+		),
+		git(made.directory, ["rev-parse", "HEAD"], env).catch(() => ""),
+	]);
+	if (
+		entry.removed ||
+		made.folder !== folder ||
+		head !== made.head ||
+		at !== made.head ||
+		branch !== made.branch
+	) {
+		await dropPreparedWorktree(sessionId, env);
+		return null;
+	}
+	// The chat's own from here on: nothing removes it any more.
+	prepared.delete(sessionId);
+	fs.rmSync(preparedNote(env, sessionId), { force: true });
+	return made;
+}
+
 /** The chat's worktree, made on its first turn (from the repository's HEAD). */
 export async function ensureChatWorktree(
 	folder: string,
@@ -898,6 +1086,21 @@ export async function ensureChatWorktree(
 		throw new LocalFolderRefused(
 			`The chat's folder is gone from this computer (${folder}).`,
 		);
+	if (setup?.carryUncommitted)
+		await dropPreparedWorktree(sessionId, env ?? process.env);
+	const ready = await takePreparedWorktree(
+		folder,
+		sessionId,
+		env ?? process.env,
+	);
+	if (ready) {
+		chatBranch?.record(sessionId, ready.branch);
+		return {
+			repository: ready.repository,
+			directory: ready.directory,
+			branch: ready.branch,
+		};
+	}
 	let repository: string;
 	let gitSetupNotice: string | undefined;
 	const gitStarted = Date.now();

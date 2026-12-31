@@ -25,6 +25,8 @@ import type { LocalClaudeBackground } from "./local-claude-background";
 
 export const KEPT_CLAUDE_MAX = 2;
 export const KEPT_CLAUDE_IDLE_MS = 5 * 60_000;
+/** One started for a new chat's first message, after the person's last key. */
+export const NEW_CHAT_CLAUDE_IDLE_MS = 2 * 60_000;
 /** How often a kept CLI is looked at: its chat gone, memory low. */
 const SWEEP_MS = 15_000;
 /** After this its own writing to the session file is over; a later one is someone else's. */
@@ -308,13 +310,16 @@ export type KeptClaude = {
 	readonly process: ClaudeProcess;
 	readonly server: LocalBrowserMcp;
 	readonly key: ClaudeKey;
-	readonly sessionId: string;
+	/** Null: a new chat's, which has no conversation yet. */
+	readonly sessionId: string | null;
 	readonly cwd: string;
 	readonly env: NodeJS.ProcessEnv;
 	/** The memory notes it was told of last. */
 	readonly memory: string;
 	/** Started ahead: it has answered nothing yet. */
 	readonly ahead?: true;
+	/** Started for a new chat's first message: what it was picked with, and what to do when it is not used. */
+	readonly newChat?: { readonly picked: string; readonly unused: () => void };
 	/** It tries a tool server again right now, and reads the message after that. */
 	readonly reviving?: true;
 	/** A line that belongs to the turn before (its suggestion of the next message). */
@@ -356,6 +361,7 @@ export function createKeptClaudes(options: {
 	readonly gone?: (chatId: string) => boolean;
 	readonly max?: number;
 	readonly idleMs?: number;
+	readonly newIdleMs?: number;
 	readonly sweepMs?: number;
 	readonly reviveMs?: number;
 	readonly now?: () => number;
@@ -375,12 +381,19 @@ export function createKeptClaudes(options: {
 		void entry.server.close();
 		entry.process.listen(() => undefined);
 		options.end(entry.process.child);
+		// Its folder can go only once nothing runs in it.
+		if (entry.newChat) void entry.process.exited.then(entry.newChat.unused);
 		if (!entries.size) clearInterval(timer);
 	}
 
 	async function sweep() {
 		for (const entry of [...entries.values()])
-			if (now() - entry.usedAt >= (options.idleMs ?? KEPT_CLAUDE_IDLE_MS))
+			if (
+				now() - entry.usedAt >=
+				(entry.newChat
+					? (options.newIdleMs ?? NEW_CHAT_CLAUDE_IDLE_MS)
+					: (options.idleMs ?? KEPT_CLAUDE_IDLE_MS))
+			)
 				drop(entry, "idle");
 			else if (options.gone?.(entry.chatId)) drop(entry, "chat gone");
 		if (entries.size && (await options.lowMemory?.().catch(() => false)))
@@ -404,10 +417,19 @@ export function createKeptClaudes(options: {
 			if (entry) entry.usedAt = now();
 			return Boolean(entry);
 		},
+		/** The person picked something else for a new chat's first message: the one that waits for it is not it. */
+		endOtherPick(chatId: string, picked: string) {
+			const entry = entries.get(chatId);
+			if (entry?.newChat && entry.newChat.picked !== picked)
+				drop(entry, "another pick");
+		},
 		/** Keeps a CLI until the chat's next message. */
 		hold(kept: KeptClaude, settled: Promise<boolean> = Promise.resolve(true)) {
 			const before = entries.get(kept.chatId);
 			if (before) drop(before, "replaced");
+			if (kept.newChat)
+				for (const other of [...entries.values()])
+					if (other.newChat) drop(other, "another new chat");
 			const entry: Entry = {
 				...kept,
 				settled,
@@ -483,8 +505,9 @@ export function createKeptClaudes(options: {
 						? "another session"
 						: other.length
 							? `changed: ${other.join(", ")}`
-							: sessionWrittenAt(entry.env, entry.cwd, entry.sessionId) >
-									entry.wroteUntil
+							: entry.sessionId !== null &&
+									sessionWrittenAt(entry.env, entry.cwd, entry.sessionId) >
+										entry.wroteUntil
 								? "session written by another"
 								: null;
 			if (why) {
@@ -551,6 +574,31 @@ export function saveClaudeRecipe(file: string, recipe: ClaudeRecipe) {
 	} catch {
 		// Nothing is started ahead then.
 	}
+}
+
+/** How the folder's chats were started last with this model: a new chat of it starts the same way. */
+export function lastClaudeRecipe(
+	directory: string,
+	matches: (recipe: ClaudeRecipe, chatId: string) => boolean,
+): ClaudeRecipe | null {
+	try {
+		const files = fs
+			.readdirSync(directory)
+			.filter((name) => name.endsWith(".start.json"))
+			.map((name) => ({
+				name,
+				at: fs.statSync(path.join(directory, name)).mtimeMs,
+			}))
+			.sort((a, b) => b.at - a.at);
+		for (const { name } of files) {
+			const recipe = readClaudeRecipe(path.join(directory, name));
+			if (recipe && matches(recipe, name.replace(/\.start\.json$/, "")))
+				return recipe;
+		}
+	} catch {
+		// None was started here yet.
+	}
+	return null;
 }
 
 export function readClaudeRecipe(file: string): ClaudeRecipe | null {

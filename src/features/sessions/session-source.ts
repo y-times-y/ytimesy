@@ -466,9 +466,13 @@ const READY_AGAIN_MS = 3_000;
  */
 export function readyOnComputer(
 	chatId: string,
-	picked: { readonly modelId: string; readonly variant?: string },
+	picked: {
+		readonly modelId: string;
+		readonly variant?: string;
+		readonly newIn?: string;
+	},
 ) {
-	const at = [chatId, picked.modelId, picked.variant].join(" ");
+	const at = [chatId, picked.modelId, picked.variant, picked.newIn].join(" ");
 	if (Date.now() - (readiedAt.get(at) ?? 0) < READY_AGAIN_MS) return;
 	readiedAt.set(at, Date.now());
 	void desktopBridge()
@@ -476,8 +480,11 @@ export function readyOnComputer(
 		.catch(() => undefined);
 }
 
-/** The chat was put away: nothing waits for its next message. */
+/** The chat was put away, or goes elsewhere: nothing waits for its next message. */
 export function endReadyOnComputer(chatId: string) {
+	// Typed in again, it is asked for at once.
+	for (const at of readiedAt.keys())
+		if (at.startsWith(`${chatId} `)) readiedAt.delete(at);
 	void desktopBridge()
 		?.chats?.ready?.({ chatId, end: true })
 		.catch(() => undefined);

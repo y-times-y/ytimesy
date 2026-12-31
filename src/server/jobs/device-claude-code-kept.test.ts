@@ -13,6 +13,7 @@ import {
 	stop,
 } from "./device-claude-code";
 import { localChatMemoryCore } from "./device-memory";
+import { removeLeftWorktrees } from "./device-workspace";
 import {
 	type ClaudePids,
 	createLocalClaudeBackground,
@@ -72,6 +73,14 @@ const serve = async (event) => {
     const answer = await rpc('tools/call', { name: 'search_memory', arguments: { query: 'x' } });
     log({ tool: JSON.stringify(answer).slice(0, 200) });
   }
+  if (text.includes('speak live')) {
+    out({ type: 'system', subtype: 'status', status: 'requesting', session_id: session });
+    await new Promise((r) => setTimeout(r, 60));
+    log({ spoke: Date.now() });
+    out({ type: 'stream_event', event: { type: 'message_start', message: { id: 'm1' } } });
+    out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'live' } } });
+    await new Promise((r) => setTimeout(r, 600));
+  }
   const said = 'answer to: ' + text.split('\\n').pop();
   say(said);
   if (args.includes('--prompt-suggestions')) setTimeout(() => out({ type: 'prompt_suggestion', suggestion: 'after ' + said, session_id: session }), 150);
@@ -126,6 +135,7 @@ async function until(what: string, check: () => boolean) {
 type Line = {
 	pid: number;
 	start?: string[];
+	spoke?: number;
 	text?: string;
 	tool?: string;
 	reconnect?: string;
@@ -153,6 +163,7 @@ function computer(
 		lowMemory?: () => Promise<boolean>;
 		gone?: (chatId: string) => boolean;
 		reviveMs?: number;
+		newIdleMs?: number;
 		env?: Record<string, string>;
 	} = {},
 ) {
@@ -254,8 +265,34 @@ function computer(
 		);
 		return { outcome, items };
 	};
+	/** The person types in a thread that has sent nothing yet. */
+	const fresh = (
+		chat: string,
+		picked: { model: string; reasoning?: string } = { model: "sonnet" },
+	) =>
+		startClaudeAhead(chat, picked, {
+			allowed: () => true,
+			bin: file("claude"),
+			background,
+			kept,
+			env: env(),
+			newIn: folder,
+		});
+	const worktree = (chat: string) =>
+		file(".ytimesy-worktrees", `repo-${chat.slice(0, 8)}`);
+	const branches = () =>
+		execFileSync("git", ["branch", "--format=%(refname:short)"], {
+			cwd: folder,
+			encoding: "utf8",
+		})
+			.trim()
+			.split("\n");
 	return {
 		run,
+		fresh,
+		git,
+		worktree,
+		branches,
 		kept,
 		background,
 		file,
@@ -711,5 +748,129 @@ describe("tool servers that are slow or gone", () => {
 		seen.clear();
 		await c.run("two");
 		expect([...seen]).toEqual([]);
+	}, 30_000);
+});
+
+describe("a CLI started while the person types the first message of a thread", () => {
+	const NEXT = "33333333-2222-4222-8222-222222222222";
+	const OTHER = "44444444-2222-4222-8222-222222222222";
+
+	it("starts in the thread's own worktree, asks nothing, and takes the message", async () => {
+		const c = computer({ env: { FAKE_CONNECT_MS: "1200" } });
+		await c.run("one");
+		expect(await c.fresh(NEXT)).toBe(true);
+		expect(await c.fresh(NEXT)).toBe(false);
+		await delay(1_500);
+		expect(c.texts()).toEqual(["one"]);
+		const sent = Date.now();
+		let read = 0;
+		const { outcome, items } = await c.run("two", {
+			chat: NEXT,
+			progress: (next) => {
+				if (!read && answered(next).length) read = Date.now() - sent;
+			},
+		});
+		expect(outcome).toBe("completed");
+		expect(answered(items)).toEqual(["answer to: two"]);
+		expect(c.starts()).toHaveLength(2);
+		expect(c.starts()[1]?.start).not.toContain("--resume");
+		expect(read).toBeLessThan(1_200);
+		expect(fs.existsSync(path.join(c.worktree(NEXT), "README.md"))).toBe(true);
+		// Its next message goes on in the same conversation.
+		await c.run("three", { chat: NEXT });
+		expect(c.starts()).toHaveLength(2);
+	}, 30_000);
+
+	it("leaves nothing behind when no message is sent: idle, another thread, another model", async () => {
+		const c = computer({ newIdleMs: 400 });
+		await c.run("one");
+		const before = c.branches();
+		expect(await c.fresh(NEXT)).toBe(true);
+		expect(fs.existsSync(c.worktree(NEXT))).toBe(true);
+		await until("idle", () => !fs.existsSync(c.worktree(NEXT)));
+		await until("its branch", () => c.branches().length === before.length);
+		expect(c.branches()).toEqual(before);
+		// The thread's own CLI, which answered, stays.
+		expect(c.kept.count()).toBe(1);
+
+		expect(await c.fresh(NEXT)).toBe(true);
+		expect(await c.fresh(OTHER)).toBe(true);
+		await until("one at most", () => !fs.existsSync(c.worktree(NEXT)));
+		expect(fs.existsSync(c.worktree(OTHER))).toBe(true);
+		expect(await c.fresh(OTHER, { model: "opus" })).toBe(false);
+		await until("none for opus", () => !fs.existsSync(c.worktree(OTHER)));
+		expect(c.starts().filter(({ pid }) => alive(pid))).toHaveLength(1);
+	}, 30_000);
+
+	it("a commit made meanwhile: the thread starts from the new one", async () => {
+		const c = computer();
+		await c.run("one");
+		expect(await c.fresh(NEXT)).toBe(true);
+		fs.writeFileSync(path.join(c.folder, "new.txt"), "new");
+		c.git("add", ".");
+		c.git("commit", "-q", "-m", "second");
+		const { outcome, items } = await c.run("two", { chat: NEXT });
+		expect(outcome).toBe("completed");
+		expect(answered(items)).toEqual(["answer to: two"]);
+		expect(fs.existsSync(path.join(c.worktree(NEXT), "new.txt"))).toBe(true);
+		expect(c.starts()).toHaveLength(3);
+	}, 30_000);
+
+	it("keeps a file someone put in the worktree before the message", async () => {
+		const c = computer();
+		await c.run("one");
+		expect(await c.fresh(NEXT)).toBe(true);
+		const file = path.join(c.worktree(NEXT), "mine.txt");
+		fs.writeFileSync(file, "mine");
+		c.kept.end(NEXT);
+		await delay(500);
+		expect(fs.readFileSync(file, "utf8")).toBe("mine");
+	}, 30_000);
+
+	it("starts none with low memory, for a folder no thread ran in, or where a checkout runs a hook", async () => {
+		const first = computer();
+		expect(await first.fresh(NEXT)).toBe(false);
+		let low = false;
+		const c = computer({ lowMemory: async () => low });
+		await c.run("one");
+		low = true;
+		expect(await c.fresh(NEXT)).toBe(false);
+		low = false;
+		const hook = path.join(c.folder, ".git", "hooks", "post-checkout");
+		fs.mkdirSync(path.dirname(hook), { recursive: true });
+		fs.writeFileSync(hook, "#!/bin/sh\n", { mode: 0o755 });
+		expect(await c.fresh(NEXT)).toBe(false);
+		expect(fs.existsSync(c.worktree(NEXT))).toBe(false);
+		expect(c.branches()).toHaveLength(2);
+	}, 30_000);
+
+	it("one an ended app left is removed at the next start, a used one is not", async () => {
+		const c = computer();
+		await c.run("one");
+		expect(await c.fresh(NEXT)).toBe(true);
+		await c.run("two", { chat: NEXT });
+		expect(await c.fresh(OTHER)).toBe(true);
+		await removeLeftWorktrees(c.env());
+		expect(fs.existsSync(c.worktree(OTHER))).toBe(false);
+		expect(fs.existsSync(c.worktree(NEXT))).toBe(true);
+	}, 30_000);
+});
+
+describe("the first words of an answer", () => {
+	it("are shown at once, not when the window its start opened ends", async () => {
+		const c = computer();
+		let shown = 0;
+		let started = 0;
+		await c.run("speak live", {
+			progress: (next) => {
+				if (!started) started = Date.now();
+				if (!shown && answered(next).some((text) => text.includes("live")))
+					shown = Date.now();
+			},
+		});
+		const spoke = c.log().find((line) => line.spoke)?.spoke ?? 0;
+		expect(spoke).toBeGreaterThan(0);
+		expect(started).toBeLessThanOrEqual(spoke);
+		expect(shown - spoke).toBeLessThan(80);
 	}, 30_000);
 });

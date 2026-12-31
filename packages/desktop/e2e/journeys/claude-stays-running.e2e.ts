@@ -48,6 +48,8 @@ const endings = (app: Desktop) =>
 		.flatMap(
 			(line) => /"claude:kept-ended","why":"([^"]+)"/.exec(line)?.[1] ?? [],
 		);
+/** What the threads' own Claude Code asked the model: the Super agent looks at a thread when it likes. */
+const requests = (app: Desktop) => log(app).filter((line) => line.asked).length;
 const askedAt = (app: Desktop, text: string) =>
 	log(app).find((line) => line.asked?.includes(text))?.at ?? 0;
 const alive = (pid: number) => {
@@ -117,13 +119,35 @@ test("Claude Code stays for the next message, starts while the person types, and
 			expect(starts(app)).toHaveLength(1);
 			expect(Math.max(second, third)).toBeLessThan(CONNECT_MS / 2);
 
+			// A new thread: its own starts while the first message is typed, asks no
+			// model, and takes the message.
+			const asked = requests(app);
+			const another = await app.startChat("In a new thread", {
+				source: "claude-code",
+				typed: async () => {
+					await until("one for the new thread", () => starts(app).length === 2);
+					await delay(CONNECT_MS + 500);
+					expect(requests(app)).toBe(asked);
+				},
+			});
+			await app.waitForReply(another.chatId, "In a new thread");
+			await app.waitForState(another.chatId, "idle", 15_000);
+			expect(starts(app)).toHaveLength(2);
+			expect(starts(app)[1]?.start).not.toBe("resumed");
+			await app.openThread(chatId);
+			await sendTimed(app, chatId, "Back in the first");
+			const before = starts(app).length;
+
 			// Another model: another process, in the same conversation.
 			await app.pickModel(1, "claude-code");
 			const changed = await sendTimed(app, chatId, "With another model");
-			expect(starts(app)).toHaveLength(2);
-			expect(starts(app)[1]?.start).toBe("resumed");
-			expect(starts(app)[1]?.model).not.toBe(starts(app)[0]?.model);
-			await until("one process", () => living(app) === 1);
+			expect(starts(app)).toHaveLength(before + 1);
+			expect(starts(app)[before]?.start).toBe("resumed");
+			expect(starts(app)[before]?.model).not.toBe(starts(app)[0]?.model);
+			await until(
+				"this chat's one and the new thread's",
+				() => living(app) === 2,
+			);
 
 			// Low memory: none waits. Then typing starts one, and asks no model.
 			const memory = join(app.dir, "memory-load");
@@ -136,23 +160,24 @@ test("Claude Code stays for the next message, starts while the person types, and
 				),
 			);
 			await delay(300);
-			expect(starts(app)).toHaveLength(2);
+			expect(starts(app)).toHaveLength(before + 1);
 			rmSync(memory);
 			await app.reload();
-			const requests = app.model.requests.length;
+			const askedBefore = requests(app);
 			await app.typeInComposer("Typed");
-			await until("one that starts", () => starts(app).length === 3).catch(
-				async (error) => {
-					const steps = readFileSync(join(app.dir, "steps"), "utf8");
-					throw new Error(
-						`${error.message} (composer: ${await app.composerModel()}, "${await app.composerText()}"; ${steps.trim().split("\n").slice(-4).join(" ")})`,
-					);
-				},
-			);
+			await until(
+				"one that starts",
+				() => starts(app).length === before + 2,
+			).catch(async (error) => {
+				const steps = readFileSync(join(app.dir, "steps"), "utf8");
+				throw new Error(
+					`${error.message} (composer: ${await app.composerModel()}, "${await app.composerText()}"; ${steps.trim().split("\n").slice(-4).join(" ")})`,
+				);
+			});
 			await delay(CONNECT_MS + 500);
-			expect(app.model.requests.length).toBe(requests);
+			expect(requests(app)).toBe(askedBefore);
 			const typed = await sendTimed(app, chatId, "Typed first");
-			expect(starts(app)).toHaveLength(3);
+			expect(starts(app)).toHaveLength(before + 2);
 			expect(typed).toBeLessThan(CONNECT_MS / 2);
 			console.log(
 				JSON.stringify({

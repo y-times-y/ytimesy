@@ -1122,6 +1122,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 						? {
 								modelId: request.modelId,
 								...(request.variant ? { variant: request.variant } : {}),
+								...(request.newIn ? { newIn: request.newIn } : {}),
 							}
 						: null,
 				)

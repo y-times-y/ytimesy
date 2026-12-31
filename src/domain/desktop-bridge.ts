@@ -478,12 +478,14 @@ export interface LocalChatsReadBridge {
 	/**
 	 * The person types in a chat that runs here on Claude Code: it starts now and
 	 * waits for the message (nothing is sent, no model is asked). With `end`, the
-	 * chat was put away and none waits. Absent in an older app.
+	 * chat was put away and none waits. `newIn`: the folder of a chat that has
+	 * sent nothing yet (an older app starts none for it). Absent in an older app.
 	 */
 	ready?(input: {
 		readonly chatId: string;
 		readonly modelId?: string;
 		readonly variant?: string;
+		readonly newIn?: string;
 		readonly end?: true;
 	}): Promise<boolean>;
 	/**
