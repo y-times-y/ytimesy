@@ -32,12 +32,14 @@ test("without early access nothing says beta, and Settings turns early access on
 				.poll(() => c.eval<string>("document.body.innerText"), {
 					timeout: 60_000,
 				})
-				.toContain("Update ready: ytimesy 9.9.9 (build 4)");
+				.toContain("Update ready: ytimesy 9.9.9");
 			expect(await c.eval<string>("document.body.innerText")).not.toMatch(
 				/beta/i,
 			);
 			await c.eval(`void window.location.assign("/?settings=computer")`);
-			await expect.poll(text, { timeout: 60_000 }).toContain("9.9.9 (build 4)");
+			await expect
+				.poll(text, { timeout: 60_000 })
+				.toContain("Update ready: 9.9.9");
 			expect(await channel()).toBe("stable");
 			expect(await on()).toBe("false");
 			expect(await text()).not.toMatch(/beta/i);

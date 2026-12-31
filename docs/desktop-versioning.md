@@ -121,7 +121,7 @@ A computer's app talks to the DeviceHub over one WebSocket
 
 - **About ytimesy** (macOS app menu): the version and the build.
 - **Settings > This computer**: `ytimesy 0.2.0-beta.1 (early access, a1b2c3d)`, or
-  `ytimesy 0.2.0 (build 1, a1b2c3d)` without early access (nothing shown says "beta" there), with a
+  `ytimesy 0.2.0 (a1b2c3d)` without early access (nothing shown says "beta" there), with a
   Copy button (the version, the channel the app follows and the short commit the
   build came from; the commit is stamped at build time from `GITHUB_SHA` or the
   checkout).
