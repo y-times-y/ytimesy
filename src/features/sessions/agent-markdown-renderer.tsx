@@ -5,6 +5,7 @@ import {
 	type ReactNode,
 	useContext,
 	useMemo,
+	useState,
 } from "react";
 import "streamdown/styles.css";
 import {
@@ -69,6 +70,8 @@ import {
 import { codeHighlighter } from "./code-highlighter";
 import { withThemedColors } from "./code-theme-vars";
 import { FileMentionButton, mentionedFileChange } from "./file-mention";
+import { SettlingBlock, StreamingBlocksContext } from "./settling-block";
+import { createStreamingBlocks } from "./streaming-blocks";
 
 type SanitizeSchema = { protocols?: Record<string, string[]> };
 
@@ -424,8 +427,8 @@ export function AgentMarkdown({
 				if (file)
 					return fileLink(
 						file,
-						typeof children === "string" && children !== href
-							? children
+						label && label !== href && isPlainText(children)
+							? label
 							: undefined,
 					);
 				const safe = safeExternalLink(href);
@@ -522,32 +525,53 @@ export function AgentMarkdown({
 		streaming,
 		renderImage,
 	]);
+	const [streamingBlocks] = useState(createStreamingBlocks);
 	return (
-		<Streamdown
-			className="session-markdown"
-			mode={streaming ? "streaming" : "static"}
-			isAnimating={streaming}
-			animated={streaming ? NEW_WORDS_FADE : false}
-			components={components}
-			plugins={customization ? THEMED_CODE : PLAIN_CODE}
-			rehypePlugins={rehypePlugins}
-			controls={false}
-			skipHtml
-			urlTransform={urlTransform}
-		>
-			{withEventLinesAsParagraphs(
-				normalizeArtifactFences(
-					streaming
-						? withoutDanglingMarker(withoutPullRequestBlock(text))
-						: withoutPullRequestBlock(text),
-				),
-			)}
-		</Streamdown>
+		<StreamingBlocksContext value={streamingBlocks}>
+			<Streamdown
+				className="session-markdown"
+				mode={streaming ? "streaming" : "static"}
+				isAnimating={streaming}
+				// The splitter repairs half-written Markdown itself.
+				parseIncompleteMarkdown={false}
+				{...(streaming
+					? {
+							parseMarkdownIntoBlocksFn: streamingBlocks.split,
+							BlockComponent: SettlingBlock,
+						}
+					: {})}
+				animated={streaming ? NEW_WORDS_FADE : false}
+				components={components}
+				plugins={customization ? THEMED_CODE : PLAIN_CODE}
+				rehypePlugins={rehypePlugins}
+				controls={false}
+				skipHtml
+				urlTransform={urlTransform}
+			>
+				{withEventLinesAsParagraphs(
+					normalizeArtifactFences(
+						streaming
+							? withoutDanglingMarker(withoutPullRequestBlock(text))
+							: withoutPullRequestBlock(text),
+					),
+				)}
+			</Streamdown>
+		</StreamingBlocksContext>
 	);
 }
 
 function safeExternalLink(href: string | undefined) {
 	return href && /^(https?:\/\/|mailto:|#)/i.test(href) ? href : null;
+}
+
+/** Words alone, also while each still fades in within an element of its own. */
+function isPlainText(children: ReactNode): boolean {
+	return Children.toArray(children).every(
+		(child) =>
+			typeof child === "string" ||
+			(isValidElement<Record<string, unknown>>(child) &&
+				"data-sd-animate" in child.props),
+	);
 }
 
 function markdownChildText(children: ReactNode): string {

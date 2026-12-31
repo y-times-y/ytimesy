@@ -41,6 +41,8 @@ export type Decision =
 			until?: Promise<unknown>;
 			/** The start of `text`, streamed once `when` is done; the rest waits for `until`. */
 			first?: { text: string; when: Promise<unknown> };
+			/** A piece of this many letters every 40 ms, as a real model writes. */
+			letters?: number;
 	  }
 	| undefined;
 
@@ -550,6 +552,17 @@ export async function startScriptedModel(
 						return response.end(
 							delta(decision.text.slice(first.text.length)) + tail,
 						);
+					if (decision && "letters" in decision && decision.letters) {
+						const { letters, text } = decision;
+						response.setHeader("content-type", "text/event-stream");
+						response.write(head(`msg_${calls}`));
+						for (let at = 0; at < text.length; at += letters) {
+							if (response.destroyed) return;
+							response.write(delta(text.slice(at, at + letters)));
+							await new Promise((r) => setTimeout(r, 40));
+						}
+						return response.end(tail);
+					}
 					if (decision && "status" in decision) {
 						response.writeHead(decision.status, {
 							"content-type": "application/json",
