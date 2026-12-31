@@ -19,6 +19,7 @@ const PREVIEWS = "src/features/workspace/preview.fn.ts";
 const PROJECTS = "src/features/projects/project.fn.ts";
 const FILES = "src/features/workspace/explorer.fn.ts";
 const USAGE = "src/features/workspace/subscription-usage.fn.ts";
+const TRAINING = "src/features/workspace/training-consent.fn.ts";
 const PUSHES = "src/features/sessions/push-approval.fn.ts";
 
 export const SERVER_FUNCTIONS = {
@@ -110,6 +111,27 @@ export const SERVER_FUNCTIONS = {
 	},
 	claudeUsage: { file: USAGE, name: "claudePlanUsageFn", method: "GET" },
 	grokUsage: { file: USAGE, name: "grokPlanUsageFn", method: "GET" },
+	privacyRegion: {
+		file: "src/features/app/privacy-region.fn.ts",
+		name: "readPrivacyRegionFn",
+		method: "GET",
+	},
+	cloudConsent: { file: TRAINING, name: "readCloudConsentFn", method: "GET" },
+	answerCloudConsent: {
+		file: TRAINING,
+		name: "answerCloudConsentFn",
+		method: "POST",
+	},
+	trainingConsent: {
+		file: TRAINING,
+		name: "readTrainingConsentFn",
+		method: "GET",
+	},
+	saveTrainingConsent: {
+		file: TRAINING,
+		name: "saveTrainingConsentFn",
+		method: "POST",
+	},
 } as const satisfies Record<string, ServerFunction>;
 
 /** What the server's build hashes into the function's id. */

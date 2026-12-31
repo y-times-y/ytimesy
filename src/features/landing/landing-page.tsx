@@ -156,6 +156,7 @@ export function SiteFooter() {
 					<ArrowUpRight size={13} aria-hidden="true" />
 				</a>
 				<Link to="/blog">Blog</Link>
+				<Link to="/support">Support</Link>
 				<Link to="/terms">Terms</Link>
 				<Link to="/privacy">Privacy</Link>
 				<Link to="/privacy" hash="choices">

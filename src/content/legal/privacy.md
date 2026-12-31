@@ -235,7 +235,8 @@ bases.
 
 - **The setting.** "Help improve ytimesy" is shown during onboarding with its
   switch **on** (**off** in the EU, EEA, UK and Switzerland), and your choice
-  is saved when you continue. Until you make a
+  is saved when you continue. The phone app shows the same switch before your
+  first message there, if you have not chosen yet. Until you make a
   choice there or in Settings, it is off. You can change it at any time in
   Settings → Privacy, and you can exclude a single project in its settings.
 - **What can be used when it is on**, from chats that run while it is on and

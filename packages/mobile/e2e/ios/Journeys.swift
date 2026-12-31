@@ -89,6 +89,17 @@ final class Journeys: XCTestCase {
 		field.typeText(text)
 	}
 
+	/// The first message after a sign-in waits for a yes to the AI companies.
+	private func send() {
+		id("send-button").tap()
+		let agree = id("agree-and-send")
+		guard agree.waitForExistence(timeout: 3) else { return }
+		XCTAssertTrue(id("training-choice").waitForExistence(timeout: 5), "no training choice in the question")
+		keep("ai-permission")
+		agree.tap()
+		XCTAssertTrue(agree.waitForNonExistence(timeout: 10), "the question stayed open")
+	}
+
 	func test1SignInAndOut() throws {
 		arrive()
 		id("open-settings").tap()
@@ -105,7 +116,7 @@ final class Journeys: XCTestCase {
 		element("Fix flaky checkout test").tap()
 		compose("run it again")
 		XCTAssertTrue(id("send-button").isHittable, "the keyboard covers Send")
-		id("send-button").tap()
+		send()
 		let reply = element("I ran the checks and they pass.")
 		XCTAssertTrue(reply.waitForExistence(timeout: 12))
 		usleep(800_000)
@@ -118,7 +129,7 @@ final class Journeys: XCTestCase {
 		arrive()
 		element("Fix flaky checkout test").tap()
 		compose("run it again")
-		id("send-button").tap()
+		send()
 		let allow = springboard.buttons["Allow"]
 		if allow.waitForExistence(timeout: 6) { allow.tap() }
 		let end = Date().addingTimeInterval(10)
@@ -200,7 +211,7 @@ final class Journeys: XCTestCase {
 		keep("setup-8-connected")
 		app.swipeDown(velocity: .fast)
 		compose("Build the first page")
-		id("send-button").tap()
+		send()
 		see("I ran the checks and they pass.")
 		keep("setup-9-reply")
 	}
@@ -331,7 +342,7 @@ final class Journeys: XCTestCase {
 		XCTAssertTrue(id("composer-input").waitForExistence(timeout: 10))
 		id("composer-input").tap()
 		id("composer-input").typeText("please refuse this")
-		app.buttons["Send"].firstMatch.tap()
+		send()
 		see("A turn is already running.")
 		XCTAssertEqual(id("composer-input").value as? String, "please refuse this")
 		see("Upgrade all dependencies.")
@@ -377,7 +388,7 @@ final class Journeys: XCTestCase {
 		XCTAssertTrue(id("composer-input").waitForExistence(timeout: 10))
 		id("composer-input").tap()
 		id("composer-input").typeText("and in blue")
-		id("send-button").tap()
+		send()
 		see("Queued")
 		keep("setup-b3-queued")
 		id("waiting-actions").tap()
@@ -385,7 +396,7 @@ final class Journeys: XCTestCase {
 		usleep(900_000)
 		XCTAssertEqual(id("composer-input").value as? String, "and in blue")
 		XCTAssertFalse(app.staticTexts["Queued"].exists)
-		id("send-button").tap()
+		send()
 		XCTAssertTrue(id("send-queued-now").waitForExistence(timeout: 5))
 		id("send-queued-now").tap()
 		see("Sending now")
@@ -395,7 +406,7 @@ final class Journeys: XCTestCase {
 		// Several wait; the newest stays in view.
 		for text in ["then the tests", "use the new colours", "check it on a phone", "open the pull request", "and the docs"] {
 			compose(text)
-			id("send-button").tap()
+			send()
 			see("Queued: " + text)
 		}
 		see("5 waiting")
@@ -423,7 +434,7 @@ final class Journeys: XCTestCase {
 		keep("setup-c3b-menu")
 		app.buttons["Cancel"].firstMatch.tap()
 		compose("and the cart")
-		id("send-button").tap()
+		send()
 		see("I ran the checks and they pass.", 20)
 		keep("setup-c4-replied")
 		id("model-button").tap()

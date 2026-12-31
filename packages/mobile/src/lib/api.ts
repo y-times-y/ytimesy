@@ -253,7 +253,7 @@ export async function call<T>(
 	const text = await response.text();
 	if (response.headers.get("x-tss-raw"))
 		throw text.trim()
-			? new ApiError("server", text.trim())
+			? new ApiError("server", text.trim(), response.status)
 			: answered(response.status);
 	if (response.status === 404)
 		throw new ApiError(

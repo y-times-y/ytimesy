@@ -94,7 +94,8 @@ export default function RootLayout() {
 							<Stack.Screen name="archived" options={{ title: "Archived" }} />
 							<Stack.Screen
 								name="settings"
-								options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }}
+								// Tall enough that nothing, deleting the account least of all, is below its end.
+								options={{ ...sheet, sheetAllowedDetents: [0.92] }}
 							/>
 							<Stack.Screen
 								name="delete-account"
@@ -106,6 +107,10 @@ export default function RootLayout() {
 							/>
 							<Stack.Screen
 								name="ask"
+								options={{ ...sheet, sheetAllowedDetents: [0.65, 1] }}
+							/>
+							<Stack.Screen
+								name="ai-permission"
 								options={{ ...sheet, sheetAllowedDetents: [0.65, 1] }}
 							/>
 							<Stack.Screen

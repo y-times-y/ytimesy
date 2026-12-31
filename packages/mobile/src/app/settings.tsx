@@ -5,6 +5,7 @@ import { openLink } from "@/components/markdown";
 import { confirm } from "@/components/menu";
 import { NotificationSettings } from "@/components/notification-settings";
 import { Sheet } from "@/components/sheet";
+import { TrainingSetting } from "@/components/training-setting";
 import { Button, Icon, Press, Txt } from "@/components/ui";
 import { APP_VERSION, BASE_URL } from "@/lib/config";
 import { color, space } from "@/lib/theme";
@@ -13,7 +14,11 @@ import { NOTIFICATIONS_OFFERED } from "@/stores/notifications";
 
 const LINKS = [
 	{ title: "Open on the web", path: "/" },
-	{ title: "Privacy", path: "/privacy" },
+	{ title: "Support", path: "/support" },
+] as const;
+
+const PAGES = [
+	{ title: "Privacy policy", path: "/privacy" },
 	{ title: "Terms", path: "/terms" },
 ] as const;
 
@@ -32,6 +37,7 @@ export default function SettingsSheet() {
 				</Txt>
 			) : null}
 			{NOTIFICATIONS_OFFERED ? <NotificationSettings /> : null}
+			<TrainingSetting />
 			<View>
 				{SCREENS.map(({ title, path }) => (
 					<Press
@@ -87,9 +93,23 @@ export default function SettingsSheet() {
 					</Txt>
 				</Press>
 			) : null}
-			<Txt size="tiny" style={styles.version} tone="faint">
-				Version {APP_VERSION}
-			</Txt>
+			<View style={styles.foot}>
+				{PAGES.map(({ title, path }) => (
+					<Press
+						accessibilityRole="link"
+						hitSlop={12}
+						key={title}
+						onPress={() => openLink(`${BASE_URL}${path}`)}
+					>
+						<Txt size="tiny" tone="muted">
+							{title}
+						</Txt>
+					</Press>
+				))}
+				<Txt size="tiny" tone="faint">
+					Version {APP_VERSION}
+				</Txt>
+			</View>
 		</Sheet>
 	);
 }
@@ -105,5 +125,10 @@ const styles = StyleSheet.create({
 	grow: { flex: 1 },
 	signOut: { backgroundColor: color.press, marginTop: space.sm },
 	remove: { alignItems: "center", justifyContent: "center", minHeight: 44 },
-	version: { textAlign: "center" },
+	foot: {
+		alignItems: "center",
+		flexDirection: "row",
+		gap: space.lg,
+		justifyContent: "center",
+	},
 });

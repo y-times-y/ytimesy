@@ -17,7 +17,10 @@ use, what it never uses, and where things stand today. It is part of our
   same card once in the app, with the same starting position. **Continue**
   saves the choice.
   Closing the card saves nothing, and the setting stays **off**.
-- Until you press Continue or change it in Settings, the setting is **off**.
+- **In the phone app**, an account that has not chosen yet sees the same switch,
+  with the same starting position, before its first message. **Agree and send**
+  saves the choice; closing the question saves nothing and sends nothing.
+- Until you save a choice there or change it in Settings, the setting is **off**.
   A change to this policy never turns it on for you.
 - You can change it at any time in **Settings → Privacy**. Turning it on there
   asks you to confirm first.

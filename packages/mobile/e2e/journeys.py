@@ -169,6 +169,26 @@ def sign_in():
     tap("Continue with GitHub")
     see("What should we build?", 40)
     shot("signed-in")
+    permission()
+
+
+def permission():
+    """The first message waits for a yes; closing the question keeps what was typed."""
+    compose("hello there")
+    tap("Send")
+    sheet("Before your first message")
+    see("Help improve ytimesy")
+    shot("ai-permission")
+    back()
+    gone("Before your first message")
+    see("hello there")
+    assert server()["training"] is None, "a choice was recorded without a yes"
+    assert not any(c["title"].startswith("hello") for c in server()["chats"]), "sent without a yes"
+    tap("Send")
+    sheet("Before your first message")
+    tap("Agree and send")
+    until(lambda: chat("hello there"), "the message arrived")
+    assert server()["training"] is True, server()["training"]
 
 
 def open_sidebar():
@@ -690,6 +710,13 @@ def approve_creation():
 def settings():
     tap("Settings")
     see("test@example.test")
+    see("Help improve ytimesy")
+    tap("Help improve ytimesy", last=True)
+    see("Help improve ytimesy?")
+    tap("TURN ON")
+    until(lambda: server()["training"] is True, "the choice reached the server")
+    tap("Help improve ytimesy", last=True)
+    until(lambda: server()["training"] is False, "turned off again")
     shot("settings")
     tap("Sign out")
     see("Sign out of ytimesy?")
@@ -715,6 +742,8 @@ def notifications():
 
 def delete_account():
     tap("Settings")
+    see("Delete account")  # In sight as Settings opens, without scrolling.
+    shot("settings-foot")
     tap("Delete account")
     see("Your GitHub repositories stay.")
     tap("Delete my account")  # Nothing typed yet: it must do nothing.
