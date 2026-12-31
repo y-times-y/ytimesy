@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
+import { CLAUDE_CODE_NEEDS } from "../src/domain/cli-model-requirements";
 import {
 	buildNodeOrigin,
 	REPOSITORY,
@@ -92,6 +93,8 @@ describe("the Node origin, built and run as production runs it", () => {
 			minDesktopVersion: null,
 			latestStable: null,
 			latestBeta: null,
+			// What each Claude model needs, for an app older than the model (docs/local-execution.md).
+			claudeCodeNeeds: CLAUDE_CODE_NEEDS,
 		});
 		const providers = await fetch(`${origin.url}/api/identity/providers`);
 		expect(providers.status).toBe(200);
