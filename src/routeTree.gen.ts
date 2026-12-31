@@ -14,6 +14,7 @@ import { Route as AppSignInRouteImport } from './routes/app-sign-in'
 import { Route as DownloadRouteImport } from './routes/download'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as SupportRouteImport } from './routes/support'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as TrainingRouteImport } from './routes/training'
 import { Route as ApiAccountRouteImport } from './routes/api/account'
@@ -90,6 +91,11 @@ const OnboardingRoute = OnboardingRouteImport.update({
 const PrivacyRoute = PrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SupportRoute = SupportRouteImport.update({
+  id: '/support',
+  path: '/support',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TermsRoute = TermsRouteImport.update({
@@ -366,6 +372,7 @@ export interface FileRoutesByFullPath {
   '/download': typeof DownloadRoute
   '/onboarding': typeof OnboardingRoute
   '/privacy': typeof PrivacyRoute
+  '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/training': typeof TrainingRoute
   '/api/account': typeof ApiAccountRoute
@@ -425,6 +432,7 @@ export interface FileRoutesByTo {
   '/download': typeof DownloadRoute
   '/onboarding': typeof OnboardingRoute
   '/privacy': typeof PrivacyRoute
+  '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/training': typeof TrainingRoute
   '/api/account': typeof ApiAccountRoute
@@ -485,6 +493,7 @@ export interface FileRoutesById {
   '/download': typeof DownloadRoute
   '/onboarding': typeof OnboardingRoute
   '/privacy': typeof PrivacyRoute
+  '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/training': typeof TrainingRoute
   '/api/account': typeof ApiAccountRoute
@@ -546,6 +555,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/onboarding'
     | '/privacy'
+    | '/support'
     | '/terms'
     | '/training'
     | '/api/account'
@@ -605,6 +615,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/onboarding'
     | '/privacy'
+    | '/support'
     | '/terms'
     | '/training'
     | '/api/account'
@@ -664,6 +675,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/onboarding'
     | '/privacy'
+    | '/support'
     | '/terms'
     | '/training'
     | '/api/account'
@@ -724,6 +736,7 @@ export interface RootRouteChildren {
   DownloadRoute: typeof DownloadRoute
   OnboardingRoute: typeof OnboardingRoute
   PrivacyRoute: typeof PrivacyRoute
+  SupportRoute: typeof SupportRoute
   TermsRoute: typeof TermsRoute
   TrainingRoute: typeof TrainingRoute
   ApiAccountRoute: typeof ApiAccountRoute
@@ -810,6 +823,13 @@ declare module '@tanstack/react-router' {
       path: '/privacy'
       fullPath: '/privacy'
       preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/support': {
+      id: '/support'
+      path: '/support'
+      fullPath: '/support'
+      preLoaderRoute: typeof SupportRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/terms': {
@@ -1212,6 +1232,7 @@ const rootRouteChildren: RootRouteChildren = {
   DownloadRoute: DownloadRoute,
   OnboardingRoute: OnboardingRoute,
   PrivacyRoute: PrivacyRoute,
+  SupportRoute: SupportRoute,
   TermsRoute: TermsRoute,
   TrainingRoute: TrainingRoute,
   ApiAccountRoute: ApiAccountRoute,
