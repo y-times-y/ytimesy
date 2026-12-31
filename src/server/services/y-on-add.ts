@@ -44,13 +44,20 @@ export async function createProjectYSquared(
  * on that has no Y² chat gets one (idempotent: the partial unique index
  * decides a race), and a project that never chose follows the default. Logs
  * `y_squared.missing` (project count) whenever it finds one lacking, and
- * `y_squared.repair_failed` if the repair itself fails. Never throws.
+ * `y_squared.repair_failed` if the repair itself fails. Never throws. Returns
+ * how much it changed: above 0, projects read meanwhile are read again.
  */
 export async function repairMissingYSquared(userId: string): Promise<number> {
 	try {
-		const enabled = await enableDefaultYProjects(userId);
-		const missing = await projectsMissingYSquared(userId);
-		if (!missing.length) return 0;
+		const [enabled, lacking] = await Promise.all([
+			enableDefaultYProjects(userId),
+			projectsMissingYSquared(userId),
+		]);
+		// A project just turned on may lack its Super agent too.
+		const missing = enabled.length
+			? await projectsMissingYSquared(userId)
+			: lacking;
+		if (!missing.length) return enabled.length;
 		console.warn("y_squared.missing", {
 			projects: missing.length,
 			enabledByDefault: enabled.length,
@@ -59,7 +66,7 @@ export async function repairMissingYSquared(userId: string): Promise<number> {
 		for (const projectId of missing)
 			if (await createProjectYSquared(userId, projectId)) created += 1;
 		console.warn("y_squared.repaired", { created, of: missing.length });
-		return created;
+		return enabled.length + created;
 	} catch (error) {
 		console.error("y_squared.repair_failed", error);
 		return 0;

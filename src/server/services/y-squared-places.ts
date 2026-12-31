@@ -72,15 +72,18 @@ export async function projectYSquaredSet(
 	},
 	deps: Deps = liveDeps,
 ): Promise<YSquaredSet> {
-	const mode = await deps.mode(userId, projectId);
+	// Read together: each is a round trip, and nearly every project needs all three.
+	const [mode, withThreads, here] = await Promise.all([
+		deps.mode(userId, projectId),
+		deps.threadComputers(userId, projectId),
+		context.desktop
+			? deps.desktopComputer(userId, context.now).catch(() => null)
+			: null,
+	]);
 	if (!mode?.enabled) return { ids: [], cloudId: null, computers: [] };
 	const cloudId =
 		mode.ySquaredId ??
 		(await deps.ensureCloud(userId, projectId).catch(() => null));
-	const withThreads = await deps.threadComputers(userId, projectId);
-	const here = context.desktop
-		? await deps.desktopComputer(userId, context.now).catch(() => null)
-		: null;
 	const targets = new Map<string, ProjectComputer>(
 		withThreads.map((computer) => [computer.deviceId, computer]),
 	);
