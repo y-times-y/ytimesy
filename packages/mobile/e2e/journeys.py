@@ -309,13 +309,22 @@ def new_thread():
 
 
 def sidebar():
-    """It opens by a swipe, closes by Back, finds threads, and holds Super agent."""
-    adb("shell", "input", "swipe", "180", "1200", "900", "1200", "200")
+    """It opens by a swipe from anywhere, closes by Back, finds threads, and holds Super agent."""
+    adb("shell", "input", "swipe", "540", "1000", "1000", "1000", "200")
     see("Needs you")
     time.sleep(0.5)
     shot("sidebar")
     back()
     see("What should we build?")
+    gone("Needs you")
+    # A small move is not a swipe; the way back is as short as the way in.
+    adb("shell", "input", "swipe", "540", "1000", "640", "1000", "600")
+    time.sleep(0.7)
+    assert not any("Needs you" in t for t in texts()), "a small move opened the sidebar"
+    adb("shell", "input", "swipe", "400", "1000", "860", "1000", "200")
+    see("Needs you")
+    time.sleep(0.5)
+    adb("shell", "input", "swipe", "860", "1000", "400", "1000", "200")
     gone("Needs you")
     open_sidebar()
     tap("Search")
@@ -329,6 +338,17 @@ def sidebar():
     tap("Super agent")
     see("Thread actions")
     shot("super-agent")
+    open_sidebar()
+    open_chat("Fix flaky checkout test")
+    # Wide code scrolls sideways under the finger, both ways: the sidebar stays shut.
+    code = until(lambda: next((i for i in screen() if "expect(cart.lines" in i["text"]), None), "the code")
+    y = str(int(code["y"]))
+    adb("shell", "input", "swipe", "800", y, "300", y, "300")
+    time.sleep(0.5)
+    shot("code-scrolled")
+    adb("shell", "input", "swipe", "300", y, "700", y, "300")
+    time.sleep(0.7)
+    assert not any("Needs you" in t for t in texts()), "scrolling code opened the sidebar"
 
 
 def merge():

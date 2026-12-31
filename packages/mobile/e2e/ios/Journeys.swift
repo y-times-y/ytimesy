@@ -408,6 +408,37 @@ final class Journeys: XCTestCase {
 		keep("setup-c6-off")
 	}
 
+	/// The sidebar follows a swipe from anywhere, but not one over wide code.
+	func test17SwipeForTheSidebar() throws {
+		arrive()
+		element("Fix flaky checkout test").tap()
+		XCTAssertTrue(id("chat-menu").waitForExistence(timeout: 10))
+		usleep(900_000)
+		func swipe(from start: CGFloat, to end: CGFloat, y: CGFloat) {
+			let line = { (x: CGFloat) in
+				self.app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: self.app.frame.width * x, dy: y))
+			}
+			line(start).press(forDuration: 0.02, thenDragTo: line(end))
+			usleep(900_000)
+		}
+		let code = element("expect(cart.lines")
+		XCTAssertTrue(code.waitForExistence(timeout: 10))
+		let y = code.frame.midY
+		let before = code.frame.minX
+		swipe(from: 0.7, to: 0.3, y: y)
+		XCTAssertLessThan(code.frame.minX, before - 20, "the code did not scroll")
+		swipe(from: 0.3, to: 0.6, y: y)
+		XCTAssertFalse(id("open-settings").isHittable, "scrolling code back opened the sidebar")
+		// A short flick from the middle: a third of the drawer, let go while moving.
+		let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.25))
+		from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 125, dy: 0)), withVelocity: 900, thenHoldForDuration: 0)
+		usleep(900_000)
+		XCTAssertTrue(id("open-settings").isHittable, "a flick from the middle did not open the sidebar")
+		keep("setup-w1-swiped")
+		swipe(from: 0.7, to: 0.1, y: app.frame.height * 0.5)
+		XCTAssertFalse(id("open-settings").isHittable, "a swipe back did not close it")
+	}
+
 	/// Every other screen, kept to look at.
 	func test11Tour() throws {
 		app.terminate()
