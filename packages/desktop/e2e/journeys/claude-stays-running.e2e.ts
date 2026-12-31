@@ -48,6 +48,8 @@ const endings = (app: Desktop) =>
 		.flatMap(
 			(line) => /"claude:kept-ended","why":"([^"]+)"/.exec(line)?.[1] ?? [],
 		);
+/** What the threads' own Claude Code asked the model: the Super agent looks at a thread when it likes. */
+const requests = (app: Desktop) => log(app).filter((line) => line.asked).length;
 const askedAt = (app: Desktop, text: string) =>
 	log(app).find((line) => line.asked?.includes(text))?.at ?? 0;
 const alive = (pid: number) => {
@@ -119,13 +121,13 @@ test("Claude Code stays for the next message, starts while the person types, and
 
 			// A new thread: its own starts while the first message is typed, asks no
 			// model, and takes the message.
-			const asked = app.model.requests.length;
+			const asked = requests(app);
 			const another = await app.startChat("In a new thread", {
 				source: "claude-code",
 				typed: async () => {
 					await until("one for the new thread", () => starts(app).length === 2);
 					await delay(CONNECT_MS + 500);
-					expect(app.model.requests.length).toBe(asked);
+					expect(requests(app)).toBe(asked);
 				},
 			});
 			await app.waitForReply(another.chatId, "In a new thread");
@@ -161,7 +163,7 @@ test("Claude Code stays for the next message, starts while the person types, and
 			expect(starts(app)).toHaveLength(before + 1);
 			rmSync(memory);
 			await app.reload();
-			const requests = app.model.requests.length;
+			const askedBefore = requests(app);
 			await app.typeInComposer("Typed");
 			await until(
 				"one that starts",
@@ -173,7 +175,7 @@ test("Claude Code stays for the next message, starts while the person types, and
 				);
 			});
 			await delay(CONNECT_MS + 500);
-			expect(app.model.requests.length).toBe(requests);
+			expect(requests(app)).toBe(askedBefore);
 			const typed = await sendTimed(app, chatId, "Typed first");
 			expect(starts(app)).toHaveLength(before + 2);
 			expect(typed).toBeLessThan(CONNECT_MS / 2);
