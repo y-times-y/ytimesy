@@ -1561,6 +1561,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				},
 			).catch(() => false);
 		},
+		/** The computer's Claude Code was updated: what waits for a message here is the old one. */
+		claudeUpdated: () => claudeKept?.endWaiting(),
 		/** What a chat here waits for; `cancel` (a wake's or its command's id) ends that one first. */
 		wakes: async (chatId: string, cancel?: string): Promise<WakeLineView[]> => {
 			const helperCommand = waits

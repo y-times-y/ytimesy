@@ -8,6 +8,7 @@
  */
 import { type spawn as nodeSpawn, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { CLI_INFO, type CliId } from "../../../../../src/domain/cli-tools.ts";
 import { cleanEnv, type DetectedCli } from "./detect.ts";
@@ -22,6 +23,8 @@ export type UpdatePlan =
 			/** The command as a person would type it (shown in the consent and on failure). */
 			readonly display: string;
 			/** Folders put first on PATH (the tool's own, so `env node` finds its node). */
+			/** Set over the cleaned environment. */
+			readonly env?: Readonly<Record<string, string>>;
 			readonly pathFirst: readonly string[];
 	  }
 	| {
@@ -35,22 +38,11 @@ export type UpdatePlan =
 /** Homebrew names ytimesy may upgrade, by tool: nothing else reaches `brew`. */
 const BREW_CASKS: Record<CliId, readonly string[]> = {
 	claude: ["claude-code", "claude-code@latest"],
-	codex: ["codex"],
-	grok: [],
 };
-const BREW_FORMULAE: Record<CliId, readonly string[]> = {
-	claude: [],
-	codex: ["codex"],
-	grok: [],
-};
-const CODEX_INSTALL_SCRIPT =
-	"curl -fsSL https://chatgpt.com/codex/install.sh | sh";
 
 /** The tools that update themselves with their own command. */
-const OWN_UPDATE: Record<CliId, readonly string[] | null> = {
+const OWN_UPDATE: Record<CliId, readonly string[]> = {
 	claude: ["update"],
-	codex: null,
-	grok: ["update"],
 };
 
 function isRunnable(file: string) {
@@ -93,9 +85,9 @@ function appName(realPath: string) {
 	return /([^/\\]+)\.app[/\\]/i.exec(realPath)?.[1] ?? "another app";
 }
 
-/** The Homebrew name in `/Caskroom/<name>/` or `/Cellar/<name>/`, when it is a plain one. */
-function brewName(realPath: string, folder: "caskroom" | "cellar") {
-	const name = new RegExp(`/${folder}/([^/]+)/`, "i").exec(
+/** The Homebrew name in `/Caskroom/<name>/`, when it is a plain one. */
+function brewName(realPath: string) {
+	const name = /\/caskroom\/([^/]+)\//i.exec(
 		realPath.replaceAll("\\", "/"),
 	)?.[1];
 	return name && /^[a-z0-9][a-z0-9@._+-]*$/.test(name) ? name : null;
@@ -125,14 +117,16 @@ export function planUpdate(
 			};
 		case "native": {
 			const own = OWN_UPDATE[id];
-			if (!own)
+			// `claude update` of this older kind removes the launcher of a newer install.
+			if (/\/\.claude\/local\//.test(detected.realPath.replaceAll("\\", "/")))
 				return {
 					kind: "manual",
-					reason: "ytimesy cannot update this copy. Run this in a terminal.",
-					command: id === "codex" ? CODEX_INSTALL_SCRIPT : info.manualCommand,
+					reason: "This is an older kind of install. Run this in a terminal.",
+					command: info.manualCommand,
 				};
 			return {
 				kind: "run",
+				env: NO_OTHER_COPIES,
 				file: detected.file,
 				args: own,
 				display: `${info.bin} ${own.join(" ")}`,
@@ -158,19 +152,11 @@ export function planUpdate(
 		}
 		case "homebrew": {
 			const cask =
-				detected.brew === "cask"
-					? brewName(detected.realPath, "caskroom")
-					: null;
-			const formula =
-				detected.brew === "formula"
-					? brewName(detected.realPath, "cellar")
-					: null;
+				detected.brew === "cask" ? brewName(detected.realPath) : null;
 			const args =
 				cask && BREW_CASKS[id].includes(cask)
 					? ["upgrade", "--cask", cask]
-					: formula && BREW_FORMULAE[id].includes(formula)
-						? ["upgrade", formula]
-						: null;
+					: null;
 			if (!args)
 				return {
 					kind: "manual",
@@ -200,6 +186,118 @@ export function planUpdate(
 				command: info.manualCommand,
 			};
 	}
+}
+
+type RunPlan = Extract<UpdatePlan, { kind: "run" }>;
+
+/**
+ * Claude Code's own commands clear away other copies: `claude install` runs
+ * `npm uninstall -g @anthropic-ai/claude-code` (read in 2.1.112 and 2.1.321;
+ * `claude update` of its own install does not). ytimesy never runs `install`,
+ * and an update runs where npm's global folder is an empty one, so a later
+ * version that cleans up more still finds nothing of the person's.
+ */
+const EMPTY_PREFIX = path.join(os.tmpdir(), "ytimesy-no-npm-copies");
+const NO_OTHER_COPIES = {
+	npm_config_prefix: EMPTY_PREFIX,
+	// npm reads both spellings, and the person may have set this one.
+	NPM_CONFIG_PREFIX: EMPTY_PREFIX,
+};
+
+export type AutoPlan = {
+	/** Done first, with the working copy untouched: a failed download changes nothing. */
+	readonly before?: RunPlan;
+	readonly update: RunPlan;
+	/** Puts the old version back if the update left none that runs: npm again, or the link to the old file. */
+	readonly restore?: RunPlan;
+	readonly relink?: { readonly link: string; readonly target: string };
+	/** For the person, if nothing brought a working copy back. */
+	readonly repair: string;
+	/** The file is replaced in place: for a moment there is none. */
+	readonly inPlace: boolean;
+};
+
+const PLAIN_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+/**
+ * The same allow-list, for an update nobody watches. npm removes the old copy
+ * before it downloads the new one (measured: no `claude` for 6 s, as long as
+ * the download takes), so the download goes first and the swap is 1.3 s. It
+ * installs into the very folder the copy is in, and only where this user may
+ * write. Its own installer only where the launcher is the link it made.
+ * Homebrew is left to the person: what a failed upgrade leaves was not proven,
+ * and the old version cannot be put back. Null: leave it to the person.
+ */
+export function planAutoUpdate(
+	detected: DetectedCli,
+	context: Parameters<typeof planUpdate>[1] & {
+		readonly latest: string;
+		readonly arch?: string;
+		readonly writable?: (folder: string) => boolean;
+	},
+): AutoPlan | null {
+	const plan = planUpdate(detected, context);
+	if (plan.kind !== "run" || !PLAIN_VERSION.test(context.latest)) return null;
+	if (
+		detected.method === "native" &&
+		detected.file !== detected.realPath &&
+		detected.realPath.includes("/.local/share/claude/versions/")
+	)
+		return {
+			update: plan,
+			relink: { link: detected.file, target: detected.realPath },
+			repair: "curl -fsSL https://claude.ai/install.sh | bash",
+			inPlace: false,
+		};
+	if (detected.method !== "npm") return null;
+	const { npmPackage } = CLI_INFO[detected.id];
+	const at = detected.realPath.indexOf(`/lib/node_modules/${npmPackage}/`);
+	if (at <= 0) return null;
+	const prefix = detected.realPath.slice(0, at);
+	const writable =
+		context.writable ??
+		((folder) => {
+			try {
+				fs.accessSync(folder, fs.constants.W_OK);
+				return true;
+			} catch {
+				return false;
+			}
+		});
+	if (
+		!writable(path.join(prefix, "lib", "node_modules")) ||
+		!writable(path.join(prefix, "bin"))
+	)
+		return null;
+	const step = (args: readonly string[]): RunPlan => ({
+		...plan,
+		args,
+		display: `npm ${args.join(" ")}`,
+	});
+	const install = (version: string) =>
+		step([
+			"install",
+			"-g",
+			"--prefix",
+			prefix,
+			"--prefer-offline",
+			`${npmPackage}@${version}`,
+		]);
+	const platform = `${npmPackage}-${context.platform ?? process.platform}-${context.arch ?? process.arch}`;
+	return {
+		before: step([
+			"cache",
+			"add",
+			`${npmPackage}@${context.latest}`,
+			`${platform}@${context.latest}`,
+		]),
+		update: install(context.latest),
+		repair: `npm install -g --prefix ${/^[\w@%+=:,./-]+$/.test(prefix) ? prefix : `'${prefix.replaceAll("'", "'\\''")}'`} ${npmPackage}@latest`,
+		...(detected.version && PLAIN_VERSION.test(detected.version)
+			? { restore: install(detected.version) }
+			: {}),
+		inPlace: true,
+	};
 }
 
 const ANSI = new RegExp(
@@ -270,6 +368,12 @@ export function runUpdate(
 		readonly platform?: NodeJS.Platform;
 		readonly onLine: (line: string) => void;
 		readonly timeoutMs?: number;
+		/**
+		 * It goes on if the app quits meanwhile: npm stopped between removing the
+		 * old copy and placing the new one would leave no `claude` at all. No
+		 * pipes (they would break with the app), so no lines either.
+		 */
+		readonly outlivesApp?: boolean;
 		readonly spawn?: typeof nodeSpawn;
 	},
 ): Promise<UpdateRun> {
@@ -294,8 +398,12 @@ export function runUpdate(
 		}, input.timeoutMs ?? UPDATE_TIMEOUT_MS);
 		try {
 			child = (input.spawn ?? spawn)(plan.file, [...plan.args], {
-				env: cleanEnv(input.env, plan.pathFirst, input.platform),
-				stdio: ["ignore", "pipe", "pipe"],
+				env: {
+					...cleanEnv(input.env, plan.pathFirst, input.platform),
+					...plan.env,
+				},
+				stdio: input.outlivesApp ? "ignore" : ["ignore", "pipe", "pipe"],
+				detached: input.outlivesApp === true,
 				windowsHide: true,
 				shell: false,
 			});

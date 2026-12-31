@@ -88,6 +88,7 @@ import {
 	confirmPush,
 } from "../confirm.ts";
 import {
+	claudeAutoUpdateFirstCheck,
 	codexBackendFetch,
 	devAddFolder,
 	devAutoConfirm,
@@ -131,6 +132,15 @@ import { registerChatFilesIpc } from "./chat-files-ipc.ts";
 import { checkChatFolder } from "./chat-folder.ts";
 import { createChatsCall } from "./chats-bridge.ts";
 import { chatFolderStatus, chooseChatFolder } from "./choose-chat-folder.ts";
+import {
+	type AutoUpdate,
+	CHECK_EVERY_MS,
+	claudeOpenHere,
+	createAutoUpdate,
+	FIRST_CHECK_MS,
+	updatesTurnedOff,
+	WAITING_CHECK_MS,
+} from "./cli-tools/auto-update.ts";
 import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
 import { createLatest } from "./cli-tools/latest.ts";
 import { createCliTools } from "./cli-tools/manager.ts";
@@ -2088,9 +2098,9 @@ export async function startLocalChats(input: {
 		fromApp: input.fromApp,
 		directory: localMemoryDirectory(input.userData),
 	});
-	// The command line tools (Claude Code, Codex, Grok): found, their versions
-	// read, updated with one click after a native question. Nothing about them
-	// leaves this computer; the newest versions come from npm's public registry.
+	// Claude Code: found, its version read, updated with one click after a native
+	// question, or by itself when it is too old for a listed model. Nothing about
+	// it leaves this computer; the newest version comes from npm's public registry.
 	const sendToApp = (channel: string, value: unknown) => {
 		for (const window of BrowserWindow.getAllWindows()) {
 			const contents = window.webContents;
@@ -2098,7 +2108,15 @@ export async function startLocalChats(input: {
 				contents.send(channel, value);
 		}
 	};
+	const toRunner = (command: RunnerWorkerCommand) =>
+		worker?.postMessage(command);
+	let autoUpdate: AutoUpdate | undefined;
+	const firstAutoUpdate = claudeAutoUpdateFirstCheck(
+		{ packaged: app.isPackaged, env },
+		FIRST_CHECK_MS,
+	);
 	const cliTools = createCliTools({
+		autoUpdate: () => autoUpdate?.view() ?? { on: false },
 		env,
 		claudeRouteBinary: () => claudeCodeBinary(env),
 		latest: createLatest({
@@ -2122,6 +2140,7 @@ export async function startLocalChats(input: {
 		progress: (progress) => sendToApp(CHANNELS.localCliToolsProgress, progress),
 		// The picker's Claude Code and the web list read the new version at once.
 		onUpdated: async () => {
+			toRunner({ type: "claude-cli-updated", byItselfTo: null });
 			await lookForRequirements();
 		},
 	});
@@ -2129,7 +2148,35 @@ export async function startLocalChats(input: {
 		ipc: ipcMain,
 		fromApp: input.fromApp,
 		manager: cliTools,
+		setAutoUpdate: (on) => autoUpdate?.set(on),
 	});
+	autoUpdate = createAutoUpdate({
+		file: path.join(input.userData, "cli-auto-update.json"),
+		claude: async () =>
+			(await cliTools.status()).tools.find((tool) => tool.id === "claude"),
+		busy: () => runner.running > 0 || claudePids.running.length > 0,
+		openElsewhere: () => claudeOpenHere(),
+		turnedOff: () => updatesTurnedOff(env, env.HOME ?? os.homedir()),
+		update: (guard) =>
+			cliTools.updateClaude(guard, (on) =>
+				toRunner({ type: "claude-cli-swap", on }),
+			),
+		updated: (version) => {
+			toRunner({ type: "claude-cli-updated", byItselfTo: version });
+			cliTools.publish();
+			void lookForRequirements().catch(() => undefined);
+		},
+	});
+	const checkClaudeVersion = async () => {
+		const result = await autoUpdate?.check().catch(() => "failed" as const);
+		const next = result === "waiting" ? WAITING_CHECK_MS : CHECK_EVERY_MS;
+		setTimeout(
+			checkClaudeVersion,
+			app.isPackaged ? next : (firstAutoUpdate ?? next),
+		).unref();
+	};
+	if (firstAutoUpdate !== null)
+		setTimeout(checkClaudeVersion, firstAutoUpdate).unref();
 	// Found in the background at start, so the first question answers at once.
 	void cliTools.status().catch(() => undefined);
 	// The ChatGPT plan's sign-in (device-codex.ts): the code is shown in the

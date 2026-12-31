@@ -6,6 +6,7 @@ import { CircleAlert, Folder, Laptop, Plus } from "lucide-react";
 import { lazy, type ReactNode, Suspense, useState } from "react";
 import { toast } from "sonner";
 import { turnOnComputer } from "#/domain/auto-pair";
+import { ONLY_CLAUDE_UPDATES } from "#/domain/cli-tools-view";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
 import {
 	LOCAL_CHAT_WARNING,
@@ -121,7 +122,7 @@ export function LocalComputerSetup({
 			</section>
 			{desktopBridge()?.local?.cliTools ? (
 				<Suspense fallback={<CliToolsPlaceholder />}>
-					<CliToolsSection />
+					<CliToolsSection computer={state} />
 				</Suspense>
 			) : null}
 			{desktopBridge()?.computer ? (
@@ -346,9 +347,12 @@ function ComputerSection({
 function CliToolsPlaceholder() {
 	return (
 		<section className="settings-section" aria-hidden="true">
-			<Head title="Command line tools" description="Found on this computer." />
+			<Head title="Command line tools" description={ONLY_CLAUDE_UPDATES} />
 			<ul className="settings-group">
-				{[0, 1, 2].map((row) => (
+				{(desktopBridge()?.local?.cliTools?.setAutoUpdate
+					? [0, 1, 2, 3]
+					: [0, 1, 2]
+				).map((row) => (
 					<li key={row} className="settings-row">
 						<div className="settings-row-text">
 							<span className="settings-row-title">&nbsp;</span>

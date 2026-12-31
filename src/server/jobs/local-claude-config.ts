@@ -111,6 +111,21 @@ export function installedClaudeVersion(
 	return version;
 }
 
+let updatedLine: string | null = null;
+
+/** The app updated Claude Code: its version is read again, and the next Claude turn says so when it did that by itself. */
+export function claudeCliUpdated(byItselfTo: string | null) {
+	versions.clear();
+	updatedLine = byItselfTo ? `Claude Code updated to ${byItselfTo}.` : null;
+}
+
+/** That line, once. */
+export function takeClaudeUpdatedLine(): string | null {
+	const line = updatedLine;
+	updatedLine = null;
+	return line;
+}
+
 function noteFile(env: NodeJS.ProcessEnv) {
 	return path.join(
 		env.YTIMESY_STATE_DIR ?? path.join(env.HOME ?? os.homedir(), ".ytimesy"),

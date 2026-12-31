@@ -34,20 +34,22 @@ describe("classifyInstall", () => {
 		["claude", "/Users/u/.local/share/claude/versions/2.1.3/claude", "native"],
 		["claude", "/Users/u/.claude/local/node_modules/.bin/claude", "native"],
 		["claude", "/opt/homebrew/Caskroom/claude-code/2.1.3/claude", "homebrew"],
-		["codex", "/opt/homebrew/Cellar/codex/0.1.0/bin/codex", "homebrew"],
 		[
-			"codex",
-			"/Users/u/.nvm/versions/node/v22/lib/node_modules/@openai/codex/bin/codex.js",
+			"claude",
+			"/Users/u/.nvm/versions/node/v22/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
 			"npm",
 		],
-		["grok", "/Applications/cmux.app/Contents/Resources/bin/grok", "bundled"],
-		["grok", "/Users/u/.grok/bin/grok", "native"],
 		[
-			"codex",
-			"/Users/u/.bun/install/global/node_modules/@openai/codex/x",
+			"claude",
+			"/Applications/cmux.app/Contents/Resources/bin/claude",
+			"bundled",
+		],
+		[
+			"claude",
+			"/Users/u/.bun/install/global/node_modules/@anthropic-ai/claude-code/x",
 			"unknown",
 		],
-		["codex", "/somewhere/odd/codex", "unknown"],
+		["claude", "/somewhere/odd/claude", "unknown"],
 	];
 	it.each(cases)("%s at %s is %s", (id, realPath, method) => {
 		expect(classifyInstall(id as "claude", realPath).method).toBe(method);
@@ -55,10 +57,12 @@ describe("classifyInstall", () => {
 
 	it("tells a Homebrew cask from a formula", () => {
 		expect(
-			classifyInstall("codex", "/opt/homebrew/Caskroom/codex/1/codex").brew,
+			classifyInstall("claude", "/opt/homebrew/Caskroom/claude-code/1/claude")
+				.brew,
 		).toBe("cask");
 		expect(
-			classifyInstall("codex", "/opt/homebrew/Cellar/codex/1/bin/codex").brew,
+			classifyInstall("claude", "/opt/homebrew/Cellar/claude/1/bin/claude")
+				.brew,
 		).toBe("formula");
 	});
 });
@@ -106,25 +110,20 @@ describe("npmPrefix", () => {
 });
 
 describe("searchFolders", () => {
-	it("looks at Claude's own places before PATH, and at PATH first for the others", () => {
+	it("looks at Claude's own places before PATH", () => {
 		const input = {
 			env: { PATH: "/mine/bin" },
 			home: "/h",
 			platform: "linux" as const,
 		};
-		const claude = searchFolders("claude", input).folders;
+		const claude = searchFolders(input).folders;
 		expect(claude.indexOf("/h/.claude/local")).toBeLessThan(
 			claude.indexOf("/mine/bin"),
 		);
-		const codex = searchFolders("codex", input).folders;
-		expect(codex[0]).toBe("/mine/bin");
-		expect(codex).toContain("/opt/homebrew/bin");
-		expect(codex).toContain("/usr/local/bin");
 	});
 
 	it("adds the npm prefix and apps' own bin folders", () => {
 		const { folders } = searchFolders(
-			"codex",
 			{
 				env: { NPM_CONFIG_PREFIX: "/np" },
 				home: "/h",
@@ -138,7 +137,7 @@ describe("searchFolders", () => {
 	});
 
 	it("puts the file the Claude route runs first", () => {
-		const { extraFiles } = searchFolders("claude", {
+		const { extraFiles } = searchFolders({
 			env: {},
 			home: "/h",
 			platform: "linux",
@@ -146,7 +145,7 @@ describe("searchFolders", () => {
 		});
 		expect(extraFiles).toEqual(["/custom/claude"]);
 		expect(
-			searchFolders("claude", {
+			searchFolders({
 				env: {},
 				home: "/h",
 				claudeRouteBinary: "claude",
@@ -162,22 +161,22 @@ describe("detectCli", () => {
 			dir,
 			"lib",
 			"node_modules",
-			"@openai",
-			"codex",
+			"@anthropic-ai",
+			"claude-code",
 			"bin",
-			"codex",
+			"claude",
 		);
-		script(real, 'echo "codex-cli 0.150.0"');
+		script(real, 'echo "0.150.0"');
 		fs.mkdirSync(path.join(dir, "bin"));
-		fs.symlinkSync(real, path.join(dir, "bin", "codex"));
-		const found = await detectCli("codex", {
+		fs.symlinkSync(real, path.join(dir, "bin", "claude"));
+		const found = await detectCli("claude", {
 			env: { PATH: path.join(dir, "bin") },
 			home: path.join(dir, "home"),
 			platform: "darwin",
 			usualFolders: [],
 		});
 		expect(found).toMatchObject({
-			id: "codex",
+			id: "claude",
 			version: "0.150.0",
 			method: "npm",
 			realPath: real,
@@ -192,10 +191,10 @@ describe("detectCli", () => {
 			"Contents",
 			"Resources",
 			"bin",
-			"grok",
+			"claude",
 		);
-		script(bin, 'echo "grok 1.0.2"');
-		const found = await detectCli("grok", {
+		script(bin, 'echo "1.0.2"');
+		const found = await detectCli("claude", {
 			env: { PATH: path.dirname(bin) },
 			home: path.join(dir, "home"),
 			platform: "darwin",
@@ -245,7 +244,7 @@ describe("detectCli", () => {
 	it("is null when no copy is there", async () => {
 		const dir = root();
 		expect(
-			await detectCli("codex", {
+			await detectCli("claude", {
 				env: { PATH: dir },
 				home: path.join(dir, "home"),
 				platform: "linux",
@@ -256,8 +255,8 @@ describe("detectCli", () => {
 
 	it("keeps a copy that does not answer --version, as installed with no version", async () => {
 		const dir = root();
-		script(path.join(dir, "grok"), "exit 3");
-		const found = await detectCli("grok", {
+		script(path.join(dir, "claude"), "exit 3");
+		const found = await detectCli("claude", {
 			env: { PATH: dir },
 			home: path.join(dir, "home"),
 			platform: "linux",
@@ -270,10 +269,10 @@ describe("detectCli", () => {
 		const dir = root();
 		const out = path.join(dir, "seen.txt");
 		script(
-			path.join(dir, "codex"),
-			`echo "$OPENAI_API_KEY|$ANTHROPIC_API_KEY|$XAI_API_KEY|$GITHUB_TOKEN" > "${out}"; echo "codex-cli 1.2.3"`,
+			path.join(dir, "claude"),
+			`echo "$OPENAI_API_KEY|$ANTHROPIC_API_KEY|$XAI_API_KEY|$GITHUB_TOKEN" > "${out}"; echo "1.2.3"`,
 		);
-		await detectCli("codex", {
+		await detectCli("claude", {
 			env: {
 				PATH: dir,
 				OPENAI_API_KEY: "a",
@@ -290,9 +289,9 @@ describe("detectCli", () => {
 
 	it("gives up on a copy that hangs after five seconds", async () => {
 		const dir = root();
-		script(path.join(dir, "codex"), "sleep 30");
+		script(path.join(dir, "claude"), "sleep 30");
 		const started = Date.now();
-		const found = await detectCli("codex", {
+		const found = await detectCli("claude", {
 			env: { PATH: dir },
 			home: path.join(dir, "home"),
 			platform: "linux",
@@ -312,7 +311,7 @@ describe("detectCli", () => {
 });
 
 describe("Windows shims", () => {
-	const shim = "C:\\Users\\Ann Lee\\AppData\\Roaming\\npm\\codex.cmd";
+	const shim = "C:\\Users\\Ann Lee\\AppData\\Roaming\\npm\\claude.cmd";
 	it("starts a .cmd shim through cmd.exe (Node refuses to run it directly)", () => {
 		const launch = windowsLaunch(shim, ["--version"], "win32", {
 			ComSpec: "C:\\Windows\\System32\\cmd.exe",
@@ -330,8 +329,8 @@ describe("Windows shims", () => {
 			verbatim: false,
 		});
 		expect(
-			windowsLaunch("/usr/bin/codex.cmd", ["--version"], "linux", {}),
-		).toMatchObject({ file: "/usr/bin/codex.cmd", verbatim: false });
+			windowsLaunch("/usr/bin/claude.cmd", ["--version"], "linux", {}),
+		).toMatchObject({ file: "/usr/bin/claude.cmd", verbatim: false });
 	});
 	it("refuses an argument or path cmd.exe would read as syntax", () => {
 		expect(() =>
@@ -341,11 +340,11 @@ describe("Windows shims", () => {
 			windowsLaunch("C:\\a%PATH%\\x.cmd", ["--version"], "win32", {}),
 		).toThrow(/unsafe/);
 	});
-	it("finds a codex.cmd in the npm folder and runs it through cmd.exe", async () => {
+	it("finds a claude.cmd in the npm folder and runs it through cmd.exe", async () => {
 		const dir = root();
 		const npm = path.join(dir, "AppData", "Roaming", "npm");
 		fs.mkdirSync(npm, { recursive: true });
-		fs.writeFileSync(path.join(npm, "codex.cmd"), "@echo off\r\n");
+		fs.writeFileSync(path.join(npm, "claude.cmd"), "@echo off\r\n");
 		const calls: { file: string; args: readonly string[] }[] = [];
 		const exec = ((
 			file: string,
@@ -354,9 +353,9 @@ describe("Windows shims", () => {
 			done: (error: null, out: string, err: string) => void,
 		) => {
 			calls.push({ file, args });
-			done(null, "codex-cli 0.150.0\n", "");
+			done(null, "0.150.0\n", "");
 		}) as never;
-		const found = await detectCli("codex", {
+		const found = await detectCli("claude", {
 			env: {
 				PATH: "",
 				APPDATA: path.join(dir, "AppData", "Roaming"),
@@ -367,7 +366,7 @@ describe("Windows shims", () => {
 			exec,
 		});
 		expect(found?.version).toBe("0.150.0");
-		expect(found?.file.endsWith("codex.cmd")).toBe(true);
+		expect(found?.file.endsWith("claude.cmd")).toBe(true);
 		expect(calls[0]?.file).toBe("cmd.exe");
 		expect(calls[0]?.args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
 	});

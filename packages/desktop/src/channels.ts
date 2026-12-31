@@ -104,6 +104,7 @@ export const CHANNELS = {
 	localCliToolsStatus: "ytimesy:local-cli-tools-status",
 	localCliToolsRefresh: "ytimesy:local-cli-tools-refresh",
 	localCliToolsUpdate: "ytimesy:local-cli-tools-update",
+	localCliToolsAutoUpdate: "ytimesy:local-cli-tools-auto-update",
 	/** Pushed to app pages: the tools' state changed (a newest version arrived, an update ended). */
 	localCliToolsState: "ytimesy:local-cli-tools-state",
 	/** Pushed to app pages while an update runs: one short line at a time. */

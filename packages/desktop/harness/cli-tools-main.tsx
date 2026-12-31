@@ -36,7 +36,7 @@ function Picker() {
 
 createRoot(document.getElementById("root") as HTMLElement).render(
 	<QueryClientProvider client={new QueryClient()}>
-		<CliToolsSection />
+		<CliToolsSection computer={{ providers: ["codex"] }} />
 	</QueryClientProvider>,
 );
 createRoot(document.getElementById("picker") as HTMLElement).render(

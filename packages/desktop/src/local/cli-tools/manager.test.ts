@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type {
 	CliId,
@@ -25,11 +28,12 @@ function setup(options: {
 		permission?: boolean;
 	};
 	afterRun?: Partial<Record<CliId, DetectedCli | null>>;
+	env?: NodeJS.ProcessEnv;
+	route?: string;
+	step?: (args: readonly string[], installed: Record<string, unknown>) => void;
 }) {
 	const installed: Record<string, DetectedCli | null> = {
 		claude: null,
-		codex: null,
-		grok: null,
 		...options.installed,
 	};
 	const latest: Latest = {
@@ -45,7 +49,11 @@ function setup(options: {
 	const asked: unknown[] = [];
 	const onUpdated = vi.fn();
 	const run = vi.fn(
-		async (_plan: unknown, runInput: { onLine: (l: string) => void }) => {
+		async (
+			plan: { args: readonly string[] },
+			runInput: { onLine: (l: string) => void },
+		) => {
+			options.step?.(plan.args, installed);
 			runInput.onLine("working");
 			const outcome = options.run?.(installed) ?? { ok: true };
 			if (options.afterRun) Object.assign(installed, options.afterRun);
@@ -53,8 +61,10 @@ function setup(options: {
 		},
 	);
 	const manager = createCliTools({
-		env: { PATH: "/x" },
+		env: options.env ?? { PATH: "/x" },
 		platform: "linux",
+		pause: async () => undefined,
+		...(options.route ? { claudeRouteBinary: () => options.route } : {}),
 		latest,
 		detect: async (id) => installed[id] ?? null,
 		run: run as never,
@@ -70,18 +80,12 @@ function setup(options: {
 }
 
 describe("status", () => {
-	it("shows up to date, update available and not installed", async () => {
+	it("shows update available, and not installed", async () => {
 		const { manager } = setup({
 			installed: {
 				claude: copy("claude", "2.1.300"),
-				codex: copy(
-					"codex",
-					"0.174.0",
-					"npm",
-					"/n/lib/node_modules/@openai/codex/bin/codex.js",
-				),
 			},
-			latest: { claude: "2.1.337", codex: "0.174.0", grok: "1.0.104" },
+			latest: { claude: "2.1.337" },
 		});
 		const state = await manager.status();
 		const by = Object.fromEntries(state.tools.map((tool) => [tool.id, tool]));
@@ -92,8 +96,8 @@ describe("status", () => {
 			version: "2.1.300",
 			latest: "2.1.337",
 		});
-		expect(by.codex?.status).toBe("up-to-date");
-		expect(by.grok).toMatchObject({
+		expect(state.tools).toHaveLength(1);
+		expect((await setup({}).manager.status()).tools[0]).toMatchObject({
 			status: "not-installed",
 			installed: false,
 		});
@@ -115,19 +119,19 @@ describe("status", () => {
 	it("cannot update a copy inside another app and says how", async () => {
 		const { manager } = setup({
 			installed: {
-				grok: copy(
-					"grok",
+				claude: copy(
+					"claude",
 					"1.0.2",
 					"bundled",
-					"/Applications/Fake.app/Contents/Resources/bin/grok",
+					"/Applications/Fake.app/Contents/Resources/bin/claude",
 				),
 			},
-			latest: { grok: "1.0.104" },
+			latest: { claude: "2.1.337" },
 		});
-		const grok = (await manager.status()).tools.find(
-			(tool) => tool.id === "grok",
+		const bundled = (await manager.status()).tools.find(
+			(tool) => tool.id === "claude",
 		);
-		expect(grok).toMatchObject({
+		expect(bundled).toMatchObject({
 			status: "update-available",
 			canUpdate: false,
 			manual: "This copy is part of Fake. Update it from that app.",
@@ -219,15 +223,15 @@ describe("update", () => {
 	it("never runs a copy that is bundled in another app or has no plan", async () => {
 		const { manager, run, asked } = setup({
 			installed: {
-				grok: copy(
-					"grok",
+				claude: copy(
+					"claude",
 					"1.0.2",
 					"bundled",
-					"/Applications/Fake.app/Contents/Resources/bin/grok",
+					"/Applications/Fake.app/Contents/Resources/bin/claude",
 				),
 			},
 		});
-		const result = await manager.update("grok");
+		const result = await manager.update("claude");
 		expect(result).toMatchObject({ ok: false });
 		expect(result.message).toMatch(/part of Fake/);
 		expect(run).not.toHaveBeenCalled();
@@ -240,6 +244,8 @@ describe("update", () => {
 		});
 		for (const hostile of [
 			"claude; rm -rf /",
+			"codex",
+			"grok",
 			"../claude",
 			{ id: "claude" },
 			null,
@@ -271,5 +277,119 @@ describe("update", () => {
 		});
 		release();
 		await first;
+	});
+});
+
+describe("updateClaude: without a question", () => {
+	const NPM = "/n/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe";
+	const nativeCopy = (version: string): DetectedCli => ({
+		id: "claude",
+		file: "/h/.local/bin/claude",
+		realPath: `/h/.local/share/claude/versions/${version}`,
+		version,
+		method: "native",
+	});
+	const native = {
+		installed: { claude: nativeCopy("2.1.321") },
+		latest: { claude: "2.1.358" },
+		afterRun: { claude: nativeCopy("2.1.358") },
+	};
+	const yes = async () => true;
+	const quiet = () => undefined;
+
+	it("runs the same allow-listed command, asks nobody, and holds no start for Claude's own installer", async () => {
+		const { manager, run, asked } = setup(native);
+		const swapping = vi.fn();
+		expect(await manager.updateClaude(yes, swapping)).toEqual({
+			ok: true,
+			version: "2.1.358",
+		});
+		expect(asked).toEqual([]);
+		expect(run.mock.calls[0]?.[0]).toMatchObject({ args: ["update"] });
+		expect(swapping).not.toHaveBeenCalled();
+	});
+
+	it("touches nothing when something opened meanwhile", async () => {
+		const { manager, run } = setup(native);
+		expect(await manager.updateClaude(async () => false, quiet)).toEqual({
+			ok: false,
+			waited: true,
+		});
+		expect(run).not.toHaveBeenCalled();
+	});
+
+	it("reports a version that did not move as not updated", async () => {
+		const { manager } = setup({ ...native, afterRun: {} });
+		expect(await manager.updateClaude(yes, quiet)).toEqual({ ok: false });
+	});
+
+	it("never updates a copy other than the one the chats run, nor counts one as the result", async () => {
+		const other = setup({ ...native, route: "/h/other/claude" });
+		expect(await other.manager.updateClaude(yes, quiet)).toEqual({ ok: false });
+		expect(other.run).not.toHaveBeenCalled();
+		// The update broke its copy; a newer one elsewhere is not it.
+		const broken = setup({
+			...native,
+			afterRun: {
+				claude: copy("claude", "2.1.358", "homebrew", "/opt/x/claude"),
+			},
+		});
+		expect(await broken.manager.updateClaude(yes, quiet)).toEqual({
+			ok: false,
+			broken: true,
+		});
+	});
+
+	it("leaves a copy it may not write alone", async () => {
+		const { manager, run } = setup({
+			installed: { claude: copy("claude", "2.1.321", "npm", NPM) },
+			latest: { claude: "2.1.358" },
+		});
+		expect(await manager.updateClaude(yes, quiet)).toEqual({ ok: false });
+		expect(run).not.toHaveBeenCalled();
+	});
+
+	it("npm: downloads before starts are held, and puts the old version back when the swap leaves none", async () => {
+		const prefix = fs.mkdtempSync(path.join(os.tmpdir(), "ytimesy-npm-"));
+		try {
+			const real = path.join(
+				prefix,
+				"lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+			);
+			fs.mkdirSync(path.dirname(real), { recursive: true });
+			fs.mkdirSync(path.join(prefix, "bin"));
+			fs.writeFileSync(path.join(prefix, "bin", "npm"), "", { mode: 0o755 });
+			const order: string[] = [];
+			const old = copy("claude", "2.1.321", "npm", real);
+			const { manager } = setup({
+				env: { PATH: path.join(prefix, "bin") },
+				installed: { claude: old },
+				latest: { claude: "2.1.358" },
+				step: (args, installed) => {
+					order.push(`${args[0]} ${args.at(-1)?.split("@").at(-1)}`);
+					if (args[0] === "install")
+						installed.claude = args.at(-1)?.endsWith("@2.1.321") ? old : null;
+				},
+			});
+			const outcome = await manager.updateClaude(
+				async () => {
+					order.push("guard");
+					return true;
+				},
+				(on) => order.push(on ? "hold" : "release"),
+			);
+			expect(outcome).toEqual({ ok: false });
+			expect(order).toEqual([
+				"cache 2.1.358",
+				"hold",
+				"guard",
+				"install 2.1.358",
+				"install 2.1.321",
+				"release",
+			]);
+			expect((await manager.status()).tools[0]?.version).toBe("2.1.321");
+		} finally {
+			fs.rmSync(prefix, { recursive: true, force: true });
+		}
 	});
 });
