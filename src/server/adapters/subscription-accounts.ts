@@ -8,6 +8,7 @@ import {
 	grokPlanUsageBars,
 	grokPlanUsageFromJson,
 } from "#/domain/grok-plan-usage";
+import type { ConnectedModel } from "#/domain/model-connection";
 import type { PlanUsageBar } from "#/domain/plan-usage-bars";
 import {
 	accountAfterLimit,
@@ -429,6 +430,8 @@ export async function addGrokAccount(
 	userId: string,
 	input: {
 		label: string;
+		/** What xAI listed for this account; null when it could not be read. */
+		models?: readonly ConnectedModel[] | null;
 		sealedAuth: (accountId: string, slotRowId: string) => Promise<string>;
 	},
 ): Promise<"added" | "full" | "no-main"> {
@@ -443,8 +446,8 @@ export async function addGrokAccount(
 	if (main.n + 1 >= MAX_ACCOUNTS_PER_PROVIDER) return "full";
 	const id = crypto.randomUUID();
 	await client.query(
-		`insert into subscription_account(id,user_id,provider,label,external_id,sealed_auth,priority)
-		 values($1,$2,'grok',$3,$5,$4,
+		`insert into subscription_account(id,user_id,provider,label,external_id,sealed_auth,plan_usage,priority)
+		 values($1,$2,'grok',$3,$5,$4,$6::jsonb,
 		 (select coalesce(max(priority),0)+1 from subscription_account where user_id=$2 and provider='grok'))`,
 		[
 			id,
@@ -453,6 +456,12 @@ export async function addGrokAccount(
 			await input.sealedAuth(id, main.id),
 			// The account's own id is its external id: xAI names no stable one.
 			id,
+			// Its own list waits with it, for when it comes into use.
+			input.models?.length
+				? JSON.stringify({
+						grokModels: { checkedAt: Date.now(), models: input.models },
+					})
+				: null,
 		],
 	);
 	return "added";

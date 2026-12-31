@@ -1,8 +1,11 @@
-import { requestMemo } from "./request-memo";
 import { randomUUID } from "node:crypto";
 import type { PublicModelConnection } from "#/domain/model-connection";
-import { xaiSubscriptionEnabled } from "#/domain/xai-subscription";
+import {
+	grokPlanModels,
+	xaiSubscriptionEnabled,
+} from "#/domain/xai-subscription";
 import { database } from "./database";
+import { requestMemo } from "./request-memo";
 
 export type StoredModelConnection = PublicModelConnection & {
 	sealedCredential: string;
@@ -19,7 +22,11 @@ function publicRow<T extends PublicModelConnection>(
 	row: T & { subscription?: PublicModelConnection["subscription"] | null },
 ): T {
 	const { subscription, ...rest } = row;
-	return (subscription ? { ...rest, subscription } : rest) as T;
+	return (
+		subscription
+			? { ...rest, models: grokPlanModels(rest.models ?? []), subscription }
+			: rest
+	) as T;
 }
 
 export async function listModelConnections(

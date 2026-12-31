@@ -912,6 +912,24 @@ describe("Grok accounts", () => {
 			(await db.query("select 1 from model_connection")).rows,
 		).toHaveLength(0);
 	});
+	it("an added account comes into use with the list xAI gave at its own sign-in", async () => {
+		await twoGrok();
+		const client = {
+			query: (sql: string, values?: unknown[]) =>
+				holder.query(sql, values as unknown[]),
+		};
+		await addGrokAccount(client, user, {
+			label: "Ultra",
+			models: [{ id: "grok-5-beta", label: "x", toolStreamingVerified: false }],
+			sealedAuth: (id, rowId) =>
+				extraAccountSeal(user, id, xaiTokens(9, rowId)),
+		});
+		const ultra = (await grokOnly()).find((a) => a.label === "Ultra");
+		await activateSubscriptionAccount(user, "grok", ultra?.id ?? "");
+		const row = (await db.query("select models from model_connection"))
+			.rows[0] as { models: { id: string }[] };
+		expect(row.models.map((model) => model.id)).toEqual(["grok-5-beta"]);
+	});
 	it("adds another account only when a main one exists, up to the cap", async () => {
 		const client = {
 			query: (sql: string, values?: unknown[]) =>
