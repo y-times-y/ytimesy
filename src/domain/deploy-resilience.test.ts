@@ -52,6 +52,8 @@ it("reconnects a dropped live socket silently, unless the relay said why", () =>
 });
 
 it("names the start failures that used to read as an unknown provider error", () => {
+	const saved =
+		"Your messages are saved; changes that were not pushed may exist only on that machine.";
 	for (const [raw, reason] of [
 		[
 			"An earlier start of this machine was still finishing.",
@@ -78,7 +80,7 @@ it("names the start failures that used to read as an unknown provider error", ()
 			// Terminal (nothing to retry): the old wording. Everything else is
 			// retried for 15 minutes first and ends calm.
 			reason === "this deployment is missing a machine setting"
-				? `The chat's machine could not start: ${reason}. Retry; your work is preserved.`
-				: "Couldn't start your workspace right now. Your message and work are saved; ytimesy tries again when you send your next message.",
+				? `The chat's machine could not start: ${reason}. Retry in a moment. ${saved}`
+				: `Couldn't start your workspace right now. ytimesy tries again when you send your next message. ${saved}`,
 		);
 });
