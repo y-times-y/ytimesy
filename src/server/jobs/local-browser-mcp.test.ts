@@ -9,6 +9,20 @@ import {
 	startLocalBrowserMcp,
 } from "./local-browser-mcp";
 
+/** What the endpoint answers, by method: only the parts these tests read. */
+type Reply<Result> = { result: Result };
+type InitializeReply = Reply<{ serverInfo: { name: string } }>;
+type ToolListReply = Reply<{
+	tools: {
+		name: string;
+		inputSchema: { properties: Record<string, unknown> };
+	}[];
+}>;
+type ToolCallReply = Reply<{
+	isError?: boolean;
+	content: { type: string; text?: string }[];
+}>;
+
 let running: LocalBrowserMcp | undefined;
 afterEach(async () => {
 	await running?.close();
@@ -61,13 +75,13 @@ describe("the built-in browser as MCP tools for Claude Code", () => {
 		expect(
 			(fs.statSync(running?.configFile as string).mode & 0o777).toString(8),
 		).toBe("600");
-		const init = await (
+		const init = (await (
 			await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })
-		).json();
+		).json()) as InitializeReply;
 		expect(init.result.serverInfo.name).toBe("ytimesy");
-		const list = await (
+		const list = (await (
 			await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" })
-		).json();
+		).json()) as ToolListReply;
 		const names = list.result.tools.map((tool: { name: string }) => tool.name);
 		// Exactly the allow-listed tools, under the route's names; nothing else is offered.
 		expect([...names].sort()).toEqual([...LOCAL_BROWSER_TOOL_NAMES].sort());
@@ -76,13 +90,13 @@ describe("the built-in browser as MCP tools for Claude Code", () => {
 		const open = list.result.tools.find(
 			(tool: { name: string }) => tool.name === "browser_open",
 		);
-		expect(open.inputSchema.properties.url).toBeDefined();
+		expect(open?.inputSchema.properties.url).toBeDefined();
 	});
 
 	it("runs a tool call against the browser and returns a screenshot as an image", async () => {
 		const calls: BrowserCall[] = [];
 		const { rpc } = await start(calls);
-		const opened = await (
+		const opened = (await (
 			await rpc({
 				jsonrpc: "2.0",
 				id: 3,
@@ -92,16 +106,16 @@ describe("the built-in browser as MCP tools for Claude Code", () => {
 					arguments: { url: "http://localhost:3000/" },
 				},
 			})
-		).json();
+		).json()) as ToolCallReply;
 		expect(opened.result.content[0].text).toContain("localhost:3000");
-		const shot = await (
+		const shot = (await (
 			await rpc({
 				jsonrpc: "2.0",
 				id: 4,
 				method: "tools/call",
 				params: { name: "browser_screenshot", arguments: {} },
 			})
-		).json();
+		).json()) as ToolCallReply;
 		expect(shot.result.content[0]).toEqual({
 			type: "image",
 			data: "iVBORw0KGgo=",
@@ -112,33 +126,33 @@ describe("the built-in browser as MCP tools for Claude Code", () => {
 
 	it("reports a refusal or bad input as a tool error, not a crash", async () => {
 		const { rpc } = await start();
-		const refused = await (
+		const refused = (await (
 			await rpc({
 				jsonrpc: "2.0",
 				id: 5,
 				method: "tools/call",
 				params: { name: "browser_scroll", arguments: { x: 1, y: 1 } },
 			})
-		).json();
+		).json()) as ToolCallReply;
 		expect(refused.result.isError).toBe(true);
 		expect(refused.result.content[0].text).toContain("took control");
-		const invalid = await (
+		const invalid = (await (
 			await rpc({
 				jsonrpc: "2.0",
 				id: 6,
 				method: "tools/call",
 				params: { name: "browser_open", arguments: { url: "nope" } },
 			})
-		).json();
+		).json()) as ToolCallReply;
 		expect(invalid.result.isError).toBe(true);
-		const unknown = await (
+		const unknown = (await (
 			await rpc({
 				jsonrpc: "2.0",
 				id: 7,
 				method: "tools/call",
 				params: { name: "bash", arguments: {} },
 			})
-		).json();
+		).json()) as ToolCallReply;
 		expect(unknown.result.isError).toBe(true);
 	});
 
@@ -200,7 +214,7 @@ describe("the built-in browser as MCP tools for Claude Code", () => {
 			hang: (call) => call.action === "open",
 		});
 		const started = Date.now();
-		const answer = await (
+		const answer = (await (
 			await rpc({
 				jsonrpc: "2.0",
 				id: 20,
@@ -210,7 +224,7 @@ describe("the built-in browser as MCP tools for Claude Code", () => {
 					arguments: { url: "http://localhost:3000/" },
 				},
 			})
-		).json();
+		).json()) as ToolCallReply;
 		expect(Date.now() - started).toBeLessThan(2000);
 		expect(answer.result.isError).toBe(true);
 		expect(answer.result.content[0].text).toMatch(/too long/);
@@ -227,7 +241,7 @@ describe("the built-in browser as MCP tools for Claude Code", () => {
 					name: "browser_open",
 					arguments: { url: "http://localhost:3000/" },
 				},
-			}).then((response) => response.json());
+			}).then((response) => response.json() as Promise<ToolCallReply>);
 		const cancelled = call(21);
 		const ended = call(22);
 		await new Promise((resolve) => setTimeout(resolve, 50));
@@ -273,7 +287,7 @@ describe("the built-in browser as MCP tools for Claude Code", () => {
 				method: "tools/call",
 				params: { name: "ask_the_person", arguments: {} },
 			}),
-		}).then((response) => response.json());
+		}).then((response) => response.json() as Promise<ToolCallReply>);
 		await new Promise((resolve) => setTimeout(resolve, 200));
 		answer({ moved: true });
 		const { result } = await call;
@@ -300,7 +314,7 @@ describe("the built-in browser as MCP tools for Claude Code", () => {
 					name: "browser_open",
 					arguments: { url: "http://localhost:3000/" },
 				},
-			}).then((response) => response.json());
+			}).then((response) => response.json() as Promise<ToolCallReply>);
 		expect((await open(30)).result.isError).toBe(true);
 		expect((await open(31)).result.isError).toBeUndefined();
 	});
@@ -331,17 +345,21 @@ describe("a tool declared with a plain JSON schema (app_customize)", () => {
 		});
 		const server = JSON.parse(fs.readFileSync(running.configFile, "utf8"))
 			.mcpServers.ytimesy;
-		const rpc = async (body: unknown) =>
+		const rpc = async <T>(body: unknown) =>
 			(
 				await fetch(server.url, {
 					method: "POST",
 					headers: { "content-type": "application/json", ...server.headers },
 					body: JSON.stringify(body),
 				})
-			).json();
-		const list = await rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+			).json() as Promise<T>;
+		const list = await rpc<ToolListReply>({
+			jsonrpc: "2.0",
+			id: 1,
+			method: "tools/list",
+		});
 		expect(list.result.tools[0].inputSchema).toMatchObject(schema);
-		const called = await rpc({
+		const called = await rpc<ToolCallReply>({
 			jsonrpc: "2.0",
 			id: 2,
 			method: "tools/call",

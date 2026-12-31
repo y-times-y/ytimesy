@@ -166,12 +166,6 @@ async function press(
 			modifiers: o.modifiers ?? 0,
 		});
 }
-async function clickText(c: Cdp, selector: string, needle: string) {
-	return c.eval<boolean>(
-		`(() => { const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find(e => (e.textContent||'').trim().includes(${JSON.stringify(needle)})); if (!el) return false; el.click(); return true; })()`,
-		false,
-	);
-}
 async function shot(c: Cdp, name: string) {
 	const { data } = await c.send("Page.captureScreenshot", { format: "png" });
 	writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
@@ -296,8 +290,10 @@ async function importedChats(c: Cdp) {
 		}[]
 	>(LIST);
 }
-const titleOf = (chats: { title: string | null }[], needle: string) =>
-	chats.find((chat) => chat.title?.includes(needle));
+const titleOf = <Chat extends { title: string | null }>(
+	chats: readonly Chat[],
+	needle: string,
+) => chats.find((chat) => chat.title?.includes(needle));
 
 let { app, c } = await open("first start");
 try {

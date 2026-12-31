@@ -2,17 +2,6 @@ tsconfig.edge-executor.json src/domain/sealed-box.ts TS2561: Object literal may 
 tsconfig.edge-executor.json src/domain/sealed-box.ts TS2561: Object literal may only specify known properties, but 'public' does not exist in type 'SubtleCryptoDeriveKeyAlgorithm'. Did you mean to write '$public'?
 tsconfig.edge-executor.json src/domain/workspace-host-key.ts TS2339: Property 'x' does not exist on type 'ArrayBuffer | JsonWebKey'.
 tsconfig.edge-executor.json src/server/adapters/model-endpoint.ts TS2345: Argument of type 'URL' is not assignable to parameter of type 'RequestInfo'.
-tsconfig.edge-executor.json src/server/edge/crew-proactive.test.ts TS2339: Property 'alarm' does not exist on type 'Promise<{ store: YSquaredCrewStore; y2: { turns: string[]; failNext: number; }; note1: (n: CrewNote, at?: number) => Pr
-tsconfig.edge-executor.json src/server/edge/crew-proactive.test.ts TS2339: Property 'alarm' does not exist on type 'Promise<{ store: YSquaredCrewStore; y2: { turns: string[]; failNext: number; }; note1: (n: CrewNote, at?: number) => Pr
-tsconfig.edge-executor.json src/server/edge/crew-proactive.test.ts TS2339: Property 'alarm' does not exist on type 'Promise<{ store: YSquaredCrewStore; y2: { turns: string[]; failNext: number; }; note1: (n: CrewNote, at?: number) => Pr
-tsconfig.edge-executor.json src/server/edge/crew-proactive.test.ts TS2339: Property 'fire' does not exist on type 'Promise<{ store: YSquaredCrewStore; y2: { turns: string[]; failNext: number; }; note1: (n: CrewNote, at?: number) => Pro
-tsconfig.edge-executor.json src/server/edge/crew-proactive.test.ts TS2345: Argument of type '{ store: YSquaredCrewStore; y2: { turns: string[]; failNext: number; }; note1: (n: CrewNote, at?: number) => Promise<void>; schedule: (input:
-tsconfig.edge-executor.json src/server/edge/crew-proactive.test.ts TS2345: Argument of type '{ store: YSquaredCrewStore; y2: { turns: string[]; failNext: number; }; note1: (n: CrewNote, at?: number) => Promise<void>; schedule: (input:
-tsconfig.edge-executor.json src/server/edge/crew-proactive.test.ts TS2345: Argument of type '{ store: YSquaredCrewStore; y2: { turns: string[]; failNext: number; }; note1: (n: CrewNote, at?: number) => Promise<void>; schedule: (input:
-tsconfig.edge-executor.json src/server/edge/crew-proactive.test.ts TS2345: Argument of type '{ store: YSquaredCrewStore; y2: { turns: string[]; failNext: number; }; note1: (n: CrewNote, at?: number) => Promise<void>; schedule: (input:
-tsconfig.edge-executor.json src/server/edge/crew-proactive.test.ts TS2345: Argument of type '{ store: YSquaredCrewStore; y2: { turns: string[]; failNext: number; }; note1: (n: CrewNote, at?: number) => Promise<void>; schedule: (input:
-tsconfig.edge-executor.json src/server/edge/crew-proactive.test.ts TS2345: Argument of type '{ store: YSquaredCrewStore; y2: { turns: string[]; failNext: number; }; note1: (n: CrewNote, at?: number) => Promise<void>; schedule: (input:
-tsconfig.edge-executor.json src/server/edge/crew-proactive.test.ts TS2345: Argument of type '{ store: YSquaredCrewStore; y2: { turns: string[]; failNext: number; }; note1: (n: CrewNote, at?: number) => Promise<void>; schedule: (input:
 tsconfig.edge-executor.json src/server/edge/device-hub/device-hub-cost.test.ts TS6133: 'd' is declared but its value is never read.
 tsconfig.edge-executor.json src/server/edge/device-hub/device-hub-object.ts TS2416: Property 'connect' in type 'DeviceHubObject<Env>' is not assignable to the same property in base type 'DurableObject<Env, {}>'.
 tsconfig.edge-executor.json src/server/edge/turn-box-routes.test.ts TS2339: Property 'identity' does not exist on type 'unknown'.
@@ -48,18 +37,6 @@ tsconfig.json scripts/ademark/rename-proof.ts TS6133: 'ROW_FACTS' is declared bu
 tsconfig.json scripts/ademark/rename-proof.ts TS6133: 'SB' is declared but its value is never read.
 tsconfig.json scripts/ademark/session-dialog-perf.ts TS6133: 'resources' is declared but its value is never read.
 tsconfig.json scripts/ademark/session-import-speed.ts TS6133: 'rand' is declared but its value is never read.
-tsconfig.json scripts/ademark/session-sync-proof.ts TS2339: Property 'folder' does not exist on type '{ title: string | null; }'.
-tsconfig.json scripts/ademark/session-sync-proof.ts TS2339: Property 'id' does not exist on type '{ title: string | null; }'.
-tsconfig.json scripts/ademark/session-sync-proof.ts TS2339: Property 'id' does not exist on type '{ title: string | null; }'.
-tsconfig.json scripts/ademark/session-sync-proof.ts TS2339: Property 'id' does not exist on type '{ title: string | null; }'.
-tsconfig.json scripts/ademark/session-sync-proof.ts TS2339: Property 'id' does not exist on type '{ title: string | null; }'.
-tsconfig.json scripts/ademark/session-sync-proof.ts TS2339: Property 'id' does not exist on type '{ title: string | null; }'.
-tsconfig.json scripts/ademark/session-sync-proof.ts TS2339: Property 'id' does not exist on type '{ title: string | null; }'.
-tsconfig.json scripts/ademark/session-sync-proof.ts TS2339: Property 'id' does not exist on type '{ title: string | null; }'.
-tsconfig.json scripts/ademark/session-sync-proof.ts TS2339: Property 'id' does not exist on type '{ title: string | null; }'.
-tsconfig.json scripts/ademark/session-sync-proof.ts TS2339: Property 'id' does not exist on type '{ title: string | null; }'.
-tsconfig.json scripts/ademark/session-sync-proof.ts TS2339: Property 'id' does not exist on type '{ title: string | null; }'.
-tsconfig.json scripts/ademark/session-sync-proof.ts TS6133: 'clickText' is declared but its value is never read.
 tsconfig.json scripts/ademark/stack.ts TS2345: Argument of type '{}' is not assignable to parameter of type 'HarnessVariant'.
 tsconfig.json scripts/measure-composers.ts TS2345: Argument of type 'HTMLDivElement' is not assignable to parameter of type 'string | Response | ReadableStream<any>'.
 tsconfig.json scripts/mod-shaders/dither.ts TS2345: Argument of type 'HTMLCanvasElement' is not assignable to parameter of type 'string | Response | ReadableStream<any>'.
@@ -82,9 +59,6 @@ tsconfig.json src/features/sessions/local-session-source.test.ts TS7006: Paramet
 tsconfig.json src/features/sessions/session-delta-reader.test.ts TS2550: Property 'withResolvers' does not exist on type 'PromiseConstructor'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es20
 tsconfig.json src/features/sessions/session-timeline-first-moment.test.tsx TS2741: Property 'preview' is missing in type '{ path: string; change: "modified"; additions: number; deletions: number; }' but required in type 'FileChangeEntry'.
 tsconfig.json src/features/sessions/session-timeline-first-moment.test.tsx TS2741: Property 'preview' is missing in type '{ path: string; change: "modified"; additions: number; deletions: number; }' but required in type 'FileChangeEntry'.
-tsconfig.json src/features/workspace/browser-layer.browser.test.ts TS2345: Argument of type 'HTMLElement' is not assignable to parameter of type 'string | Response | ReadableStream<any>'.
-tsconfig.json src/features/workspace/browser-layer.browser.test.ts TS2345: Argument of type 'HTMLElement' is not assignable to parameter of type 'string | Response | ReadableStream<any>'.
-tsconfig.json src/features/workspace/browser-layer.browser.test.ts TS2345: Argument of type 'HTMLElement' is not assignable to parameter of type 'string | Response | ReadableStream<any>'.
 tsconfig.json src/server/adapters/turn-cost-invariant.sql.test.ts TS2322: Type '(sql: string, values?: unknown[]) => Promise<Results<unknown>>' is not assignable to type '{ <T extends Submittable>(queryStream: T): T; <R extends any[]
 tsconfig.json src/server/adapters/y-settled-facts.test.ts TS2345: Argument of type 'string' is not assignable to parameter of type '`${string}-${string}-${string}-${string}-${string}`'.
 tsconfig.json src/server/edge/device-hub/device-hub-object.ts TS2416: Property 'connect' in type 'DeviceHubObject<Env>' is not assignable to the same property in base type 'DurableObject<Env, {}>'.
@@ -95,25 +69,6 @@ tsconfig.json src/server/jobs/box-turn-scenario.ts TS2741: Property 'plan' is mi
 tsconfig.json src/server/jobs/device-turn-e2e.test.ts TS7006: Parameter 'provider' implicitly has an 'any' type.
 tsconfig.json src/server/jobs/device-turn-ports-customize.test.ts TS2769: No overload matches this call.
 tsconfig.json src/server/jobs/device-turn-ports-customize.test.ts TS2769: No overload matches this call.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'answer' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'answer' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'called' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'first' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'first' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'init' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'invalid' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'list' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'list' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'list' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'opened' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'refused' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'refused' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'shot' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS18046: 'unknown' is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS2339: Property 'result' does not exist on type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS2339: Property 'result' does not exist on type '{}'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS2571: Object is of type 'unknown'.
-tsconfig.json src/server/jobs/local-browser-mcp.test.ts TS2571: Object is of type 'unknown'.
 tsconfig.json src/server/jobs/local-helpers.test.ts TS2322: Type 'Promise<{ machines: never; vm: string; cwd: string; branch: string; chatId: string; }>' is not assignable to type 'Promise<AgentToolWorkspace>'.
 tsconfig.json src/server/jobs/turn-box-tunnel-session.test.ts TS2540: Cannot assign to 'upstream' because it is a read-only property.
 tsconfig.json src/server/services/local-live-read.test.ts TS2571: Object is of type 'unknown'.

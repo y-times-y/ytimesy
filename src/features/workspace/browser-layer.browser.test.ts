@@ -61,7 +61,7 @@ const add = (page: Page, style: string, parent = "body") =>
 			const cover = document.createElement("section");
 			cover.id = "cover";
 			cover.style.cssText = css as string;
-			document.querySelector(into as string)?.append(cover);
+			document.querySelector(into as string)?.appendChild(cover);
 		},
 		[style, parent],
 	);
@@ -135,7 +135,7 @@ describe.skipIf(!CHROME)(
 			const hidden = await page.evaluate(async () => {
 				const cover = document.createElement("section");
 				cover.style.cssText = "position:fixed;inset:0";
-				document.body.append(cover);
+				document.body.appendChild(cover);
 				for (let frame = 0; frame < 3; frame++)
 					await new Promise((next) => requestAnimationFrame(next));
 				return (
@@ -180,7 +180,7 @@ describe.skipIf(!CHROME)(
 				};
 				const main = document.querySelector("main") as HTMLElement;
 				(function stream() {
-					main.append(document.createElement("i"));
+					main.appendChild(document.createElement("i"));
 					requestAnimationFrame(stream);
 				})();
 			});
