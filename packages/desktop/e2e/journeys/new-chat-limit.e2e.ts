@@ -28,6 +28,10 @@ async function inDatabase(work: (db: pg.Client) => Promise<unknown>) {
 
 /** The person's new chats this hour. No empty chat is left either: one is opened again, which is no new chat. */
 async function newChatsThisHour(count: number) {
+	// Seen on Linux (run 52925976177): filled at 07:59:50, Enter at 08:00:00, and
+	// the new hour's allowance rightly took the message. Fill the next hour instead.
+	const left = 3_600_000 - (Date.now() % 3_600_000);
+	if (count > 0 && left < 30_000) await delay(left + 500);
 	await inDatabase(async (db) => {
 		await db.query(
 			"update agent_session set title='Not empty' where title='New session'",
