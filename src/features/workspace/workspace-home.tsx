@@ -525,6 +525,7 @@ import {
 import type { PullRequestChat } from "./pull-request-marks";
 import { referenceClick } from "./reference-click";
 import { referenceRepository } from "./reference-repository";
+import { notePhones, sayHere } from "./say-here";
 import { chatRemoval, projectRemoval } from "./sidebar-removals";
 import { readCloudConsentFn } from "./training-consent.fn";
 import { UsageWarningBanner } from "./usage-warning-banner";
@@ -3763,9 +3764,12 @@ export function WorkspaceHome({
 			onState: (message) => onHubState.current(message),
 			onOpen: () => userHubStore.setOpen(true),
 			onDrop: () => userHubStore.setOpen(false),
+			onPhones: notePhones,
 		});
+		const stopSaying = sayHere(hub.send);
 		userHubStore.setRetry(hub.retryNow);
 		const stopClosing = closeOnPageHide(() => {
+			stopSaying();
 			hub();
 			userHubStore.setOpen(false);
 		});

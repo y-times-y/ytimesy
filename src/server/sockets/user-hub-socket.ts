@@ -2,6 +2,7 @@ import { USER_HUB_PATH, userHubEnabledFor } from "#/domain/user-hub";
 import { BUILD_ID } from "#/lib/build-id";
 import { socketPair, upgradeResponse } from "#/realtime/socket-upgrade";
 import { startAfterResponse } from "../adapters/after-response";
+import { noteHere } from "../adapters/person-presence";
 import { readHub, readHubSeq } from "../adapters/user-hub-store";
 import { onUserHubWake } from "../adapters/user-hub-wake";
 import { requireUser } from "../auth/auth";
@@ -49,6 +50,7 @@ export const userHubSocketDefaults: UserHubSocketDeps = {
 		// A user's tabs in this isolate share one version read per second.
 		seq: () => sharedSeq.read(userId, () => readHubSeq(userId)),
 		read: (after) => readHub(userId, after),
+		here: (here) => noteHere(userId, here),
 	}),
 	accept() {
 		const { client, server } = socketPair();

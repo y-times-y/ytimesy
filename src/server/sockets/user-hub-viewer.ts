@@ -3,6 +3,8 @@ import {
 	LIVE_SOCKET_PING,
 	LIVE_SOCKET_PONG,
 } from "#/domain/live-progress-socket";
+import { type Here, parseHere, phonesFrame } from "#/domain/person-presence";
+import type { NoticeSettings } from "#/domain/thread-notices";
 import {
 	hubStateMessage,
 	USER_HUB_AUTHORIZATION_MS,
@@ -20,6 +22,8 @@ import type { ClientSocket } from "./client-socket";
  */
 export const USER_HUB_POLL_MS = 3_000;
 export const USER_HUB_IDLE_POLL_MS = 15_000;
+/** A page says where the person is at most this often; one that says more is not heard. */
+const HERE_GAP_MS = 1_000;
 /** Most hub sockets one user holds in one Worker isolate; the oldest is replaced. */
 export const MAX_HUB_VIEWERS = 64;
 
@@ -36,6 +40,8 @@ export type HubViewerReads = {
 	seq(): Promise<number>;
 	/** The whole map (`after` omitted) or what changed after `after`. */
 	read(after?: number): Promise<HubRead>;
+	/** The person is at this page; what their phones ring for, null without one. */
+	here?(here: Here): Promise<NoticeSettings | null>;
 };
 
 /**
@@ -145,6 +151,18 @@ export function runHubViewer(
 				},
 			);
 		};
+		let heardHereAt = Number.NEGATIVE_INFINITY;
+		const noteHere = (here: Here) => {
+			if (ended || !reads.here || Date.now() - heardHereAt < HERE_GAP_MS)
+				return;
+			heardHereAt = Date.now();
+			// Best effort: the next one comes within a minute.
+			reads.here(here).then(
+				(phones) =>
+					send(phonesFrame(phones ?? { needsYou: false, finished: false })),
+				() => {},
+			);
+		};
 		const schedule = () => {
 			if (!ended && !hidden)
 				timer = setTimeout(
@@ -162,6 +180,9 @@ export function runHubViewer(
 				hidden = false;
 				// Read now (a read in flight is not doubled), from the last version seen.
 				if (!ended && ready && timer === undefined && !polling) tick();
+			} else {
+				const here = typeof data === "string" ? parseHere(data) : null;
+				if (here) noteHere(here);
 			}
 		});
 		socket.onClose(() => end());

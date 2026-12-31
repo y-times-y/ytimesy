@@ -78,6 +78,7 @@ if (
 		},
 		signIn: (provider) => ipcRenderer.invoke(CHANNELS.signIn, provider),
 		focusWindow: () => ipcRenderer.send(CHANNELS.focusWindow),
+		idleSeconds: () => ipcRenderer.invoke(CHANNELS.idleSeconds),
 		onLinkFailed: (listener) => {
 			const forward = (_event: unknown, failure: unknown) => {
 				const { url, reason } = (failure ?? {}) as {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LIVE_SOCKET_CLOSE } from "#/domain/live-progress-socket";
+import { hereFrame, parsePhones } from "#/domain/person-presence";
 import { parseHubStateMessage } from "#/domain/user-hub";
 import type { HubRead } from "../adapters/user-hub-store";
 import type { ClientSocket } from "./client-socket";
@@ -303,4 +304,40 @@ it("reads again right after a read in flight when woken during it, so a change p
 		chats: { a: { turnStatus: "completed" } },
 	});
 	socket.drop();
+});
+
+it("a page's word that the person is here is noted and answered with what the phones ring for", async () => {
+	const socket = fakeSocket();
+	const source = hub();
+	const here = vi.fn(async () => ({ needsYou: true, finished: false }));
+	const done = runHubViewer(
+		socket as unknown as ClientSocket,
+		{ ...source.reads, here },
+		"build-1",
+	);
+	await vi.advanceTimersByTimeAsync(0);
+	const frame = hereFrame({ chatId: "a", needsYou: true, finished: true });
+	// Also from a hidden page: the person works in another window.
+	socket.receive("hidden");
+	socket.receive(frame);
+	socket.receive(frame);
+	socket.receive("here:nonsense");
+	await vi.advanceTimersByTimeAsync(0);
+	expect(here).toHaveBeenCalledTimes(1);
+	expect(here).toHaveBeenCalledWith({
+		chatId: "a",
+		needsYou: true,
+		finished: true,
+	});
+	expect(parsePhones(socket.sent.at(-1))).toEqual({
+		needsYou: true,
+		finished: false,
+	});
+	here.mockRejectedValueOnce(new Error("database"));
+	await vi.advanceTimersByTimeAsync(2_000);
+	socket.receive(frame);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(socket.open).toBe(true);
+	socket.drop();
+	await done;
 });

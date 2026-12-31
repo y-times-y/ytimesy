@@ -1,3 +1,4 @@
+import { type Here, phonesRing } from "#/domain/person-presence";
 import {
 	type EndedThread,
 	PHONE_NOTIFICATION_CHANNEL,
@@ -56,6 +57,8 @@ export function notifyPhones(ended: EndedTurn) {
 
 type EndedRow = EndedThread & {
 	readonly phones: { token: string; needsYou: boolean; finished: boolean }[];
+	/** Where they last were at a computer (person-presence.ts). */
+	readonly here: (Here & { agoMs: number }) | null;
 };
 
 /** Nothing is read of the thread when no phone is registered. */
@@ -73,7 +76,9 @@ const ENDED_THREAD_SQL = `with phones as (
 	   order by i.position desc limit 1),'false')<>'true' end as asked,
 	 exists(select 1 from api_turn t where t.session_id=s.id and t.state in ('queued','running'))
 	  or exists(select 1 from agent_peer_inbox q where q.recipient_id=s.id and not q.accepted) as "goesOn",
-	 (select jsonb_agg(jsonb_build_object('token',token,'needsYou',needs_you,'finished',finished)) from phones) as phones
+	 (select jsonb_agg(jsonb_build_object('token',token,'needsYou',needs_you,'finished',finished)) from phones) as phones,
+	 (select jsonb_build_object('chatId',p.chat_id,'needsYou',p.needs_you,'finished',p.finished,
+	   'agoMs',extract(epoch from now()-p.at)*1000) from person_presence p where p.user_id=s.user_id) as here
 	from agent_session s where s.id=$1 and exists(select 1 from phones)`;
 
 /** Exported for its test; everything else goes through notifyPhones. */
@@ -84,6 +89,14 @@ export async function tellPhones(sessionId: string) {
 	const ended = rows[0];
 	const notice = ended && phoneNotice(ended);
 	if (!notice) return;
+	if (
+		!phonesRing({
+			here: ended.here,
+			chatId: sessionId,
+			setting: notice.setting,
+		})
+	)
+		return;
 	const tokens = ended.phones
 		.filter((phone) => phone[notice.setting])
 		.map(({ token }) => token);

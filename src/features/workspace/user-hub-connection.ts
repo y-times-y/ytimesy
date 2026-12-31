@@ -4,7 +4,9 @@ import {
 	LIVE_SOCKET_CLOSE,
 	LIVE_SOCKET_PING,
 } from "#/domain/live-progress-socket";
+import { parsePhones } from "#/domain/person-presence";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
+import type { NoticeSettings } from "#/domain/thread-notices";
 import {
 	type HubStateMessage,
 	parseHubStateMessage,
@@ -99,6 +101,8 @@ export type UserHubOptions = {
 	onOpen(): void;
 	/** It stopped delivering; it reconnects by itself unless it gave up. */
 	onDrop(): void;
+	/** What the person's phones ring for (the answer to a `here` frame). */
+	onPhones?(phones: NoticeSettings): void;
 	location?: { protocol: string; host: string };
 	createSocket?: (url: string) => SocketLike;
 	/** Tells when the person is back after `awayMs` (the browser's events by default). */
@@ -118,9 +122,11 @@ export function userHubUrl(location: { protocol: string; host: string }) {
  * the server does not offer it. Returns the
  * function that closes it for good.
  */
-export function openUserHub(
-	options: UserHubOptions,
-): (() => void) & { readonly retryNow: () => void } {
+export function openUserHub(options: UserHubOptions): (() => void) & {
+	readonly retryNow: () => void;
+	/** Sends a frame while the socket delivers; false when it does not. */
+	readonly send: (frame: string) => boolean;
+} {
 	const url = userHubUrl(options.location ?? window.location);
 	const createSocket =
 		options.createSocket ??
@@ -130,6 +136,7 @@ export function openUserHub(
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let stopCurrent = () => {};
 	let probeCurrent = () => {};
+	let sendCurrent = (_frame: string) => false;
 
 	const connect = () => {
 		if (closed) return;
@@ -168,6 +175,7 @@ export function openUserHub(
 			} catch {}
 			if (closed) return;
 			if (delivering) options.onDrop();
+			delivering = false;
 			if (code === LIVE_SOCKET_CLOSE.notOffered) return;
 			// Never gives up (only a server that does not offer the hub stops it):
 			// 1, 2, 4, 8 … 30 s with jitter while the tab is visible, five minutes
@@ -207,6 +215,15 @@ export function openUserHub(
 				if (heardCount === before) end(null);
 			}, HUB_PROBE_REPLY_MS);
 		};
+		sendCurrent = (frame) => {
+			if (!delivering) return false;
+			try {
+				socket.send(frame);
+				return true;
+			} catch {
+				return false;
+			}
+		};
 		socket.onopen = () => {
 			heardAt = Date.now();
 			if (watchesVisibility) {
@@ -227,7 +244,11 @@ export function openUserHub(
 			heardAt = Date.now();
 			heardCount += 1;
 			const message = parseHubStateMessage(event.data);
-			if (!message) return;
+			if (!message) {
+				const phones = parsePhones(event.data);
+				if (phones) options.onPhones?.(phones);
+				return;
+			}
 			if (!delivering) {
 				// Only a whole map opens it: changes alone could miss one.
 				if (!message.full) return;
@@ -269,6 +290,6 @@ export function openUserHub(
 			stopWatching();
 			stopCurrent();
 		},
-		{ retryNow },
+		{ retryNow, send: (frame: string) => !closed && sendCurrent(frame) },
 	);
 }
