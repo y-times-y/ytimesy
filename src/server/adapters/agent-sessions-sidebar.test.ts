@@ -13,7 +13,7 @@ beforeEach(async () => {
 	db = new PGlite();
 	await db.exec(`create role anon; create role authenticated;
 	 create table local_device(id uuid primary key,name text,revoked_at timestamptz);
-	 create table agent_session(id uuid primary key,user_id text,device_id uuid,execution_place text,project_id uuid,workspace_id uuid,harness text,provider_ref text,parent_session_id uuid,title text,briefing text,items jsonb not null default '[]',listed_model_id text,turn_status text default 'idle',status text default 'ready',task_prompt text,task_state text,task_placement text,task_access text,task_summary text,task_review_state text,task_branch text,selected_branch text,base_branch text,working_branch text,agent_role text,agent_budget jsonb,agent_fork jsonb,agent_steps int not null default 0,machine_provider text not null default 'freestyle',thread_number int,environment_setup boolean not null default false,chat_role text,archived_at timestamptz,created_at timestamptz default now(),updated_at timestamptz default now());
+	 create table agent_session(id uuid primary key,user_id text,device_id uuid,execution_place text,project_id uuid,workspace_id uuid,harness text,provider_ref text,parent_session_id uuid,title text,briefing text,items jsonb not null default '[]',listed_model_id text,turn_status text default 'idle',status text default 'ready',task_prompt text,task_state text,task_placement text,task_access text,task_summary text,task_review_state text,task_branch text,selected_branch text,base_branch text,working_branch text,agent_role text,agent_budget jsonb,agent_fork jsonb,agent_steps int not null default 0,machine_provider text not null default 'freestyle',thread_number int,machine_size text,environment_setup boolean not null default false,chat_role text,archived_at timestamptz,created_at timestamptz default now(),updated_at timestamptz default now());
 	 create table project(id uuid primary key,y_enabled boolean not null default true);
 	 create table api_turn(id uuid primary key,session_id uuid,state text,created_at timestamptz default now());
 	 create table agent_peer_inbox(id text primary key,recipient_id uuid,message text,queued_send jsonb,accepted boolean not null default false,created_at timestamptz default now());`);
@@ -324,4 +324,19 @@ it("lists a thread that has not run yet as starting, and one with a settled turn
 	expect(by(queued)?.starting).toBe(true);
 	expect(by(finished)?.starting).toBeUndefined();
 	expect(by(stale)?.starting).toBeUndefined();
+});
+
+it("lists a thread's own machine size, and none for a thread that takes its project's", async () => {
+	const { chatsFromAgentSessions } = await import("#/domain/agent-session");
+	const large = await chat("Own size");
+	await db.query("update agent_session set machine_size='large' where id=$1", [
+		large,
+	]);
+	await chat("Project's size");
+	const sizes = Object.fromEntries(
+		chatsFromAgentSessions(
+			await listSidebarAgentSessions("alice", project),
+		).map((row) => [row.title, row.machineSize]),
+	);
+	expect(sizes).toEqual({ "Own size": "large", "Project's size": undefined });
 });

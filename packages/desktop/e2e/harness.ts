@@ -1503,6 +1503,7 @@ export class Desktop {
 		);
 		return this.c.eval<{
 			facts: Record<string, string>;
+			status: string;
 			modelLogo: boolean;
 			modelTitle: string | null;
 		}>(
@@ -1511,8 +1512,16 @@ export class Desktop {
 				const facts = {};
 				if (dl) for (const dt of dl.querySelectorAll('dt')) facts[dt.textContent.trim()] = (dt.nextElementSibling?.textContent || '').trim();
 				const logo = dl?.querySelector('.thread-card-model-logo svg, .thread-card-model-logo img');
-				return { facts, modelLogo: Boolean(logo), modelTitle: dl?.querySelector('dd span[title]')?.getAttribute('title') ?? null };
+				return { facts, status: document.querySelector('.thread-card-status')?.textContent ?? '', modelLogo: Boolean(logo), modelTitle: dl?.querySelector('dd span[title]')?.getAttribute('title') ?? null };
 			})()`,
+			false,
+		);
+	}
+
+	/** The status words of the thread card that is open now. */
+	async openCardStatus() {
+		return this.c.eval<string>(
+			`document.querySelector('.thread-card-status')?.textContent ?? ''`,
 			false,
 		);
 	}
