@@ -19,6 +19,7 @@ import {
 } from "@/lib/models";
 import { readStored, removeStored, writeStored } from "@/lib/storage";
 import { reuseRows, type TimelineRow, timelineRows } from "@/lib/timeline";
+import { mayReachAi } from "./ai-permission";
 import { noteChat, readComputers, refresh, useApp } from "./app";
 import { offerNotifications } from "./notifications";
 
@@ -446,6 +447,7 @@ function createChat(projectId: string, openedId: string | null) {
 			readonly approvesPlan?: boolean;
 		} = {},
 	): Promise<boolean> {
+		if (!(await mayReachAi())) return false;
 		const model = selectedModel();
 		if (!model || get().sending) return false;
 		const { sessionId, levelId, fast } = get();
@@ -583,6 +585,8 @@ function createChat(projectId: string, openedId: string | null) {
 			set((state) => ({ images: state.images.filter((i) => i.id !== id) }));
 		},
 		async sendDraft() {
+			// Asked with the draft still in place.
+			if (!(await mayReachAi())) return;
 			const { draft, images, sessionId } = get();
 			const text = draft.trim();
 			if (!text && !images.length) return;

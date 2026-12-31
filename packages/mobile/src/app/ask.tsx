@@ -7,6 +7,7 @@ import { Sheet } from "@/components/sheet";
 import { Button, ErrorNote, Loading, Txt } from "@/components/ui";
 import { call, errorMessage } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
+import { mayReachAi } from "@/stores/ai-permission";
 import { noteChat, refresh, useApp } from "@/stores/app";
 import { openChat } from "@/stores/here";
 
@@ -30,6 +31,7 @@ export default function AskSheet() {
 	const answer = useCallback(
 		async (text: string) => {
 			setError(null);
+			if (!(await mayReachAi())) return false;
 			try {
 				const sent = await call<{ ok: boolean; error?: string }>(
 					"answerThread",

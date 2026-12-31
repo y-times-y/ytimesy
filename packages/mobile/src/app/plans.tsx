@@ -317,6 +317,9 @@ function CodePlan({
 	);
 }
 
+/** On an iPhone, Claude is connected on the web; the account's plan works here. */
+const PASTES_TOKEN = Platform.OS !== "ios";
+
 function ClaudePlan({
 	state,
 	ready,
@@ -359,7 +362,9 @@ function ClaudePlan({
 				title="Claude"
 			/>
 			{state && state !== "expired" ? <UsageBars provider="claude" /> : null}
-			{state === "valid" || state === "limited" ? null : token === null ? (
+			{state === "valid" ||
+			state === "limited" ||
+			!PASTES_TOKEN ? null : token === null ? (
 				<Button
 					disabled={!ready}
 					kind="quiet"
@@ -389,7 +394,9 @@ function ClaudePlan({
 			)}
 			{state === "valid" || state === "limited" ? null : (
 				<Txt size="small" tone="muted">
-					From a computer: run claude setup-token.
+					{PASTES_TOKEN
+						? "From a computer: run claude setup-token."
+						: "Connect on your computer at ytimesy.com."}
 				</Txt>
 			)}
 			{error ? <ErrorNote message={error} /> : null}

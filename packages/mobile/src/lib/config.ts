@@ -12,3 +12,10 @@ export const APP_VERSION = "0.1.0";
 
 /** The journeys' build has a made-up push token: an emulator has no real one. */
 export const PUSH_TOKEN = process.env.EXPO_PUBLIC_YTIMESY_PUSH_TOKEN || null;
+
+/**
+ * The training policy (src/content/legal/versions.ts) that the app's own words
+ * about "Help improve ytimesy" describe. A test fails when the policy moves on:
+ * read those words again, then change this.
+ */
+export const TRAINING_POLICY_SHOWN = "2026-11-02";
