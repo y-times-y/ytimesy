@@ -26,6 +26,7 @@ import {
 import { redactSecrets } from "./redact-secrets";
 import { VerificationPolicyFailure } from "./task-integration-checks";
 import { MODEL_ENDPOINT_REFUSED, TURN_ACCESS_ENDED } from "./turn-box-protocol";
+import { DISK_FULL_MESSAGE, isWorkspaceDiskFull } from "./workspace-disk";
 import {
 	Y_SQUARED_CLAUDE_RUNNER_REFUSAL,
 	Y_SQUARED_CLAUDE_RUNNER_UNREACHABLE,
@@ -194,6 +195,13 @@ export class MachineUsageLimitReached extends Error {
 }
 
 /**
+ * All that is known to be saved when a chat's machine fails: nothing on this
+ * path checks the machine's disk or its last checkpoint.
+ */
+const WHAT_IS_SAVED =
+	"Your messages are saved; changes that were not pushed may exist only on that machine.";
+
+/**
  * The chat's machine stopped answering (a guard command timed out or failed
  * with no output, even after a wake and retries). Its `cause` keeps the last
  * underlying error for the owner's diagnostics.
@@ -201,7 +209,7 @@ export class MachineUsageLimitReached extends Error {
 export class MachineNotResponding extends Error {
 	constructor(cause: unknown) {
 		super(
-			"This chat's machine isn't responding. Retry in a minute; your work is saved.",
+			`This chat's machine isn't responding. Retry in a minute. ${WHAT_IS_SAVED}`,
 			{ cause },
 		);
 		this.name = "MachineNotResponding";
@@ -288,7 +296,7 @@ function machineFailureReason(message: string) {
  * provider-inference failure. Null when the error is not a machine failure.
  */
 const REPOSITORY_FETCH_FAILURE =
-	"Couldn't get this chat's code from GitHub. Retry in a moment. If it keeps happening, check that ytimesy still has access to the repository. Your work is saved.";
+	"Couldn't get this chat's code from GitHub. Retry in a moment. If it keeps happening, check that ytimesy still has access to the repository. Your messages are saved.";
 
 /** A Git proxy clone or update failed; the model was never asked. */
 function repositoryFetchFailed(error: unknown, depth = 0): boolean {
@@ -300,8 +308,7 @@ function repositoryFetchFailed(error: unknown, depth = 0): boolean {
 	return repositoryFetchFailed(inner, depth + 1);
 }
 
-const WORKSPACE_GIT_FAILURE =
-	"Couldn't set up this chat's code on its machine. Retry in a moment. Your work is saved.";
+const WORKSPACE_GIT_FAILURE = `Couldn't set up this chat's code on its machine. Retry in a moment. ${WHAT_IS_SAVED}`;
 
 /**
  * A local Git step on the chat's machine failed (checkout, branch check,
@@ -435,6 +442,7 @@ export function machineFailureClass(error: unknown): string | null {
 }
 
 export function machineFailureMessage(error: unknown): string | null {
+	if (isWorkspaceDiskFull(error)) return DISK_FULL_MESSAGE;
 	if (repositoryFetchFailed(error)) return REPOSITORY_FETCH_FAILURE;
 	if (workspaceGitFailed(error)) return WORKSPACE_GIT_FAILURE;
 	const capped = usageCapFailure(error);
@@ -457,9 +465,9 @@ export function machineFailureMessage(error: unknown): string | null {
 	// restart, a replacement) failed: calm wording, no red-alert text.
 	if (machineFailureRetryable(error))
 		return action === "could not start"
-			? "Couldn't start your workspace right now. Your message and work are saved; ytimesy tries again when you send your next message."
-			: "Couldn't reach your workspace right now. Your message and work are saved; ytimesy tries again when you send your next message.";
-	return `The chat's machine ${action}: ${reason}. Retry; your work is preserved.`;
+			? `Couldn't start your workspace right now. ytimesy tries again when you send your next message. ${WHAT_IS_SAVED}`
+			: `Couldn't reach your workspace right now. ytimesy tries again when you send your next message. ${WHAT_IS_SAVED}`;
+	return `The chat's machine ${action}: ${reason}. Retry in a moment. ${WHAT_IS_SAVED}`;
 }
 
 /** A ChatGPT plan's Codex allowance is spent; retrying before it resets cannot succeed. */
@@ -1227,8 +1235,7 @@ export function visibleErrorDetail(item: {
 	return name ? `Reason: ${name}` : undefined;
 }
 
-const EC2_HOST_FAILURE =
-	"This chat's machine refused a request, so the step could not run. Retry in a minute; your work is saved.";
+const EC2_HOST_FAILURE = `This chat's machine refused a request, so the step could not run. Retry in a minute. ${WHAT_IS_SAVED}`;
 
 /** A repository UserPromptSubmit hook refused the turn; shown to the user verbatim. */
 export class LifecycleHookRefusal extends Error {
@@ -1272,6 +1279,7 @@ export function apiTurnFailureMessage(
 	if (error instanceof CodexEgressUnavailable) return error.message;
 	if (error instanceof VerificationPolicyFailure) return error.message;
 	if (error instanceof LifecycleHookRefusal) return error.message;
+	if (isWorkspaceDiskFull(error)) return DISK_FULL_MESSAGE;
 	if (error instanceof MachineNotResponding) return error.message;
 	if (error instanceof ClaudeCodeRunInterrupted) return error.message;
 	if (error instanceof DeviceWorkspaceFailure) return error.message;
@@ -1297,7 +1305,7 @@ export function apiTurnFailureMessage(
 				)
 			)
 				return "You've reached your cloud machine allowance for now. It frees up as the usage window resets.";
-			return "This chat's cloud machine couldn't start. Retry in a moment. Your work is saved.";
+			return `This chat's cloud machine couldn't start. Retry in a moment. ${WHAT_IS_SAVED}`;
 		case "budget":
 			if (
 				error instanceof Error &&

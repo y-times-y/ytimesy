@@ -165,6 +165,14 @@ sys.stderr.buffer.write(b'\n${MARKER}%d\n' % replaced[0]); sys.stderr.flush()`;
 export const VM_REDACTION_FAILED =
 	"ytimesy could not redact this output on the workspace, so it is not shown.";
 
+/** The command never ran: there was nowhere to keep its output until it is redacted. */
+export const VM_COMMAND_NOT_RUN =
+	"The workspace has no room for this command's output, so the command did not run.";
+
+/** On disk, or in memory when the disk is full, so that a command can still free it. */
+const PRIVATE_DIRECTORY =
+	"mktemp -d 2>/dev/null || mktemp -d -p /dev/shm 2>/dev/null";
+
 /**
  * `command` with its output redacted on the VM before it leaves. Its exit
  * status is kept; when the filter cannot run (no env file, no python3) the
@@ -179,7 +187,7 @@ export function vmRedactedCommand(
 		envPath === AGENT_SECRETS_ENV_PATH
 			? ""
 			: `export YTIMESY_AGENT_SECRETS_ENV=${quote(envPath)}\n`;
-	return `ytimesy_vm_redaction=$(mktemp -d) || exit 125
+	return `ytimesy_vm_redaction=$(${PRIVATE_DIRECTORY}) || { echo ${quote(VM_COMMAND_NOT_RUN)} >&2; exit 125; }
 (
 ${scripts}${command}
 ) >"$ytimesy_vm_redaction/o" 2>"$ytimesy_vm_redaction/e"

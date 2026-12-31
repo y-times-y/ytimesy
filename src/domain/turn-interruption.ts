@@ -4,6 +4,7 @@ import {
 	TURN_NOT_STARTED,
 } from "./api-turn-failure";
 import { CoordinationFailure } from "./conversation-turn-control";
+import { DISK_FULL_MESSAGE, isWorkspaceDiskFull } from "./workspace-disk";
 
 /**
  * The rules that keep infrastructure trouble away from the person (docs/interruption-proofing.md):
@@ -40,10 +41,20 @@ export const ABANDONED_TURN_MESSAGE =
 	"This step kept being interrupted by the platform, so the turn was stopped. Inspect the workspace before continuing; uncertain tool calls were not replayed.";
 
 export const MACHINE_CANNOT_START_MESSAGE =
+	"This chat's cloud machine cannot start. We have been told. Your messages are saved; changes that were not pushed may exist only on that machine. Try again later, or continue on your computer.";
+/** What a box started before 2026-12-31's deploy still sends. */
+const EARLIER_MACHINE_CANNOT_START_MESSAGE =
 	"This chat's cloud machine cannot start. We have been told. Your work is saved; try again later, or continue on your computer.";
 
+export function saysMachineCannotStart(message: string): boolean {
+	return (
+		message === MACHINE_CANNOT_START_MESSAGE ||
+		message === EARLIER_MACHINE_CANNOT_START_MESSAGE
+	);
+}
+
 /** The edge refused a box's workspace for a reason that waiting does not change. */
-export function isCertainStartRefusal(error: unknown): boolean {
+function isCertainStartRefusal(error: unknown): boolean {
 	const refused = error as {
 		name?: unknown;
 		detail?: { reason?: unknown };
@@ -52,6 +63,12 @@ export function isCertainStartRefusal(error: unknown): boolean {
 		refused?.name === "TurnBoxVmRefused" &&
 		refused.detail?.reason === CERTAIN_START_REFUSAL
 	);
+}
+
+/** What to tell the person about a refusal that waiting does not change; null when waiting may help. */
+export function certainRefusalMessage(error: unknown): string | null {
+	if (isWorkspaceDiskFull(error)) return DISK_FULL_MESSAGE;
+	return isCertainStartRefusal(error) ? MACHINE_CANNOT_START_MESSAGE : null;
 }
 
 /** The text names a condition that passes by itself (a limit, a start still finishing, our own hold). */

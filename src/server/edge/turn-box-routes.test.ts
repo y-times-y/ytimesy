@@ -429,6 +429,11 @@ describe("turn box edge: lease and user checks", () => {
 		expect(told).toEqual([]);
 		expect((await finish(MACHINE_CANNOT_START_MESSAGE)).status).toBe(200);
 		expect(told).toHaveLength(1);
+		// A box that has not been replaced since the wording changed.
+		const earlier =
+			"This chat's cloud machine cannot start. We have been told. Your work is saved; try again later, or continue on your computer.";
+		expect((await finish(earlier)).status).toBe(200);
+		expect(told).toHaveLength(2);
 	});
 
 	it("renew refreshes a grant past half its life once, never on replay", async () => {

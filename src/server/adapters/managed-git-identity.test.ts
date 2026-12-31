@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -367,4 +374,39 @@ it("judges pushed commit metadata by the user's identity, and by the bot's only 
 	).toBe(false);
 	expect(hasManagedPushMetadata(bothBot)).toBe(true);
 	expect(hasManagedPushMetadata(bothHuman)).toBe(false);
+});
+
+// Production 2026-12-31: on a full disk this setup failed every turn, and `>` empties a hook before it fails.
+it("sets up a checkout again without writing, and never leaves half a hook when writing fails", () => {
+	withDisposableGit(({ root, run }) => {
+		run("git", ["init", "-q"]);
+		const hooks = join(root, ".git", "ytimesy-hooks");
+		const files = [
+			join(hooks, "pre-push"),
+			join(hooks, "prepare-commit-msg"),
+			join(root, ".git", "config"),
+		];
+		const state = () =>
+			files.map((file) => ({
+				inode: statSync(file).ino,
+				contents: readFileSync(file, "utf8"),
+			}));
+		const unableToWrite = (command: string) =>
+			run("bash", ["-c", `trap '' XFSZ; ulimit -f 0; ${command}`]);
+		run("sh", ["-ec", managedGitSetupCommand(root, human)]);
+		const before = state();
+		unableToWrite(managedGitSetupCommand(root, human));
+		expect(state()).toEqual(before);
+		expect(() => unableToWrite(managedGitSetupCommand(root))).toThrow();
+		expect(state()).toEqual(before);
+		expect(readdirSync(hooks).sort()).toEqual([
+			"pre-push",
+			"prepare-commit-msg",
+		]);
+		run("sh", ["-ec", managedGitSetupCommand(root)]);
+		expect(run("git", ["config", "user.name"]).trim()).toBe(
+			"ytimesy-agent[bot]",
+		);
+		expect(readFileSync(files[0], "utf8")).not.toBe(before[0].contents);
+	});
 });

@@ -43,7 +43,7 @@ export function isMachineUnavailable(error: unknown): boolean {
 
 /** Notice shown while a machine is recovered; replaced by nothing once it answers. */
 export const MACHINE_RECOVERING_NOTICE =
-	"Recovering the workspace machine… It was busy or restarting. Your work is saved and this continues by itself.";
+	"Recovering the workspace machine… It was busy or restarting. This continues by itself.";
 
 /** Whether a call that has run this long should be checked against the machine. */
 export function shouldProbeLongCall(runningMs: number): boolean {

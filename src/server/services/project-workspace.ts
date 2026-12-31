@@ -23,6 +23,7 @@ import {
 } from "#/domain/projects";
 import type { PublicationAuthor } from "#/domain/publication";
 import { sessionCloneBranch } from "#/domain/session-branch";
+import { saysDiskFull, WorkspaceDiskFull } from "#/domain/workspace-disk";
 import {
 	agentSessionMetadataForOwner,
 	sessionHoldsUserMessage,
@@ -61,7 +62,7 @@ function saysAnyOf(error: unknown, messages: readonly string[]): boolean {
 const isDirtyBranchSwitch = (error: unknown) =>
 	saysAnyOf(error, [DIRTY_BRANCH_SWITCH_MESSAGE]);
 
-/** The look at a checkout already there failed: it reads, and writes only the author. */
+/** The look at a checkout already there failed: it reads, and writes only what changed of the managed Git setup. */
 const CHECKOUT_LOOK_FAILED_MESSAGE =
 	"Could not prepare the existing managed checkout.";
 
@@ -151,7 +152,11 @@ function ensureSingleProjectCheckout(
 			),
 		);
 		if (reused.exitCode !== 0)
-			return yield* Effect.fail(new Error(CHECKOUT_LOOK_FAILED_MESSAGE));
+			return yield* Effect.fail(
+				saysDiskFull(reused.stderr)
+					? new WorkspaceDiskFull()
+					: new Error(CHECKOUT_LOOK_FAILED_MESSAGE),
+			);
 		const prepared = preparedCheckoutFromReuse(reused.stdout);
 		if (prepared) {
 			const reusedPath = prepared.path;

@@ -1,5 +1,6 @@
 import { posixShellQuoted } from "#/domain/posix-command";
 import type { PublicationAuthor } from "#/domain/publication";
+import { keepDiskReserveShell } from "#/domain/workspace-disk";
 import { setupManagedGitForQuotedDirectory } from "../managed-git-identity";
 
 export const PROJECT_CWD_PATH = "/tmp/ytimesy-project-cwd";
@@ -7,17 +8,18 @@ export const PROJECT_CWD_PATH = "/tmp/ytimesy-project-cwd";
 /**
  * Finds the prepared checkout and, in the same round trip, its current
  * branch and the path note's contents, so reusing a checkout costs one
- * guest command instead of three.
+ * guest command instead of three. The machine's disk reserve is kept there too.
  */
 export function reusePreparedCheckoutCommand(
 	repoName: string,
 	author?: PublicationAuthor | null,
 ) {
-	return reuseCheckoutAtDestCommand(
+	return `${reuseCheckoutAtDestCommand(
 		`HOME="\${HOME:-/home/ubuntu}"
 DEST="$HOME/"${posixShellQuoted(repoName)}`,
 		author,
-	);
+	)}
+${keepDiskReserveShell()}`;
 }
 
 /**

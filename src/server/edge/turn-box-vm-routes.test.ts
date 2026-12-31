@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+	DISK_FULL_MESSAGE,
+	DISK_FULL_REFUSAL,
+	WorkspaceDiskFull,
+} from "#/domain/workspace-disk";
+import {
 	generateTurnBoxKeyPair,
 	issueTurnBoxGrant,
 	TurnBoxReplayGuard,
@@ -565,6 +570,26 @@ describe("vm/* endpoints", () => {
 			expect(passing.status).toBe(503);
 			expect(passing.body).not.toMatchObject({ reason: "start-refused" });
 		}
+	});
+
+	it("says that the machine's disk is full, however the preparation wrapped it", async () => {
+		const edge = await vmEdge({
+			prepare: async () => {
+				throw new Error("An error occurred", {
+					cause: new WorkspaceDiskFull(),
+				});
+			},
+		});
+		const refused = await edge.fetchEdge(
+			TURN_BOX_VM_PATHS.ensure,
+			await edge.grant(),
+		);
+		expect(refused.status).toBe(503);
+		expect(refused.body).toEqual({
+			error: "unavailable",
+			reason: DISK_FULL_REFUSAL,
+			message: DISK_FULL_MESSAGE,
+		});
 	});
 
 	it("hands a turn on a machine that grants no identity (EC2) to its chat's object, which serves the tools; without a handoff it is a 503", async () => {

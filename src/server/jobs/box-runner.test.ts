@@ -14,6 +14,7 @@ import {
 	MACHINE_CANNOT_START_MESSAGE,
 	TRANSIENT_RETRY_WINDOW_MS,
 } from "#/domain/turn-interruption";
+import { DISK_FULL_MESSAGE, DISK_FULL_REFUSAL } from "#/domain/workspace-disk";
 import { MAX_BOX_STEP_RETRIES, runBoxTurn } from "./box-runner";
 import { edgeTurnDeps, loadTurnHistory } from "./box-turn-loop";
 import { TurnBoxLeaseLost } from "./turn-box-client";
@@ -126,6 +127,20 @@ describe("runBoxTurn", () => {
 			"lease-1",
 			MACHINE_CANNOT_START_MESSAGE,
 		);
+	});
+
+	it("stops after a few tries on a machine with a full disk, and says that instead", async () => {
+		const full = () =>
+			Promise.reject(
+				new TurnBoxVmRefused(503, "unavailable", {
+					reason: DISK_FULL_REFUSAL,
+					message: DISK_FULL_MESSAGE,
+				}),
+			);
+		const d = deps(Array.from({ length: 20 }, () => full));
+		await expect(runBoxTurn(machines, turn(), d.d)).rejects.toThrow();
+		expect(d.run).toHaveBeenCalledTimes(CERTAIN_START_ATTEMPTS);
+		expect(d.abandon).toHaveBeenCalledWith("t1", "lease-1", DISK_FULL_MESSAGE);
 	});
 
 	it("starts the count again when something else fails in between", async () => {

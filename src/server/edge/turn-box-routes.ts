@@ -62,7 +62,7 @@ import {
 	localFirstEnabledFor,
 	localOnlyEnabledFor,
 } from "../../domain/turn-executor";
-import { MACHINE_CANNOT_START_MESSAGE } from "../../domain/turn-interruption";
+import { saysMachineCannotStart } from "../../domain/turn-interruption";
 import type { ApiTurn } from "../adapters/api-turns";
 import { alertMachineCannotStart } from "../adapters/owner-alerts";
 import type { DeviceStartOutcome } from "../services/device-send-start";
@@ -1083,8 +1083,7 @@ export async function routeTurnBoxEdge(
 				state === "failed" &&
 				input.data.items?.some(
 					(item) =>
-						item.kind === "error" &&
-						item.message === MACHINE_CANNOT_START_MESSAGE,
+						item.kind === "error" && saysMachineCannotStart(item.message),
 				)
 			)
 				await (deps.machineCannotStart ?? alertMachineCannotStart)(

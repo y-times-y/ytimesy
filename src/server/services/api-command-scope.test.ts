@@ -1,9 +1,9 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { HEAVY_SLOTS_DIRECTORY, OPEN_HEAVY_SLOTS } from "#/domain/heavy-jobs";
 import { WorkspaceId } from "#/domain/ids";
 import { SOURCE_AGENT_SECRETS } from "#/domain/project-secret";
@@ -218,4 +218,95 @@ it.runIf(process.platform === "linux")(
 		}
 	},
 	20_000,
+);
+
+/** The argv a POSIX shell makes of `command`. */
+function argvOf(command: string) {
+	return execFileSync(
+		"sh",
+		["-c", `for word in ${command}; do printf '%s\\0' "$word"; done`],
+		{ encoding: "utf8" },
+	)
+		.split("\0")
+		.slice(0, -1);
+}
+
+/** Runs `command` on a machine with `freeBytes` of disk, whose count of memory kills rises when `killed`. */
+async function runOnTightMachine(input: {
+	command: string;
+	freeBytes: number;
+	killed: boolean;
+}) {
+	const turnId = crypto.randomUUID();
+	const tightMachine = `import os, pathlib
+real, looks = pathlib.Path.read_text, [0]
+def read_text(self, *args, **options):
+    if str(self) not in ('/sys/fs/cgroup/memory.events', '/proc/vmstat'): return real(self, *args, **options)
+    looks[0] += ${input.killed ? 1 : 0}
+    return 'pgfault 9\\noom_kill ' + str(looks[0]) + '\\n'
+pathlib.Path.read_text = read_text
+os.statvfs = lambda path: type('Disk', (), {'f_bavail': ${input.freeBytes}, 'f_frsize': 1})
+`;
+	const [python, flag, script, ...args] = argvOf(
+		scopedShellCommand({
+			turnId,
+			cwd: "/tmp",
+			command: input.command,
+			seconds: 10,
+		}),
+	);
+	try {
+		return await run(python, [flag, `${tightMachine}${script}`, ...args]).then(
+			({ stderr }) => ({ code: 0, stderr }),
+			(error: { code: number; stderr: string }) => error,
+		);
+	} finally {
+		await rm(`/tmp/ytimesy-api-command-scopes/${turnId}`, {
+			recursive: true,
+			force: true,
+		});
+	}
+}
+
+describe.runIf(process.platform === "linux")(
+	"why a command failed on a tight machine",
+	() => {
+		const roomy = 50 * 1024 ** 3;
+
+		it("says that memory ran out, and not to add swap", async () => {
+			const failed = await runOnTightMachine({
+				command: "exit 137",
+				freeBytes: roomy,
+				killed: true,
+			});
+			expect(failed.code).toBe(137);
+			expect(failed.stderr).toMatch(
+				/ran out of memory.*Do not add a swap file/,
+			);
+		});
+
+		it("says how little disk is left", async () => {
+			const failed = await runOnTightMachine({
+				command: "exit 1",
+				freeBytes: 40 * 1024 ** 2,
+				killed: false,
+			});
+			expect(failed.stderr).toContain("only 40 MB of disk left");
+		});
+
+		it("adds nothing to a command that worked, or that failed for its own reason", async () => {
+			const worked = await runOnTightMachine({
+				command: "true",
+				freeBytes: 0,
+				killed: true,
+			});
+			const failed = await runOnTightMachine({
+				command: "exit 3",
+				freeBytes: roomy,
+				killed: false,
+			});
+			expect(worked).toMatchObject({ code: 0, stderr: "" });
+			expect(failed).toMatchObject({ code: 3, stderr: "" });
+		});
+	},
 );

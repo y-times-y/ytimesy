@@ -184,10 +184,10 @@ it("fails closed as an unresponsive machine, keeping the cause for the owner", a
 	expect(failure).toBeInstanceOf(MachineNotResponding);
 	expect(exec).toHaveBeenCalledTimes(3);
 	expect(apiTurnFailureMessage("workspace", failure)).toBe(
-		"This chat's machine isn't responding. Retry in a minute; your work is saved.",
+		"This chat's machine isn't responding. Retry in a minute. Your messages are saved; changes that were not pushed may exist only on that machine.",
 	);
 	expect(failureCause(failure)).toBe(
-		"MachineNotResponding: This chat's machine isn't responding. Retry in a minute; your work is saved. <- Error: The metadata guard exited 1 without an answer.",
+		"MachineNotResponding: This chat's machine isn't responding. Retry in a minute. Your messages are saved; changes that were not pushed may exist only on that machine. <- Error: The metadata guard exited 1 without an answer.",
 	);
 });
 

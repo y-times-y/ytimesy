@@ -96,21 +96,35 @@ export function managedGitSetupCommand(
 	return setupManagedGitForQuotedDirectory(quote(directory), human);
 }
 
+/**
+ * Writes a hook only when it differs, and swaps it in whole: a full disk then
+ * neither fails a checkout already set up nor leaves an empty hook behind.
+ */
+const INSTALL_HOOK = `install_managed_hook() {
+  if [ -x "$1" ] && printf '%s' "$2" | cmp -s - "$1"; then return 0; fi
+  printf '%s' "$2" > "$1.$$" && chmod +x "$1.$$" && mv -f "$1.$$" "$1" || { rm -f "$1.$$"; return 1; }
+}`;
+
+/** Sets a config value only when it differs: Git rewrites the whole file each time. */
+function ensureLocalConfig(git: string, key: string, quotedValue: string) {
+	return `{ [ "$(${git} config --local --get ${key})" = ${quotedValue} ] || ${git} config --local ${key} ${quotedValue}; }`;
+}
+
 export function setupManagedGitForQuotedDirectory(
 	directory: string,
 	human?: PublicationAuthor | null,
 ) {
 	const managed = managedGitIdentity(human);
 	const git = `git -C ${directory}`;
-	return `common=$(${git} rev-parse --path-format=absolute --git-common-dir) &&
+	return `${INSTALL_HOOK}
+common=$(${git} rev-parse --path-format=absolute --git-common-dir) &&
 mkdir -p "$common/ytimesy-hooks" &&
-printf '%s' ${quote(prepareCommitMessage(managed))} > "$common/ytimesy-hooks/prepare-commit-msg" &&
-printf '%s' ${quote(prePush(managed))} > "$common/ytimesy-hooks/pre-push" &&
-chmod +x "$common/ytimesy-hooks/prepare-commit-msg" "$common/ytimesy-hooks/pre-push" &&
-${git} config --local user.name ${quote(managed.author.name)} &&
-${git} config --local user.email ${quote(managed.author.email)} &&
-${git} config --local user.useConfigOnly true &&
-${git} config --local core.hooksPath "$common/ytimesy-hooks"`;
+install_managed_hook "$common/ytimesy-hooks/prepare-commit-msg" ${quote(prepareCommitMessage(managed))} &&
+install_managed_hook "$common/ytimesy-hooks/pre-push" ${quote(prePush(managed))} &&
+${ensureLocalConfig(git, "user.name", quote(managed.author.name))} &&
+${ensureLocalConfig(git, "user.email", quote(managed.author.email))} &&
+${ensureLocalConfig(git, "user.useConfigOnly", "true")} &&
+${ensureLocalConfig(git, "core.hooksPath", '"$common/ytimesy-hooks"')}`;
 }
 
 export function hasManagedPushMetadata(

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FETCHED_CHECKOUT_FAILED_MESSAGE } from "#/domain/git-branch-switch";
 import type { WorkspaceId } from "#/domain/ids";
 import type { ProjectCheckout } from "#/domain/project-checkout";
+import { isWorkspaceDiskFull } from "#/domain/workspace-disk";
 import { ensureProjectCheckout } from "./project-workspace";
 import type { WorkspaceMachines } from "./workspace-machines";
 
@@ -345,4 +346,16 @@ describe("two messages preparing the same new machine", () => {
 		await expect(run(machines("main"), pinned)).rejects.toThrow("uncommitted");
 		expect(receive).toHaveBeenCalledTimes(5);
 	});
+});
+
+it("says that the disk is full when the look at the checkout cannot write", async () => {
+	const full = {
+		exec: vi.fn(async () => ({
+			exitCode: 1,
+			stdout: "",
+			stderr: "sh: 7: printf: I/O error: No space left on device",
+		})),
+	} as unknown as WorkspaceMachines;
+	await expect(run(full, checkout)).rejects.toSatisfy(isWorkspaceDiskFull);
+	expect(full.exec).toHaveBeenCalledTimes(1);
 });

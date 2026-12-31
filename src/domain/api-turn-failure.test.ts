@@ -13,6 +13,7 @@ import {
 	DeviceWorkspaceFailure,
 	failureCause,
 	HarnessRuntimeFailure,
+	MachineNotResponding,
 	MachineUsageLimitReached,
 	SafeApiModelFailure,
 	SubscriptionMetadataFailure,
@@ -43,6 +44,7 @@ import {
 	ProjectSecretsPreparationFailure,
 } from "./project-secret";
 import { MODEL_ENDPOINT_REFUSED, TURN_ACCESS_ENDED } from "./turn-box-protocol";
+import { DISK_FULL_MESSAGE, WorkspaceDiskFull } from "./workspace-disk";
 
 it("words a lost runner process without recommending a blind retry", () => {
 	const error = new ClaudeCodeRunInterrupted();
@@ -476,7 +478,7 @@ it("reports a machine that failed to start as a machine failure, not a model fai
 	]) {
 		// Only reached after the retry ladder: calm, no Retry button wording.
 		expect(message).toContain("Couldn't start your workspace");
-		expect(message).toContain("Your message and work are saved");
+		expect(message).toContain("Your messages are saved");
 		expect(message).not.toMatch(/model request failed|provider reason/i);
 		expect(message).not.toContain("vm-b216");
 		expect(message).not.toContain("maxRunTotalSeconds");
@@ -493,7 +495,7 @@ it("names a provider internal error on a machine as temporary without echoing it
 		),
 	);
 	expect(message).toBe(
-		"Couldn't start your workspace right now. Your message and work are saved; ytimesy tries again when you send your next message.",
+		"Couldn't start your workspace right now. ytimesy tries again when you send your next message. Your messages are saved; changes that were not pushed may exist only on that machine.",
 	);
 });
 
@@ -552,7 +554,7 @@ it("keeps unknown machine error text out of the user message", () => {
 		),
 	);
 	expect(message).toBe(
-		"Couldn't reach your workspace right now. Your message and work are saved; ytimesy tries again when you send your next message.",
+		"Couldn't reach your workspace right now. ytimesy tries again when you send your next message. Your messages are saved; changes that were not pushed may exist only on that machine.",
 	);
 });
 
@@ -870,7 +872,7 @@ it("names the machine, not the model provider, when an EC2 host refused a step's
 		{ name: "Ec2WorkspaceHostError" },
 	);
 	expect(apiModelFailureMessage(refused)).toBe(
-		"This chat's machine refused a request, so the step could not run. Retry in a minute; your work is saved.",
+		"This chat's machine refused a request, so the step could not run. Retry in a minute. Your messages are saved; changes that were not pushed may exist only on that machine.",
 	);
 });
 
@@ -929,4 +931,33 @@ it("words a turn box's refused workspace request as a machine failure, never as 
 	);
 	expect(usage).not.toBe(unavailable);
 	expect(usage).not.toMatch(/provider didn't say why/i);
+});
+
+// Production 2026-12-31: a chat whose code was neither committed nor checkpointed read "Your work is saved."
+it("claims only what is known to be saved when a chat's machine fails", () => {
+	const failures = [
+		apiTurnFailureMessage("workspace", new Error("anything")),
+		apiTurnFailureMessage("workspace", new MachineNotResponding("timeout")),
+		apiTurnFailureMessage(
+			"workspace",
+			new Error("Workspace Git could not check out the fetched branch."),
+		),
+		apiTurnFailureMessage(
+			"model",
+			Object.assign(new Error("Internal server error"), {
+				name: "WorkspaceCommandError",
+			}),
+		),
+		apiTurnFailureMessage(
+			"model",
+			new Error("wrapped", { cause: new WorkspaceDiskFull() }),
+		),
+	];
+	for (const message of failures) {
+		expect(message).toContain(
+			"Your messages are saved; changes that were not pushed may exist only on that machine.",
+		);
+		expect(message).not.toMatch(/work (is|are) (saved|preserved)/i);
+	}
+	expect(failures.at(-1)).toBe(DISK_FULL_MESSAGE);
 });
