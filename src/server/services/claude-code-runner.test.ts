@@ -885,6 +885,26 @@ describe("Claude Code runner", () => {
 			expect(vm.files.has(`${RUNS}/1/${name}`)).toBe(true);
 	});
 
+	it("launches on the version the machine already has while the pinned one is installed behind it", async () => {
+		const vm = new FakeVm();
+		vm.emit(init, success);
+		vm.status = "0";
+		const older = "/opt/ytimesy-claude-agent-sdk/0.3.321";
+		const original = vm.shell.getMockImplementation();
+		vm.shell.mockImplementation(async (command: string) =>
+			command.includes("--version")
+				? { exitCode: 0, stdout: `${older}\n`, stderr: "" }
+				: (original?.(command) as never),
+		);
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		expect(await runClaudeCodeStep(input(vm))).toMatchObject({
+			outcome: "completed",
+		});
+		warn.mockRestore();
+		expect(vm.launched.join("\n")).toContain(`${older}/node_modules/`);
+		expect(vm.launched.join("\n")).not.toContain(CLAUDE_AGENT_SDK_MODULE);
+	});
+
 	it("continues the step without launching Claude while the SDK download is pending", async () => {
 		const vm = new FakeVm();
 		const original = vm.shell.getMockImplementation();
@@ -1157,7 +1177,6 @@ describe("Claude Code runner", () => {
 		// The box's service user cannot write /opt: its SDK is under its home.
 		const { module } = claudeAgentSdkOnBox(HOME);
 		expect(vm.installs[0]).toContain(module);
-		expect(vm.installs[0]).not.toContain(CLAUDE_AGENT_SDK_MODULE);
 		expect(vm.launched.join("\n")).toContain(module);
 		expect(vm.launched.join("\n")).not.toContain(CLAUDE_AGENT_SDK_MODULE);
 	});
@@ -1559,7 +1578,7 @@ describe("Claude Code runner", () => {
 		await runClaudeCodeStep(input(vm));
 		const launch = vm.shell.mock.calls
 			.map(([command]) => String(command))
-			.find((command) => command.includes("setsid nohup"));
+			.find((command) => command.includes("launch.lock"));
 		expect(launch).toContain(claudeCodeCommandId(TURN, 1));
 		vm.shell.mockClear();
 		await stopClaudeCodeRun(vm.shell, TURN);

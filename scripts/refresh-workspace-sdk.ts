@@ -117,7 +117,7 @@ await withDatabaseScope(
 					signal: new AbortController().signal,
 					redact: () => [key],
 				});
-				if (ready !== "ready")
+				if (ready === "pending")
 					throw new Error(
 						"SDK installation is still pending; rerun maintenance to reattach.",
 					);
