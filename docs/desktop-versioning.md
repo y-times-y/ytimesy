@@ -16,7 +16,7 @@ hyphen (`0.2.0-beta.1`).
   older apps cannot follow; the minimum version (below) says so.
 - **PATCH**: a fix only.
 - **Pre-release** (`-beta.N`, `-rc.N`): a version not yet promoted to Stable.
-  Only the Beta channel gets it.
+  The Beta channel gets it first.
 
 The first public line is a Beta: `0.2.0-beta.1`, `0.2.0-beta.2`, and so on.
 When a beta has been used for long enough with no problem, the same code is
@@ -32,9 +32,9 @@ files (`latest*.yml`) name it. The `version` in the repository's
 
 ## Channels
 
-- **Stable**: only releases without a pre-release part. The default.
-- **Beta**: every release, pre-releases included (Help > Updates > Early access; its key stays `beta` in feeds, settings and version numbers).
-  A build starts on the channel its version implies until the person picks one: a pre-release (`0.2.0-beta.1`) starts on Beta, so the first public beta finds its own updates; a release starts on Stable. The choice is saved only when made in Help > Updates.
+- **Stable**: what everyone gets unless they turn on early access. While there is no release without a pre-release part, the newest pre-release that is good enough for everyone is promoted here too. The default.
+- **Beta**: every release, pre-releases included (Settings > This computer > Early access, or Help > Updates; its key stays `beta` in feeds, settings and version numbers).
+  Off until the person turns it on; only their own choice is saved.
 
 A channel is a GitHub release that holds one set of update files
 (`desktop-stable`, `desktop-beta`). **Promote** (the Desktop workflow's `promote`
@@ -120,7 +120,8 @@ A computer's app talks to the DeviceHub over one WebSocket
 ## Showing the version
 
 - **About ytimesy** (macOS app menu): the version and the build.
-- **Settings > This computer**: `ytimesy 0.2.0-beta.1 (early access, a1b2c3d)` with a
+- **Settings > This computer**: `ytimesy 0.2.0-beta.1 (early access, a1b2c3d)`, or
+  `ytimesy 0.2.0 (build 1, a1b2c3d)` without early access (nothing shown says "beta" there), with a
   Copy button (the version, the channel the app follows and the short commit the
   build came from; the commit is stamped at build time from `GITHUB_SHA` or the
   checkout).
