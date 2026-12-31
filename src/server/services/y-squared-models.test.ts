@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
 	apiCatalog: vi.fn(),
 	connections: vi.fn(),
 	claude: vi.fn(),
+	claudeUsage: vi.fn(),
+	grokUsage: vi.fn(),
 	spent: vi.fn(),
 }));
 vi.mock("../adapters/y-squared-crew-client", () => ({
@@ -37,6 +39,10 @@ vi.mock("../adapters/model-connections", () => ({
 }));
 vi.mock("../adapters/claude-subscription", () => ({
 	claudeSubscriptionStatus: mocks.claude,
+	claudePlanUsageForPicker: mocks.claudeUsage,
+}));
+vi.mock("../auth/xai-plan-usage", () => ({
+	grokPlanUsageForPicker: mocks.grokUsage,
 }));
 vi.mock("../adapters/plan-spent", () => ({ planSpentUntil: mocks.spent }));
 
@@ -80,11 +86,13 @@ beforeEach(() => {
 			label: "My Grok",
 			provider: "xai",
 			baseUrl: "https://api.x.ai/v1",
-			subscription: { status: "ready" },
+			subscription: { provider: "xai", status: "ready" },
 			models: [],
 		},
 	]);
 	mocks.claude.mockResolvedValue({ status: "connected" });
+	mocks.claudeUsage.mockResolvedValue(null);
+	mocks.grokUsage.mockResolvedValue(null);
 	mocks.spent.mockResolvedValue(null);
 });
 
@@ -232,6 +240,87 @@ describe("the models Y² can choose from", () => {
 			enabled: true,
 			failover: true,
 		});
+	});
+});
+
+describe("what is left of each plan", () => {
+	const HOUR = 3_600_000;
+	const CLAUDE = "claude-code/claude-opus-5-5";
+	const GROK = `api/${CONNECTION}/x-ai%2Fgrok-4.7`;
+	const byId = async () =>
+		Object.fromEntries(
+			(await ySquaredThreadModels("u", "p")).models.map((m) => [m.id, m]),
+		);
+
+	it("gives every plan's model its windows and when they were read", async () => {
+		const resetsAt = Math.floor((NOW + HOUR) / 1000);
+		mocks.codexUsage.mockResolvedValue({
+			updatedAt: NOW / 1000,
+			limits: {
+				rateLimitsByLimitId: {
+					codex: {
+						primary: { usedPercent: 30, windowDurationMins: 300, resetsAt },
+					},
+				},
+			},
+		});
+		mocks.claudeUsage.mockResolvedValue({
+			status: "allowed",
+			resetsAt: null,
+			windows: [{ id: "7d", usedPercent: 91, resetsAt: NOW + HOUR }],
+			readAt: NOW - HOUR,
+		});
+		mocks.grokUsage.mockResolvedValue({
+			windows: [{ id: "weekly", usedPercent: 95, resetsAt: null }],
+			readAt: NOW,
+		});
+		const models = await byId();
+		expect(models["gpt-6-luna"]?.limits?.windows).toEqual([
+			{ label: "5h", leftPercent: 70, resetsAt: resetsAt * 1000 },
+		]);
+		expect(models["gpt-6-luna"]?.nearlySpent).toBeUndefined();
+		expect(models[CLAUDE]).toMatchObject({
+			usable: true,
+			nearlySpent: true,
+			limits: {
+				windows: [{ label: "Week", leftPercent: 9, resetsAt: NOW + HOUR }],
+				readAt: NOW - HOUR,
+			},
+		});
+		expect(models[GROK]).toMatchObject({
+			usable: true,
+			nearlySpent: true,
+			limits: { windows: [{ label: "Week", leftPercent: 5 }], readAt: NOW },
+		});
+	});
+
+	it("still lists the models, without limits, when no reading can be had", async () => {
+		mocks.codexUsage.mockRejectedValue(new Error("down"));
+		mocks.claudeUsage.mockRejectedValue(new Error("down"));
+		mocks.grokUsage.mockRejectedValue(new Error("down"));
+		const models = Object.values(await byId());
+		expect(models).toHaveLength(4);
+		for (const model of models) {
+			expect(model.usable).toBe(true);
+			expect(model.limits).toBeUndefined();
+			expect(model.nearlySpent).toBeUndefined();
+		}
+	});
+
+	it("reads no plan for an API key, and gives it no limits", async () => {
+		mocks.apiCatalog.mockResolvedValue([{ id: GROK, label: "Grok 4.7" }]);
+		mocks.connections.mockResolvedValue([
+			{
+				id: CONNECTION,
+				label: "My key",
+				provider: "openrouter",
+				baseUrl: "https://openrouter.ai/api/v1",
+				models: [],
+			},
+		]);
+		expect((await byId())[GROK]?.limits).toBeUndefined();
+		expect(mocks.claudeUsage).not.toHaveBeenCalled();
+		expect(mocks.grokUsage).not.toHaveBeenCalled();
 	});
 });
 

@@ -167,6 +167,28 @@ describe("list_models text", () => {
 			"switched off for this project",
 		);
 	});
+	it("says what is left of each route's plan", () => {
+		const now = Date.UTC(2026, 11, 31, 20, 0);
+		const limits = {
+			windows: [{ label: "5h", leftPercent: 62, resetsAt: null }],
+			readAt: now - 3 * 3_600_000,
+		};
+		const listed = modelListText(
+			{
+				enabled: true,
+				failover: true,
+				models: [
+					{ ...opus, billing: "plan", limits },
+					{ ...opusKey, billing: "key" },
+				],
+			},
+			now,
+		);
+		expect(listed).toContain(
+			"- Claude Agent (Claude plan): 5h 62% left; read 3 h ago (STALE",
+		);
+		expect(listed).toContain("- OpenRouter (API key): no balance known");
+	});
 	it("marks a plan that is nearly used up", () => {
 		expect(
 			modelListText({
