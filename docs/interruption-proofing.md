@@ -78,7 +78,8 @@ Remaining user-visible machine strings and verdicts:
 
 | Text | Verdict |
 |---|---|
-| "Couldn't start / reach your workspace right now… saved" | after the ladder; calm; no Retry wording |
+| "Couldn't start / reach your workspace right now…" | after the ladder; calm; no Retry wording |
+| "This chat's machine has no free disk space…" | terminal after 6 tries: only the user (or the chat's terminal) can free it |
 | "The chat's machine could not start: this deployment is missing a machine setting" / size rejected / usage limit | terminal on purpose, red |
 | "Couldn't get this chat's code from GitHub. Retry in a moment…" | NOT covered (GitHub access may be revoked or the repo deleted) |
 | "Couldn't set up this chat's code on its machine. Retry in a moment…" | step retried 15 min first; text still says Retry |
@@ -86,6 +87,16 @@ Remaining user-visible machine strings and verdicts:
 | "automatic Git handoff failed" | NOT covered by this ladder (it waits for the machine first) |
 | "Recovering the workspace machine…" | calm status, covered |
 | "…could not start, provider at capacity, retry in a few minutes" (environment build) | NOT covered (builds, not turns) |
+
+## A full disk made a machine unusable (2026-12-31)
+
+Trigger: chat 0adc7dbb. Its type check did not fit a 4 GB machine, so it made a 6 GB swap file, which filled the 16 GB disk. From then on every step that writes failed: command output (kept in a temporary directory until it is redacted), checkpoints, the Git handoff and the checkout look before each turn, which rewrote its hooks. The chat read "couldn't start… Your work is saved"; the machine ran, and the code was only on it.
+
+Fixed (`src/domain/workspace-disk.ts`): each Freestyle machine keeps a 256 MB file that the first command on a full disk deletes. ext4 holds 5% back for root, and a root-owned file fills that too, so the hold is then lifted (`tune2fs -r 0`), or the freed space would go to root alone. The look writes hooks and Git config only when they differ. A disk with nothing left to give back is reported as full. Machine failures now claim only that messages are saved.
+
+Not covered: a machine that was full before it had a reserve, a program that keeps writing, and EC2 workspaces (no reserve).
+
+To repeat it, mount a small ext4 image as `/tmp`, `/var/tmp` and the home folder in a private mount namespace (`unshare -m`), fill it as root, and run the look, a command and a checkpoint. Never fill a shared host's own disk.
 
 ## Who deleted the VMs behind the 404s (2026-11-27)
 
