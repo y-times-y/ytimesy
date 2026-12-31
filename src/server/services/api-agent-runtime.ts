@@ -9,12 +9,14 @@ import { ApiModelPreparationFailure } from "#/domain/api-turn-failure";
 import {
 	apiContextWindowOption,
 	apiModelReasoning,
+	isGrok5Beta,
 	type ModelProvider,
 	modelRouteId,
 	type PublicModelConnection,
 } from "#/domain/model-connection";
 import { connectedLanguageModel } from "#/server/adapters/api-model";
 import { apiPromptCacheSettings } from "#/server/adapters/api-prompt-cache";
+import type { ReasoningEffort } from "#/server/adapters/api-reasoning-effort";
 import {
 	nativeModelCompactor,
 	responsesEndpointCompactor,
@@ -222,6 +224,39 @@ export function apiTurnContextWindow(
 }
 
 /**
+ * The effort as xAI names it for this model: Grok 5 Beta has max and no
+ * xhigh (high is the nearest that asks for no more); the others the reverse.
+ */
+function grokEffort(modelId: string, effort: ReasoningEffort | null) {
+	if (isGrok5Beta(modelId)) return effort === "xhigh" ? "high" : effort;
+	return effort === "max" ? "xhigh" : effort;
+}
+
+/**
+ * The SDK knows only OpenAI's own ids as reasoning models and drops the
+ * effort for any other; this makes it send the effort and nothing else (no
+ * summary request, no "developer" role).
+ */
+function sentGrokEffort<T extends { providerOptions?: unknown }>(settings: T) {
+	const options = (settings.providerOptions ?? {}) as Record<
+		string,
+		Record<string, unknown>
+	>;
+	return {
+		...settings,
+		providerOptions: {
+			...options,
+			openai: {
+				...options.openai,
+				forceReasoning: true,
+				reasoningSummary: null,
+				systemMessageMode: "system",
+			},
+		},
+	};
+}
+
+/**
  * The model runtime of an API route, from the route's endpoint and key: the
  * request settings, prompt-cache routing, reasoning effort, context window
  * and native compaction every API-harness turn uses. prepareApiModel calls
@@ -331,23 +366,24 @@ export async function apiModelRuntime(
 						: {}),
 				};
 	// xAI's own endpoint is reached as an OpenAI-compatible connection on the
-	// Responses route, where the effort is the `openai` reasoning effort; it
-	// has no "max", so that maps to its highest level.
+	// Responses route, where the effort is the `openai` reasoning effort.
 	const xaiEffort =
 		input.provider === "compatible" &&
 		origin === "https://api.x.ai" &&
 		apiModelReasoning(input.provider, input.modelId, input.baseUrl)
-			? effort === "max"
-				? "xhigh"
-				: effort
+			? grokEffort(input.modelId, effort)
 			: null;
-	const requestSettings = (instructions: string) =>
-		withReasoningEffort(
+	const requestSettings = (instructions: string) => {
+		const settings = withReasoningEffort(
 			baseRequestSettings(instructions),
 			input.provider,
 			xaiEffort ?? effort,
 			xaiEffort ? "openai" : undefined,
 		);
+		return isGrok5Beta(input.modelId) && xaiEffort
+			? sentGrokEffort(settings)
+			: settings;
+	};
 	onStage("inference");
 	return {
 		model,

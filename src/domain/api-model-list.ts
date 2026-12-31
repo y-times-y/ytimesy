@@ -36,6 +36,12 @@ export type ListedApiModel = {
 	readonly directId?: string;
 	readonly speeds?: readonly ApiModelSpeed[];
 	/**
+	 * The maker has opened this model to some accounts only: it is offered
+	 * only where a connection's own model list names it, and never as a
+	 * default, a stand-in for another model or a model to unlock.
+	 */
+	readonly limitedAccess?: boolean;
+	/**
 	 * OpenRouter providers to use instead of the maker's own, for an open-weight
 	 * model whose maker's API is not acceptable (DeepSeek's stores data in China).
 	 */
@@ -75,17 +81,37 @@ export const API_MODEL_LIST: readonly ListedApiModel[] = MODEL_REGISTRY.map(
 );
 
 /**
- * What the pickers may offer: API_MODEL_LIST minus retired models (Fable 5.1).
+ * API_MODEL_LIST minus retired models (Fable 5.1), with the limited-access
+ * ones: what a connection may list when its own model list names the model.
  * The retired entries stay in API_MODEL_LIST so chats that used them keep
  * their label, speeds, long-context tier and failover equivalence.
  */
-export const OFFERED_API_MODELS: readonly ListedApiModel[] =
+export const CURRENT_API_MODELS: readonly ListedApiModel[] =
 	API_MODEL_LIST.filter(
 		(model) =>
 			!isRetiredModel(model.openRouterId) &&
 			!isRetiredModel(model.directId) &&
 			!isRetiredModel(model.label),
 	);
+
+/** What the pickers may offer to anyone: the current models with no limited access. */
+export const OFFERED_API_MODELS: readonly ListedApiModel[] =
+	CURRENT_API_MODELS.filter((model) => !model.limitedAccess);
+
+/** Whether a model id or a route id ("api/<connection>/grok-5-beta") names a limited-access model. */
+export function isLimitedAccessModel(id: string): boolean {
+	let text = id;
+	try {
+		text = decodeURIComponent(id);
+	} catch {}
+	return API_MODEL_LIST.some(
+		(model) =>
+			model.limitedAccess &&
+			[model.openRouterId, model.directId].some(
+				(own) => own && (text === own || text.endsWith(`/${own}`)),
+			),
+	);
+}
 
 /** Selector sections in list order. */
 export function apiModelSections(): readonly string[] {

@@ -4,8 +4,8 @@ import {
 	type ApiModelSpeed,
 	apiLongContextTier,
 	apiModelSpeeds,
+	CURRENT_API_MODELS,
 	directApiModelSpeeds,
-	OFFERED_API_MODELS,
 } from "./api-model-list";
 import { type BrowseModel, DIRECT_MODEL_ENDPOINTS } from "./browse-models";
 import {
@@ -130,12 +130,18 @@ const reasoningLabels: Record<string, string> = {
 	max: "Max",
 };
 
+export function isGrok5Beta(modelId: string) {
+	return modelId === "grok-5-beta" || modelId === "x-ai/grok-5-beta";
+}
+
 /**
  * Grok's effort levels (xAI's reasoning guide): grok-4.5 and later take
  * low, medium and high (the default; reasoning cannot be turned off), and
- * xhigh from grok-4.6. Older Grok models take no effort setting.
+ * xhigh from grok-4.6. Older Grok models take no effort setting. Grok 5 Beta
+ * takes low, medium (the default), high and max, with no xhigh.
  */
 function grokEffortLevels(modelId: string): readonly string[] | null {
+	if (isGrok5Beta(modelId)) return ["low", "medium", "high", "max"];
 	const match = /^(?:x-ai\/)?grok-(\d+)\.(\d+)/.exec(modelId);
 	if (!match) return null;
 	const version = Number(match[1]) * 100 + Number(match[2]);
@@ -187,7 +193,9 @@ export function apiModelReasoning(
 		(provider === "compatible" &&
 			sameOrigin(baseUrl ?? "", "https://api.x.ai"));
 	const grokLevels = grok ? grokEffortLevels(modelId) : null;
-	return grokLevels ? reasoningCapability(grokLevels, "high") : null;
+	return grokLevels
+		? reasoningCapability(grokLevels, isGrok5Beta(modelId) ? "medium" : "high")
+		: null;
 }
 
 /**
@@ -364,7 +372,7 @@ export function connectionModels(
 	const browsed = new Map(browseModels.map((model) => [model.id, model]));
 	const author = directAuthor(connection);
 	return (
-		options?.includeRetired ? API_MODEL_LIST : OFFERED_API_MODELS
+		options?.includeRetired ? API_MODEL_LIST : CURRENT_API_MODELS
 	).flatMap((entry) => {
 		const id =
 			connection.provider === "openrouter"
@@ -375,7 +383,9 @@ export function connectionModels(
 		if (!id) return [];
 		const offered =
 			saved.has(id) ||
-			(connection.provider === "openrouter" && browsed.has(id));
+			(connection.provider === "openrouter" &&
+				!entry.limitedAccess &&
+				browsed.has(id));
 		if (!offered) return [];
 		return [
 			{

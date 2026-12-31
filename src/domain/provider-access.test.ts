@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	API_MODEL_LIST,
 	apiModelSections,
-	OFFERED_API_MODELS,
+	CURRENT_API_MODELS,
 } from "./api-model-list";
 import {
 	availableConnectionModels,
@@ -224,7 +224,8 @@ describe("Settings key choices", () => {
 						: [],
 				),
 			} as PublicModelConnection;
-			const expected = OFFERED_API_MODELS.filter(
+			// This catalog names the limited-access models too, so they show.
+			const expected = CURRENT_API_MODELS.filter(
 				(entry) => entry.author === author && entry.directId,
 			).map((entry) => entry.label);
 			expect(connectionModels(connection, []).map((row) => row.label)).toEqual(
