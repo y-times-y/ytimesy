@@ -174,9 +174,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           build=$(curl -fsS https://ytimesy.com/api/version | jq -r .build)
+          # The deploy's own mark: a tag, which the next deploy counts its migrations from.
           tag="deploy-$(date -u +%F)-${build}"
-          node --import tsx scripts/release-notes.ts "${{ steps.previous.outputs.tag }}" HEAD \
-            --repo "$GITHUB_REPOSITORY" --build "$build" --title "Production deploy $(date -u +%F)" > notes.md
           git tag "$tag" HEAD
           git push origin "$tag"
-          gh release create "$tag" --title "$tag" --notes-file notes.md --prerelease=false --latest=false
+          # The product's next version, v0.0.N, with what is new since the last one.
+          # Never "Latest": that is the newest Mac app (desktop.yml, promote).
+          next=$(node --import tsx scripts/release-notes.ts --next-version \
+            --repo "$GITHUB_REPOSITORY" --build "$build" --out notes.md)
+          if [ -z "$next" ]; then echo "Nothing new since the last version."; exit 0; fi
+          version=$(cut -f1 <<< "$next")
+          git tag "$version" HEAD
+          git push origin "$version"
+          gh release create "$version" --verify-tag --title "$(cut -f2- <<< "$next")" --notes-file notes.md --latest=false

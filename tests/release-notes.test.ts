@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+	commitSubject,
 	deployTag,
+	nextVersion,
 	parseSubject,
 	releaseNotes,
+	versionTitle,
 } from "../scripts/release-notes";
 
 describe("release notes", () => {
@@ -43,6 +46,53 @@ describe("release notes", () => {
 		expect(
 			releaseNotes({ title: "t", build: "b", commits: [], repo: "o/r" }),
 		).toContain("No changes");
+	});
+
+	it("numbers the next version after the highest one, whatever order and other tags are given", () => {
+		expect(
+			nextVersion([
+				"v0.0.9",
+				"v0.0.27",
+				"desktop-v0.2.0",
+				"v0.0.3",
+				"deploy-x",
+			]),
+		).toEqual({ previous: "v0.0.27", next: "v0.0.28" });
+		expect(nextVersion(["v0.1.4", "v0.0.99"])).toEqual({
+			previous: "v0.1.4",
+			next: "v0.1.5",
+		});
+		expect(nextVersion(["desktop-v0.2.0"])).toBeNull();
+	});
+
+	it("titles a version by its newest change and how many came with it", () => {
+		const commit = (subject: string) => ({ sha: "a", subject });
+		expect(
+			versionTitle("v0.0.28", [commit("Chats wake themselves (#578)")]),
+		).toBe("v0.0.28: Chats wake themselves");
+		expect(
+			versionTitle("v0.0.28", [
+				commit("A commit of its own"),
+				commit("Chats wake themselves (#578)"),
+				commit("Another (#2)"),
+			]),
+		).toBe("v0.0.28: Chats wake themselves, and 2 more");
+		expect(
+			versionTitle("v0.0.28", [commit(`${"word ".repeat(60)}(#1)`)]).length,
+		).toBeLessThanOrEqual(120);
+	});
+
+	it("reads a merge commit as its pull request's title", () => {
+		expect(
+			commitSubject(
+				"Merge pull request #561 from y-times-y/mobile-app",
+				"A native phone app\n\nMore words",
+			),
+		).toBe("A native phone app (#561)");
+		expect(commitSubject("Merge pull request #5 from a/b", "")).toBe(
+			"Merge pull request #5 from a/b (#5)",
+		);
+		expect(commitSubject("Fix (#7)", "body")).toBe("Fix (#7)");
 	});
 
 	it("names a production deploy tag from the date and the build", () => {
