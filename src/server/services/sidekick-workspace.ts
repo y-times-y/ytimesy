@@ -31,7 +31,7 @@ export function checkoutSnapshotScript(input: {
 		`cd ${quote(input.cwd)}`,
 		"head=$(git rev-parse -q --verify HEAD || true)",
 		'index=$(mktemp) && rm -f "$index"',
-		'cp "$(git rev-parse --git-path index)" "$index" 2>/dev/null || true',
+		'cp -p "$(git rev-parse --git-path index)" "$index" 2>/dev/null || true',
 		'GIT_INDEX_FILE="$index" git add -A',
 		'tree=$(GIT_INDEX_FILE="$index" git write-tree)',
 		'rm -f "$index"',

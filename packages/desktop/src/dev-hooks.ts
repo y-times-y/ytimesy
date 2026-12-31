@@ -110,6 +110,17 @@ export function devHideWindow(input: { packaged: boolean; env: Env }) {
 }
 
 /**
+ * A hidden run whose screen nobody sees (a CI runner's virtual display): its
+ * windows are shown after all, because Chromium may draw a window that is never
+ * shown only once a second, and each step of a journey then waits for that.
+ * Everything else of a hidden run stays (no native dialogs, no focus).
+ */
+export function devVirtualDisplay(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return false;
+	return input.env.YTIMESY_DEV_VIRTUAL_DISPLAY === "1";
+}
+
+/**
  * A hidden run (devHideWindow) has no one to answer a native dialog, and a
  * native box is drawn on the owner's screen even when every window is hidden
  * (a driven run's recovery-key or confirm box popped up over his work). So in

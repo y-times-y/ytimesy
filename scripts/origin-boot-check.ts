@@ -10,7 +10,8 @@
  * The check installs the staged release the way the instance does, resolves
  * every package its server files import statically, and imports the server
  * bundle. It runs on every publish (and on --dry-run), never needs production
- * settings, and fails with the file that needs each missing package.
+ * settings, and fails with the file that needs each missing package. `node` is
+ * the servers' own Node (server-node.ts), not the one running this script.
  */
 import { execFileSync } from "node:child_process";
 import {
@@ -73,7 +74,7 @@ function serverFiles(stage: string): Map<string, string> {
 }
 
 /** Throws, naming each missing package and the file that needs it, if the release cannot start. */
-export function bootCheck(stage: string): void {
+export function bootCheck(stage: string, node: string): void {
 	const directory = mkdtempSync(join(tmpdir(), "ytimesy-boot-check-"));
 	try {
 		cpSync(stage, directory, { recursive: true });
@@ -106,7 +107,7 @@ export function bootCheck(stage: string): void {
 		const missing = new Set<string>(
 			JSON.parse(
 				execFileSync(
-					process.execPath,
+					node,
 					["--input-type=module", "-e", probe, JSON.stringify(specifiers)],
 					{ cwd: directory, encoding: "utf8" },
 				),
@@ -119,13 +120,13 @@ export function bootCheck(stage: string): void {
 					.map(({ name, file }) => `${name} (imported by ${file})`)
 					.join(", ")}. Add them to dependencies, then publish.`,
 			);
-		// The server bundle itself must load (its own top-level code, not a start).
+		// Both programs must load (its own top-level code, not a start).
 		execFileSync(
-			process.execPath,
+			node,
 			[
 				"--input-type=module",
 				"-e",
-				"await import('./output/server/app/server-node.js');",
+				"await import('./output/server/app/server-node.js'); await import('./origin.mjs'); process.exit(0);",
 			],
 			{ cwd: directory, stdio: "inherit" },
 		);

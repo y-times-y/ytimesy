@@ -47,6 +47,7 @@ import { bootCheck } from "./origin-boot-check";
 import { originEnvironment, staleParameters } from "./origin-env";
 import { acceptedBy, rollServers } from "./origin-rollout";
 import { assertBuiltAnalytics } from "./production-settings";
+import { serverNode } from "./server-node";
 
 const root = resolve(import.meta.dirname, "..");
 const flag = (name: string) => process.argv.includes(name);
@@ -132,7 +133,7 @@ function buildRelease(folder: string): {
 		copyFileSync(join(root, name), join(stage, name));
 	// Before anything is uploaded: the release must start on the instance
 	// (every package its server files import is declared; see origin-boot-check.ts).
-	bootCheck(stage);
+	bootCheck(stage, serverNode(root));
 	const file = join(folder, "release.tgz");
 	execFileSync("tar", ["-czf", file, "-C", stage, "."]);
 	const hash = createHash("sha256").update(readFileSync(file)).digest("hex");
