@@ -98,6 +98,7 @@ export function sidebarChatStatusLabel(
 				question: "Asking you a question",
 				plan: "Waiting for your approval",
 				paused: "Waiting for your approval",
+				computer: "Asking to use your computer",
 				secret: "Needs a secret",
 				push: "Waiting for your approval to push",
 			}[status.waitingOn];

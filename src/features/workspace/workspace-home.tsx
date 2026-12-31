@@ -222,6 +222,7 @@ import {
 	backgroundTurnPollChatIds,
 	chatOpenedWithProject,
 	chatsToReadAhead,
+	chatWaitingOn,
 	composerBusyForOpenChat,
 	listedChatHarnessId,
 	listedChatModelId,
@@ -1612,7 +1613,15 @@ export function WorkspaceHome({
 			queryClient.setQueryData(
 				["agent-sessions", selectedProject.id],
 				(current: readonly SidebarChat[] | undefined) =>
-					withChatTurnStatus(current ?? [], chatId, next.turnStatus),
+					withChatTurnStatus(
+						current ?? [],
+						chatId,
+						next.turnStatus,
+						// A view held without its items says nothing about what it waits on.
+						next.items.length
+							? chatWaitingOn(next.items, next.turnStatus)
+							: undefined,
+					),
 			);
 		},
 		[queryClient, selectedProject?.id, chatCache],
@@ -3787,8 +3796,20 @@ export function WorkspaceHome({
 	useImportFinishAlert();
 	// New coding sessions on this computer appear by themselves (the desktop app, after a first import).
 	useSessionSyncNudges();
+	// Every project's threads and this computer's own, each once: the person
+	// waits on all of them, not only the project that is open.
+	const watchedChats = [
+		...new Map(
+			[
+				...localRows.map((row) => row.chat),
+				...computerSidebar.rows.map((row) => row.chat),
+				...sidebarChats,
+				...projectChats.flatMap((group) => group.chats),
+			].map((chat) => [chat.id, chat]),
+		).values(),
+	];
 	useTurnFinishAlerts(
-		sidebarChats.map((chat) => ({
+		watchedChats.map((chat) => ({
 			id: chat.id,
 			title: chat.title,
 			running: sidebarChatIsRunning({
@@ -3800,14 +3821,24 @@ export function WorkspaceHome({
 			}),
 			turnStatus:
 				chat.id === activeSessionId ? openTurnStatus : chat.turnStatus,
-			waitingOn: chat.waitingOn,
+			// The open transcript knows before the list is read again.
+			waitingOn:
+				chat.id === activeSessionId && session.items.length
+					? chatWaitingOn(session.items, openTurnStatus)
+					: chat.waitingOn,
 			role: chat.role ?? chat.chatRole,
 			updatedAt: chat.updatedAt,
 			open: chat.id === activeSessionId,
 			sending: busyChatIds.includes(chat.id),
 			sends: sendsByChat.current.get(chat.id) ?? 0,
 		})),
-		openChat,
+		// In its own project; a folder's thread has none.
+		(id) => {
+			if (!openMemoryChat(id)) openChat(id);
+		},
+		settingsOpen || fullPage || modPageKey || composerDraft
+			? null
+			: (activeSessionId ?? null),
 	);
 
 	// The open project's environment; WorkspaceStatus polls it while it is set up.

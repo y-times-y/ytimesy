@@ -34,7 +34,11 @@ export const CLAUDE_COMMAND_PREFIX = "claude-";
 export const isClaudeCommandId = (id: string) =>
 	id.startsWith(CLAUDE_COMMAND_PREFIX);
 
-export type BackgroundCommandStatus = "running" | "exited" | "failed";
+export type BackgroundCommandStatus =
+	| "running"
+	| "exited"
+	| "failed"
+	| "stopped";
 
 const LABEL_MAX_CHARACTERS = 60;
 
@@ -81,10 +85,18 @@ export function startedBackgroundRecord(
 	};
 }
 
+/**
+ * The exit code of a command somebody ended: Ctrl-C (130), or `kill` and the
+ * like (143). 137 is not one: the system does that when memory runs out.
+ */
+export const wasStopped = (exitCode: number | "interrupted" | undefined) =>
+	exitCode === 130 || exitCode === 143;
+
 export function backgroundCommandStatus(
 	record: BackgroundCommandRecord,
 ): BackgroundCommandStatus {
 	if (record.exitCode === undefined) return "running";
+	if (wasStopped(record.exitCode)) return "stopped";
 	return record.exitCode === 0 ? "exited" : "failed";
 }
 
@@ -106,6 +118,7 @@ export function backgroundCommandStateText(
 	if (record.exitCode === undefined)
 		return `running ${formatCommandDuration(now - record.startedAt)}`;
 	if (record.exitCode === "interrupted") return "interrupted";
+	if (wasStopped(record.exitCode)) return "stopped";
 	return record.exitCode === 0
 		? "exited 0"
 		: `failed (exit ${record.exitCode})`;
@@ -283,7 +296,9 @@ export function backgroundCommandNoticeLine(exit: {
 			? "was interrupted"
 			: exit.exitCode === 0
 				? "finished"
-				: `failed (exit ${exit.exitCode})`;
+				: wasStopped(exit.exitCode)
+					? "was stopped"
+					: `failed (exit ${exit.exitCode})`;
 	return `${KIND_TAGS.background}: ${exit.label} ${how} after ${formatCommandDuration(exit.endedAt - exit.startedAt)}`;
 }
 

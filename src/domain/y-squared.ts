@@ -397,6 +397,8 @@ export function waitingOnText(waiting: ChatWaitingOn) {
 			return "needs you to approve a plan";
 		case "paused":
 			return "is paused on a model switch";
+		case "computer":
+			return "asks to use the computer";
 		case "failed":
 			return "failed on its last turn";
 	}

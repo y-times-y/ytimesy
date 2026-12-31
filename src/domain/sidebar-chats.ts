@@ -278,10 +278,22 @@ export function withChatTurnStatus(
 	chats: readonly SidebarChat[],
 	chatId: string | undefined,
 	turnStatus: SessionTurnStatus,
+	/**
+	 * What the read transcript waits on. Without it the row keeps what the last
+	 * list said, which was read before this turn ended: a question then looked
+	 * like a finish until the list was read again.
+	 */
+	waitingOn?: ChatWaitingOn | null,
 ): SidebarChat[] {
 	if (!chatId) return [...chats];
 	return chats.map((chat) =>
-		chat.id === chatId ? { ...chat, turnStatus } : chat,
+		chat.id === chatId
+			? {
+					...chat,
+					turnStatus,
+					...(waitingOn === undefined ? {} : { waitingOn }),
+				}
+			: chat,
 	);
 }
 
@@ -666,12 +678,13 @@ export type ChatWaitingOn =
 	| "push"
 	| "plan"
 	| "paused"
+	| "computer"
 	| "failed";
 
 /**
  * A chat needs the user when its turn ended on a card only they can answer
  * (an ask_user question, a secret request, a push to approve, a proposed plan, a paused model
- * switch) and nothing was sent since, or when its last turn failed.
+ * switch, a request to turn on computer use) and nothing was sent since, or when its last turn failed.
  */
 export function chatWaitingOn(
 	items: readonly SessionItem[],
@@ -689,6 +702,7 @@ export function chatWaitingOn(
 		)
 			return "push";
 		if (item.kind === "planProposal") return "plan";
+		if (item.kind === "computerUseRequest") return "computer";
 		if (item.kind === "modelSwitch" && item.state === "awaitingApproval")
 			return "paused";
 	}
@@ -702,6 +716,7 @@ export function chatWaitingOnLabel(waitingOn: ChatWaitingOn) {
 		push: "Push waits for your approval",
 		plan: "Plan waits for your approval",
 		paused: "Paused for your approval",
+		computer: "Wants to use your computer",
 		failed: "Last run failed",
 	}[waitingOn];
 }
