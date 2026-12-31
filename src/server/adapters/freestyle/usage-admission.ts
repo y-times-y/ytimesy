@@ -554,14 +554,20 @@ const GROW_SECONDS = 300;
 /**
  * Grows a VM in place under its admission's lease; `resize` runs once a hold
  * at the higher rate is saved, so a machine is never larger than what is
- * paid. When the resize is refused the hold goes back to the size it kept.
+ * paid. The size is decided under the lease, so of two growths at once the
+ * second starts from what the first left. When the resize is refused the hold goes back to the size it kept.
  */
 export async function growAdmittedVm(
 	vm: Vm,
-	target: VmResources,
-	resize: () => Promise<void>,
+	/** The new size for the machine as it is now, or null to leave it. */
+	plan: (latest: VmData) => Promise<VmResources | null>,
+	resize: (target: VmResources, latest: VmData) => Promise<void>,
 ) {
-	if (!infrastructureAdmissionEnabled()) return resize();
+	if (!infrastructureAdmissionEnabled()) {
+		const latest = await vm.data();
+		const target = await plan(latest);
+		return target ? resize(target, latest) : undefined;
+	}
 	const before = await vm.data();
 	const slug = before.slug;
 	if (!slug) throw new Error("VM usage identity is missing.");
@@ -569,6 +575,8 @@ export async function growAdmittedVm(
 		const latest = await vm.data();
 		if (latest.totalRunSeconds == null)
 			throw new Error("VM runtime counter is unavailable.");
+		const target = await plan(latest);
+		if (!target) return;
 		const settled = settledState(latest.state);
 		const readmit = async (resources: VmResources) => {
 			const context = await admissionContext(client, slug);
@@ -613,7 +621,7 @@ export async function growAdmittedVm(
 		};
 		await readmit(target);
 		try {
-			await resize();
+			await resize(target, latest);
 		} catch (error) {
 			// Refused for certain: nothing changed. An unanswered resize may
 			// still land, so the higher hold stays until the next admission.

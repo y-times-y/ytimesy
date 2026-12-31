@@ -9,6 +9,7 @@ import {
 	messageAttachment,
 } from "./message-attachment";
 import type { TurnFailoverColumn } from "./model-failover";
+import { OWN_MACHINE_SIZES } from "./own-machine";
 import type { SessionItem } from "./session-item";
 
 /**
@@ -921,6 +922,13 @@ export const boxPortArgs = {
 	ySquared: z.object({
 		dep: z.enum(Y_SQUARED_PORT_DEPS),
 		args: z.array(z.unknown()).max(8),
+	}),
+	/** change_machine: the turn's agent grows its machine or a subagent's (own-machine.ts); chat and person come from the grant. */
+	ownMachine: z.object({
+		request: z.object({
+			size: z.enum(OWN_MACHINE_SIZES),
+			agent: z.string().min(1).max(40).optional(),
+		}),
 	}),
 	/** change_model: the turn's agent changes its own model (own-model.ts); chat and person come from the grant, the choice is checked by whoever keeps the chat. */
 	ownModel: z.object({

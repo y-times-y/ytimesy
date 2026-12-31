@@ -69,6 +69,7 @@ import {
 	cloudAppChangeInstructions,
 	OPEN_CUSTOMIZE_TOOL,
 } from "#/domain/open-customize";
+import { CHANGE_MACHINE_TOOL } from "#/domain/own-machine";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
 import { redactSecretValues } from "#/domain/project-secret";
 import {
@@ -209,6 +210,10 @@ export type ClaudeCodeStepInput = {
 	readonly reader: boolean;
 	/** wake_me is among its tools: the prompt names it. */
 	readonly wakes?: boolean;
+	/** change_machine is offered to this run. */
+	readonly machine?: boolean;
+	/** The line about the agent's machine, read as a run starts; it goes before the newest message. */
+	readonly machineLine?: () => Promise<string | null> | null;
 	/**
 	 * Set when this machine is a runner box and the code is on the chat's
 	 * machine at `repository`: Claude's own file and shell tools are off and
@@ -514,6 +519,7 @@ export function systemPrompt(
 	secretsLine?: string,
 	delegation?: string,
 	wakes = !reader,
+	machine = false,
 ) {
 	if (ySquared)
 		return ySquaredClaudePrompt(ySquared.instructions, ySquared.tools);
@@ -537,6 +543,7 @@ export function systemPrompt(
 			"request_project_secret",
 			"ask_user",
 			...(wakes ? [WAKE_TOOL] : []),
+			...(machine ? [CHANGE_MACHINE_TOOL] : []),
 		]),
 		reader ? "" : PULL_REQUEST_INSTRUCTIONS,
 		reader ? "" : (pullRequest ?? ""),
@@ -1304,7 +1311,7 @@ async function launchRun(
 		? turnSpan("claude:check", () => before())
 		: undefined;
 	checking?.catch(() => {});
-	const [sdk, resumeId, grant] = await Promise.all([
+	const [sdk, resumeId, grant, machineLine] = await Promise.all([
 		turnSpan("claude:sdk", () =>
 			ensureClaudeAgentSdk({
 				shell,
@@ -1327,6 +1334,7 @@ async function launchRun(
 					sessionId: input.sessionId,
 					turnId: input.turnId,
 				}),
+		input.machineLine?.() ?? null,
 	]);
 	await checking;
 	if (sdk === "pending") return { pending: true };
@@ -1334,13 +1342,18 @@ async function launchRun(
 	if (!request.trim()) return null;
 	// A resumed session carries its earlier answers, which may still say "gh is
 	// not logged in"; the newest message is what the model weighs most.
+	// A slash command is one only at the very start.
+	const task =
+		machineLine && !request.startsWith("/")
+			? `${machineLine}\n\n${request}`
+			: request;
 	const prompt =
 		resumeId &&
 		!input.reader &&
 		!input.ySquared &&
 		!isCompactCommandText(request)
-			? `${PULL_REQUEST_REMINDER(input.pullRequestNote)}\n\n${request}`
-			: request;
+			? `${PULL_REQUEST_REMINDER(input.pullRequestNote)}\n\n${task}`
+			: task;
 	input.addRedaction?.(grant);
 	const boxTools =
 		input.remote && input.boxTools && !input.reader
@@ -1397,6 +1410,7 @@ async function launchRun(
 				input.secretsLine,
 				input.delegation,
 				input.wakes,
+				input.machine,
 			),
 		},
 		{ path: `${runDirectory}/prompt`, contents: prompt },

@@ -118,6 +118,17 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 				"No active wakes.",
 			],
 			[
+				"ownMachine",
+				() =>
+					ports.ownMachine({
+						userId: USER,
+						sessionId: SESSION,
+						request: { size: "large", agent: "1" },
+					}),
+				{ request: { size: "large", agent: "1" } },
+				{ changed: false, reason: "No." },
+			],
+			[
 				"ownModel",
 				() =>
 					ports.ownModel({

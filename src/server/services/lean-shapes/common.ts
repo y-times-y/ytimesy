@@ -174,7 +174,7 @@ export const exitText = (result: LeanCommandResult) =>
 		? `${result.status} (stopped at its time limit)`
 		: result.stopped === "output_limit"
 			? `${result.status} (stopped: output exceeded ${AGENT_OUTPUT_LIMIT_BYTES / 1024 / 1024} MB)`
-			: `${result.status}${outOfMemoryNote(typeof result.status === "number" ? result.status : null)}`;
+			: `${result.status}${outOfMemoryNote(typeof result.status === "number" ? result.status : null, result.output)}`;
 
 export const withNote = (text: string, result: LeanCommandResult) =>
 	[text, result.truncationNote, result.note].filter(Boolean).join("\n");

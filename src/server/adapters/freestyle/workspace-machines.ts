@@ -847,48 +847,61 @@ async function growMachineInPlace(
 	requested: ReturnType<typeof machineSize>,
 	userId: string,
 ): Promise<MachineChange> {
-	const data = await vm.data();
-	const current = data.resources;
-	const running = data.state === "running";
-	if (!running && data.state !== "paused" && data.state !== "stopped")
-		throw new MachineChangingState();
-	const target = {
-		...effectiveMachineResources(current, requested),
-		...(running ? {} : { storage: current.storage }),
-	};
-	const memoryGiB = target.memory / 1024;
-	if (target.cpu === current.cpu && target.memory === current.memory)
-		return {
-			kind:
-				requested.cpu < current.cpu || requested.memory < current.memory
-					? "cannot-shrink"
-					: "same",
-			memoryGiB,
-		};
-	await assertUserMayGrow(
-		userId,
-		running ? current : { cpu: 0, memory: 0 },
-		target,
-	);
-	await growAdmittedVm(vm, target, async () => {
-		await vm
-			.resize(running ? target : { cpu: target.cpu, memory: target.memory })
-			.catch(async (error) => {
-				// As at create: a 5xx often means the resize is still finishing.
-				if (
-					!(error instanceof FreestyleApiError && error.status >= 500) ||
-					!(await resizeLands(
-						vm,
-						target,
-						undefined,
-						undefined,
-						GROW_LAND_WAIT_MS,
-					))
+	let outcome: MachineChange = { kind: "unconfirmed" };
+	await growAdmittedVm(
+		vm,
+		async (latest) => {
+			const current = latest.resources;
+			const running = latest.state === "running";
+			if (!running && latest.state !== "paused" && latest.state !== "stopped")
+				throw new MachineChangingState();
+			const target = {
+				...effectiveMachineResources(current, requested),
+				...(running ? {} : { storage: current.storage }),
+			};
+			const memoryGiB = target.memory / 1024;
+			if (target.cpu === current.cpu && target.memory === current.memory) {
+				outcome = {
+					kind:
+						requested.cpu < current.cpu || requested.memory < current.memory
+							? "cannot-shrink"
+							: "same",
+					memoryGiB,
+				};
+				return null;
+			}
+			await assertUserMayGrow(
+				userId,
+				running ? current : { cpu: 0, memory: 0 },
+				target,
+			);
+			outcome = { kind: "grown", fromGiB: current.memory / 1024, memoryGiB };
+			return target;
+		},
+		async (target, latest) => {
+			await vm
+				.resize(
+					latest.state === "running"
+						? target
+						: { cpu: target.cpu, memory: target.memory },
 				)
-					throw error;
-			});
-	});
-	return { kind: "grown", memoryGiB };
+				.catch(async (error) => {
+					// As at create: a 5xx often means the resize is still finishing.
+					if (
+						!(error instanceof FreestyleApiError && error.status >= 500) ||
+						!(await resizeLands(
+							vm,
+							target,
+							undefined,
+							undefined,
+							GROW_LAND_WAIT_MS,
+						))
+					)
+						throw error;
+				});
+		},
+	);
+	return outcome;
 }
 
 class MachineChangingState extends Error {}

@@ -2,6 +2,7 @@ import type { WakeInput } from "#/domain/chat-wake";
 import type { ClaudeRunnerBox } from "#/domain/claude-runner";
 import type { HarnessVariant } from "#/domain/harness-variant";
 import type { HtmlPreviewPort } from "#/domain/html-render";
+import type { OwnMachineAnswer, OwnMachineRequest } from "#/domain/own-machine";
 import type { OwnModelRequest } from "#/domain/own-model";
 import type { SessionItem } from "#/domain/session-item";
 import type {
@@ -348,6 +349,14 @@ export interface TurnPorts {
 		helper: AgentSessionRecord,
 		items: readonly SessionItem[],
 	) => Promise<boolean>;
+	/** change_machine's answer, from where the thread's machine is known (own-machine.ts). */
+	readonly ownMachine: (input: {
+		readonly userId: string;
+		readonly sessionId: string;
+		readonly request: OwnMachineRequest;
+		/** The turn's own machines; a box has none, the edge uses its own. */
+		readonly machines?: WorkspaceMachines;
+	}) => Promise<OwnMachineAnswer>;
 	/** change_model's answer, from where the chat is kept (own-model.ts). */
 	readonly ownModel: (input: {
 		readonly userId: string;

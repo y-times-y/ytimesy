@@ -25,6 +25,7 @@ import {
 	requestedComputerUse,
 } from "./local-computer";
 import { CALL_MCP_TOOL_TOOL, calledMcpTool } from "./mcp-tool-call";
+import { CHANGE_MACHINE_TOOL, ownMachineLine } from "./own-machine";
 import {
 	CHANGE_MODEL_TOOL,
 	ownModelLine,
@@ -277,6 +278,14 @@ function applyProgress(
 			message: ownModelLine(modelChange),
 			modelChange,
 		};
+	} else if (
+		event.type === "tool-result" &&
+		event.name === CHANGE_MACHINE_TOOL &&
+		ownMachineLine(event.output, event.failed)
+	) {
+		const message = ownMachineLine(event.output, event.failed);
+		if (!message) return [...items];
+		next = { kind: "notice", id, message };
 	} else if (event.type === "tool-call" && event.name === CHANGE_MODEL_TOOL)
 		return [...items];
 	else if (

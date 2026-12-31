@@ -16,6 +16,7 @@ import { CODE_MODE_TOOL } from "#/domain/code-mode";
 import { SHARED_WRITER_PLACE } from "#/domain/delegation-policy";
 import type { LeanToolShape } from "#/domain/harness-model-profile";
 import type { WorkspaceId } from "#/domain/ids";
+import { CHANGE_MACHINE_TOOL } from "#/domain/own-machine";
 import { CHANGE_MODEL_TOOL, OWN_MODEL_GAIN } from "#/domain/own-model";
 import { isReaderRole, type SubagentRole } from "#/domain/subagent";
 import {
@@ -185,6 +186,8 @@ export async function runClaudeCodeTurnStep(input: {
 	readonly sharedMachine?: boolean;
 	/** The pull request the platform opened for this chat (pullRequestNote). */
 	readonly pullRequestNote?: string;
+	/** The line about the agent's own machine (own-machine.ts). */
+	readonly machineLine?: (ready: AgentToolWorkspace) => Promise<string | null>;
 	/** Set when the step runs on a turn runner box. */
 	readonly host?: ClaudeCodeTurnHost;
 	/**
@@ -518,6 +521,10 @@ export async function runClaudeCodeTurnStep(input: {
 				: {}),
 			reader,
 			wakes: WAKE_TOOL in input.tools,
+			machine: CHANGE_MACHINE_TOOL in input.tools,
+			...(ready && input.machineLine
+				? { machineLine: () => input.machineLine?.(ready) ?? null }
+				: {}),
 			// The session's reader machines isolate the reader on first use.
 			...(ready
 				? {
