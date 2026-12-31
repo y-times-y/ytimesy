@@ -468,7 +468,7 @@ export function importedSecretValues(
 // ---- draft environment setup ------------------------------------------------
 
 const INSTALL_COMMAND =
-	/^(?:npm (?:ci|install|i)|pnpm (?:install|i)|yarn(?: install)?|bun install|uv sync|poetry install|pipenv install|pip3? install -r [\w./-]+|pip3? install -e \.|bundle install|go mod download|cargo fetch|composer install|mix deps\.get)(?:\s+--?[\w=-]+)*$/;
+	/^(?:npm (?:ci|install|i)|pnpm (?:install|i)|yarn(?: install)?|bun install|uv sync|poetry install|pipenv install|pip3? install -r [\w./-]+|pip3? install -e \.|bundle install|go mod download|cargo fetch|composer install|mix deps\.get)(?:\s+-[\w=-]+)*$/;
 const CHECK_COMMAND =
 	/^(?:(?:npm|pnpm|yarn|bun) (?:run )?(?:test|lint|typecheck|type-check|check|build)(?::[\w-]+)?|(?:npx|pnpm exec|pnpm dlx|bunx) (?:vitest run|jest|tsc --noEmit|eslint \.|biome check \.?)|pytest|python3? -m pytest|cargo (?:test|check|clippy|build)|go (?:test|vet|build) \.\/\.\.\.|make (?:test|check|lint)|ruff check \.?|mypy \.?)(?:\s+[\w./=:-]+)*$/;
 
