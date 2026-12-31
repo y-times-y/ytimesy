@@ -1,6 +1,6 @@
 import { PanelLeft } from "lucide-react-native";
 import { createContext, type ReactNode, useContext } from "react";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, {
 	type SharedValue,
 	useAnimatedStyle,
@@ -8,6 +8,7 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { sectionOf } from "@/lib/chats";
 import { color, space } from "@/lib/theme";
+import { isWide } from "@/lib/wide";
 import { useApp } from "@/stores/app";
 import { openSidebar, useHere } from "@/stores/here";
 import { IconButton } from "./ui";
@@ -24,6 +25,7 @@ export function Bar({
 	actions?: ReactNode;
 }) {
 	const insets = useSafeAreaInsets();
+	const { width, height } = useWindowDimensions();
 	const progress = useContext(SidebarProgress);
 	// Beside the open sidebar its button has nothing to do: it leaves.
 	const leaving = useAnimatedStyle(() => ({
@@ -39,16 +41,20 @@ export function Bar({
 	return (
 		<View style={[styles.bar, { paddingTop: insets.top }]}>
 			<View style={styles.side}>
-				<Animated.View style={[styles.round, leaving]}>
-					<IconButton
-						icon={PanelLeft}
-						label={waiting ? "Open sidebar, threads need you" : "Open sidebar"}
-						onPress={openSidebar}
-						size={20}
-						testID="open-sidebar"
-					/>
-					{waiting ? <View pointerEvents="none" style={styles.dot} /> : null}
-				</Animated.View>
+				{isWide(width, height) ? null : (
+					<Animated.View style={[styles.round, leaving]}>
+						<IconButton
+							icon={PanelLeft}
+							label={
+								waiting ? "Open sidebar, threads need you" : "Open sidebar"
+							}
+							onPress={openSidebar}
+							size={20}
+							testID="open-sidebar"
+						/>
+						{waiting ? <View pointerEvents="none" style={styles.dot} /> : null}
+					</Animated.View>
+				)}
 			</View>
 			<View style={styles.middle}>{children}</View>
 			<View style={[styles.side, styles.end]}>

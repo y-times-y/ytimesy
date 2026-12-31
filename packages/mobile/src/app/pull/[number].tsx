@@ -29,6 +29,7 @@ import {
 import { errorMessage, getJson, postJson } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 import { color, space } from "@/lib/theme";
+import { column } from "@/lib/wide";
 import { readOpenPulls, useApp } from "@/stores/app";
 
 const PATH = "/api/github/pull-request";
@@ -131,7 +132,10 @@ export default function PullScreen() {
 	return (
 		<View style={styles.screen}>
 			{header}
-			<ScrollView contentContainerStyle={styles.content} testID="pull-screen">
+			<ScrollView
+				contentContainerStyle={[styles.content, column]}
+				testID="pull-screen"
+			>
 				<View style={styles.top}>
 					<Txt selectable size="title" tone="strong">
 						{pull.title}

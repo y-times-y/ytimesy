@@ -29,6 +29,7 @@ import { levelOf, markOf, sendBlocker } from "@/lib/models";
 import { openSheet } from "@/lib/open-sheet";
 import { color, radius, space, type } from "@/lib/theme";
 import { isWaiting } from "@/lib/timeline";
+import { column } from "@/lib/wide";
 import type { ChatHandle, PickedImage } from "@/stores/chat";
 import { Mark } from "./marks";
 import { showMenu } from "./menu";
@@ -173,7 +174,13 @@ export function Composer({
 	};
 
 	return (
-		<View style={[styles.dock, { paddingBottom: Math.max(bottom, space.sm) }]}>
+		<View
+			style={[
+				styles.dock,
+				column,
+				{ paddingBottom: Math.max(bottom, space.sm) },
+			]}
+		>
 			{blocked ? (
 				<Press
 					onPress={() =>

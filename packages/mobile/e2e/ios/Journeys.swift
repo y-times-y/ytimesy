@@ -52,13 +52,14 @@ final class Journeys: XCTestCase {
 		let github = id("sign-in-github")
 		let menu = id("open-sidebar")
 		let end = Date().addingTimeInterval(40)
-		while Date() < end, !github.exists, !menu.exists { usleep(300_000) }
+		while Date() < end, !github.exists, !menu.exists, !id("open-settings").exists { usleep(300_000) }
 		if github.exists {
 			github.tap()
 			allowBrowser()
 		}
 		see("What should we build?", 20)
-		menu.tap()
+		// On an iPad the list is already beside the thread.
+		if menu.exists { menu.tap() }
 		XCTAssertTrue(id("open-settings").waitForExistence(timeout: 10))
 		usleep(700_000)
 		XCTAssertTrue(id("open-settings").isHittable, "the sidebar did not open")
@@ -470,6 +471,35 @@ final class Journeys: XCTestCase {
 	}
 
 	/// Every other screen, kept to look at.
+	/// On an iPad: the list stays beside the thread, and turning it loses nothing.
+	func test18WideScreen() throws {
+		try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "an iPad's layout")
+		XCUIDevice.shared.orientation = .portrait
+		arrive()
+		XCTAssertFalse(id("open-sidebar").exists, "a button for a sidebar that is already there")
+		keep("wide-1-new")
+		element("Fix flaky checkout test").tap()
+		XCTAssertTrue(id("transcript").waitForExistence(timeout: 10))
+		XCTAssertTrue(id("open-settings").isHittable, "opening a thread hid the list")
+		let field = id("composer-input")
+		XCTAssertLessThanOrEqual(field.frame.width, 760, "the composer is stretched")
+		XCTAssertGreaterThan(field.frame.minX, id("side").frame.maxX, "the composer is under the list")
+		compose("half a thought")
+		keep("wide-2-typing")
+		XCUIDevice.shared.orientation = .landscapeLeft
+		usleep(1_500_000)
+		XCTAssertEqual(field.value as? String, "half a thought", "turning it lost the draft")
+		keep("wide-3-turned")
+		// The iPad's keyboard has its own key to put it away; it covers the list's foot.
+		let hide = app.keyboards.buttons["Hide keyboard"]
+		if hide.exists { hide.tap() }
+		usleep(800_000)
+		id("open-settings").tap()
+		see("test@example.test")
+		keep("wide-4-settings")
+		XCUIDevice.shared.orientation = .portrait
+	}
+
 	func test11Tour() throws {
 		app.terminate()
 		_ = try read("reset")

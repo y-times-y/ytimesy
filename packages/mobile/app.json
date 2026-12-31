@@ -13,7 +13,15 @@
 			"bundleIdentifier": "com.ytimesy.app",
 			"supportsTablet": true,
 			"usesAppleSignIn": true,
-			"config": { "usesNonExemptEncryption": false }
+			"config": { "usesNonExemptEncryption": false },
+			"infoPlist": {
+				"UISupportedInterfaceOrientations~ipad": [
+					"UIInterfaceOrientationPortrait",
+					"UIInterfaceOrientationPortraitUpsideDown",
+					"UIInterfaceOrientationLandscapeLeft",
+					"UIInterfaceOrientationLandscapeRight"
+				]
+			}
 		},
 		"android": {
 			"package": "com.ytimesy.app",
