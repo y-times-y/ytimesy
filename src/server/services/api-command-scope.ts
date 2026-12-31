@@ -4,6 +4,7 @@ import { HEAVY_SLOTS_DIRECTORY, isHeavyJob } from "#/domain/heavy-jobs";
 import { posixShellCommand } from "#/domain/posix-command";
 import { SOURCE_AGENT_SECRETS } from "#/domain/project-secret";
 import type { AgentToolWorkspace } from "./agent-tool-workspace";
+import { CommandStopUnconfirmed } from "./finished-turn-stop";
 
 /** A heavy command waits for a slot this long at most (or half its own time), then runs anyway. */
 const HEAVY_WAIT_MAX_SECONDS = 300;
@@ -194,6 +195,7 @@ export async function stopApiCommand(
 export async function stopApiTurnCommands(
 	workspace: AgentToolWorkspace,
 	turnId: string,
+	timeoutMs = 10_000,
 ) {
 	const result = await workspace.machines.exec(
 		workspace.vm,
@@ -203,8 +205,7 @@ export async function stopApiTurnCommands(
 			COMMAND_STOP_SCRIPT,
 			commandScopeRoot(turnId),
 		]),
-		10_000,
+		timeoutMs,
 	);
-	if (result.exitCode !== 0)
-		throw new Error("Could not confirm cancellation of owned commands.");
+	if (result.exitCode !== 0) throw new CommandStopUnconfirmed();
 }
