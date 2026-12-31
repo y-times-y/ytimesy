@@ -73,7 +73,8 @@ export const NOTHING_TO_COMMIT = "YTIMESY_NOTHING_TO_COMMIT";
 /**
  * Whether a checkout holds work a commit or a push would take: files as an
  * automatic commit would stage them (in an index of its own, so the
- * checkout's stays as it is), and commits, here or on the chat's branch,
+ * checkout's stays as it is; copied with its time, by which git knows that an
+ * edit in the same second needs a look at the file), and commits, here or on the chat's branch,
  * that GitHub does not have. Anything it cannot read counts as work.
  */
 export function nothingToCommitArgv(directory: string, chatBranch: string) {
@@ -85,7 +86,7 @@ cd ${quote(directory)}
 temporary=$(mktemp -d)
 trap 'rm -rf "$temporary"' EXIT
 index=$(git rev-parse --absolute-git-dir)/index
-if [ -e "$index" ]; then cp "$index" "$temporary/index"; fi
+if [ -e "$index" ]; then cp -p "$index" "$temporary/index"; fi
 export GIT_INDEX_FILE="$temporary/index"
 git add -A
 ${UNSTAGE_NEW_GENERATED_FILES}

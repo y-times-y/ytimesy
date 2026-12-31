@@ -175,7 +175,7 @@ const CREATE = [
 	'folder=$(dirname "$dir")',
 	"parent_head=$(git rev-parse HEAD)",
 	"index=$(mktemp)",
-	'cp "$(git rev-parse --git-path index)" "$index"',
+	'cp -p "$(git rev-parse --git-path index)" "$index"',
 	'tree=$(export GIT_INDEX_FILE="$index"; git add -A && git write-tree)',
 	'rm -f "$index" "$index.lock"',
 	`base=$(git commit-tree "$tree" -p "$parent_head" -m "ytimesy fork base" -m ${quote(MANAGED_GIT_TRAILER)})`,
