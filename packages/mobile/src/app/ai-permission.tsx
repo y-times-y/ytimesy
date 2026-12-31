@@ -58,8 +58,9 @@ export default function AiPermissionSheet() {
 						)}
 					</View>
 					<Txt size="small" tone="muted">
-						Lets us learn from your messages, code and test results. Never from
-						what the AI writes. Change it anytime in Settings.
+						Lets us learn from your messages, code and test results in cloud
+						threads. Never from threads on your computer or from what the AI
+						writes. Change it anytime in Settings.
 					</Txt>
 					<Txt
 						accessibilityRole="link"

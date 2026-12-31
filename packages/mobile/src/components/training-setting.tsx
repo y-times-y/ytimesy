@@ -39,7 +39,7 @@ export function TrainingSetting() {
 		confirm({
 			title: "Help improve ytimesy?",
 			detail:
-				"ytimesy may use your messages, code and test results to improve its agents and train its own models. Never what the AI writes.",
+				"ytimesy may use your messages, code and test results in cloud threads to improve its agents and train its own models. Never threads on your computer or what the AI writes.",
 			action: "Turn on",
 			onConfirm: () => void save(true),
 		});
