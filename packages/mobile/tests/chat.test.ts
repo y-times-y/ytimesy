@@ -186,6 +186,42 @@ describe("a thread on the phone", () => {
 		expect(state().phase).toBe("waking");
 	});
 
+	it("a waiting message says it is being sent as soon as Send now is tapped", async () => {
+		const { chat, state } = await opened({ items: [said("first"), { ...said("waiting", "and in blue"), queued: true }] });
+		const released = () => state().items.map((item) => (item as { released?: true }).released);
+		let answer = () => {};
+		answers.releaseQueued = () => new Promise<void>((done) => (answer = done));
+		const sent = chat.sendQueuedNow("waiting");
+		expect(released()).toEqual([undefined, true]);
+		answer();
+		await sent;
+	});
+
+	it("a message behind a running turn waits on the message box, not in the thread", async () => {
+		const { chat, state } = await opened({ turnStatus: "running" });
+		let answer = () => {};
+		answers.send = () => new Promise((_done, fail) => (answer = () => fail(new Error("Refused"))));
+		chat.setDraft("and in blue");
+		const sent = chat.sendDraft();
+		await vi.waitFor(() => expect(state().items).toHaveLength(2));
+		expect(state().items[1]).toMatchObject({ text: "and in blue", queued: true, sending: true });
+		expect(state().rows).toHaveLength(1);
+		answer();
+		await sent;
+	});
+
+	it("a refused Send now can be tapped again", async () => {
+		const { chat, state } = await opened({ items: [{ ...said("waiting", "and in blue"), queued: true }] });
+		answers.releaseQueued = () => {
+			answers.readChat = () => {
+				throw new Error("Offline");
+			};
+			throw new Error("That message could not be sent.");
+		};
+		await chat.sendQueuedNow("waiting");
+		expect(state().items[0]).toMatchObject({ queued: true, released: undefined });
+	});
+
 	it("a waiting message goes back to the composer to be edited", async () => {
 		const { id, chat, state } = await opened({ items: [said("first"), { ...said("waiting", "old words"), queued: true }] });
 		answers.removeQueued = () => {

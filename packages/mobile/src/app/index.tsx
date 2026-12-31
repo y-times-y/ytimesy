@@ -26,9 +26,6 @@ import { color } from "@/lib/theme";
 import { refresh, useApp } from "@/stores/app";
 import { sidebar, startingProject, useHere } from "@/stores/here";
 
-/** Wide enough to start past the system's own back gesture on Android. */
-const EDGE = 100;
-
 /** Always in a thread: a new one at first. The others are in the sidebar. */
 export default function HomeScreen() {
 	const { width } = useWindowDimensions();
@@ -51,9 +48,11 @@ export default function HomeScreen() {
 			drawerBackgroundColor={color.background}
 			drawerType={DrawerType.SLIDE}
 			drawerWidth={Math.min(width * 0.86, 360)}
-			edgeWidth={EDGE}
+			// A swipe opens it from anywhere: Android keeps the edge for Back.
+			edgeWidth={width}
 			keyboardDismissMode={DrawerKeyboardDismissMode.ON_DRAG}
-			minSwipeDistance={12}
+			// Code and tables scroll sideways first: they start sooner than this.
+			minSwipeDistance={20}
 			onDrawerClose={() => {
 				setOpen(false);
 				search.current?.blur();

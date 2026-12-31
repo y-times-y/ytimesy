@@ -354,11 +354,27 @@ final class Journeys: XCTestCase {
 		id("send-button").tap()
 		see("Queued")
 		keep("setup-b3-queued")
-		element("and in blue").tap()
+		id("waiting-actions").tap()
 		app.buttons["Edit"].firstMatch.tap()
 		usleep(900_000)
 		XCTAssertEqual(id("composer-input").value as? String, "and in blue")
 		XCTAssertFalse(app.staticTexts["Queued"].exists)
+		id("send-button").tap()
+		XCTAssertTrue(id("send-queued-now").waitForExistence(timeout: 5))
+		id("send-queued-now").tap()
+		see("Sending now")
+		keep("setup-b4-sending-now")
+		XCTAssertTrue(app.staticTexts["Sending now"].waitForNonExistence(timeout: 10))
+		see("and in blue")
+		// Several wait; the newest stays in view.
+		for text in ["then the tests", "use the new colours", "check it on a phone", "open the pull request", "and the docs"] {
+			compose(text)
+			id("send-button").tap()
+			see("Queued: " + text)
+		}
+		see("5 waiting")
+		XCTAssertTrue(element("Queued: and the docs").isHittable)
+		keep("setup-b5-stacked")
 	}
 
 	func test16ThreadsOnTheComputer() throws {
@@ -375,6 +391,11 @@ final class Journeys: XCTestCase {
 		see("It loads every product image at once")
 		sleep(1)
 		keep("setup-c3-thread")
+		id("chat-menu").tap()
+		see("Open these in ytimesy on MacBook")
+		XCTAssertFalse(app.buttons["Terminal"].firstMatch.isEnabled, "the terminal is on the computer")
+		keep("setup-c3b-menu")
+		app.buttons["Cancel"].firstMatch.tap()
 		compose("and the cart")
 		id("send-button").tap()
 		see("I ran the checks and they pass.", 20)
@@ -390,6 +411,37 @@ final class Journeys: XCTestCase {
 		id("open-sidebar").tap()
 		see("Off, or ytimesy is not open there", 30)
 		keep("setup-c6-off")
+	}
+
+	/// The sidebar follows a swipe from anywhere, but not one over wide code.
+	func test17SwipeForTheSidebar() throws {
+		arrive()
+		element("Fix flaky checkout test").tap()
+		XCTAssertTrue(id("chat-menu").waitForExistence(timeout: 10))
+		usleep(900_000)
+		func swipe(from start: CGFloat, to end: CGFloat, y: CGFloat) {
+			let line = { (x: CGFloat) in
+				self.app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: self.app.frame.width * x, dy: y))
+			}
+			line(start).press(forDuration: 0.02, thenDragTo: line(end))
+			usleep(900_000)
+		}
+		let code = element("expect(cart.lines")
+		XCTAssertTrue(code.waitForExistence(timeout: 10))
+		let y = code.frame.midY
+		let before = code.frame.minX
+		swipe(from: 0.7, to: 0.3, y: y)
+		XCTAssertLessThan(code.frame.minX, before - 20, "the code did not scroll")
+		swipe(from: 0.3, to: 0.6, y: y)
+		XCTAssertFalse(id("open-settings").isHittable, "scrolling code back opened the sidebar")
+		// A short flick from the middle: a third of the drawer, let go while moving.
+		let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.25))
+		from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 125, dy: 0)), withVelocity: 900, thenHoldForDuration: 0)
+		usleep(900_000)
+		XCTAssertTrue(id("open-settings").isHittable, "a flick from the middle did not open the sidebar")
+		keep("setup-w1-swiped")
+		swipe(from: 0.7, to: 0.1, y: app.frame.height * 0.5)
+		XCTAssertFalse(id("open-settings").isHittable, "a swipe back did not close it")
 	}
 
 	/// Every other screen, kept to look at.
