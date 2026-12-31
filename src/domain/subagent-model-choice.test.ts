@@ -102,7 +102,7 @@ describe("subagentModelListText", () => {
 			now,
 		).split("\n");
 		expect(lines.slice(1, 5)).toEqual([
-			"Limits (it is 2026-12-31 20:00 UTC):",
+			"Left on each route (it is 2026-12-31 20:00 UTC):",
 			"- Work (API key): no balance known",
 			"- Claude plan: Week 0% left, resets 2026-12-31 21:00 UTC; read 1 min ago",
 			"Models:",

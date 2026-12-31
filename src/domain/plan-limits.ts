@@ -81,7 +81,7 @@ function routeLimitsText(model: LimitedRoute, now: number) {
 /** One line per route, since every model on a plan shares its windows. */
 export function routeLimitLines(models: readonly LimitedRoute[], now: number) {
 	return [
-		`Limits (it is ${utcClock(now)}):`,
+		`Left on each route (it is ${utcClock(now)}):`,
 		...new Set(
 			models.map((model) => `- ${model.route}: ${routeLimitsText(model, now)}`),
 		),

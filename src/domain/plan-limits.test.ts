@@ -64,7 +64,7 @@ describe("what is left of a plan, as an agent reads it", () => {
 				NOW,
 			),
 		).toEqual([
-			"Limits (it is 2026-12-31 20:00 UTC):",
+			"Left on each route (it is 2026-12-31 20:00 UTC):",
 			"- Codex (ChatGPT plan): plan limits not known",
 			"- Work (API key): no balance known",
 			"- xAI on this computer: limits not known",
