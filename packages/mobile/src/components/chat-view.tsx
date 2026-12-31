@@ -136,15 +136,12 @@ export function ChatView({
 									testID="new-thread"
 								/>
 							) : null}
-							{/* Its files, terminal and archive are on the computer. */}
-							{chat.place() ? null : (
-								<IconButton
-									icon={Ellipsis}
-									label="Thread actions"
-									onPress={() => chatMenu(chat, listed)}
-									testID="chat-menu"
-								/>
-							)}
+							<IconButton
+								icon={Ellipsis}
+								label="Thread actions"
+								onPress={() => chatMenu(chat, listed)}
+								testID="chat-menu"
+							/>
 						</>
 					) : null
 				}
@@ -237,44 +234,54 @@ function chatMenu(chat: ChatHandle, listed: Chat | undefined) {
 	const { projectId, sessionId } = chat.store.getState();
 	if (!sessionId) return;
 	const url = chatWebUrl(projectId, sessionId);
+	const computer = chat.place();
+	const views: readonly MenuItem[] = [
+		{
+			title: "Changes",
+			icon: FileDiff,
+			onPress: () =>
+				router.push({
+					pathname: "/changes",
+					params: { projectId, chatId: sessionId },
+				}),
+		},
+		{
+			title: "Files",
+			icon: Folder,
+			onPress: () =>
+				router.push({
+					pathname: "/files",
+					params: { projectId, chatId: sessionId },
+				}),
+		},
+		{
+			title: "Preview",
+			icon: AppWindow,
+			onPress: () =>
+				openSheet({
+					pathname: "/preview",
+					params: { projectId, chatId: sessionId },
+				}),
+		},
+		{
+			title: "Terminal",
+			icon: SquareTerminal,
+			onPress: () =>
+				router.push({
+					pathname: "/terminal",
+					params: { projectId, chatId: sessionId },
+				}),
+		},
+	];
+	// The computer keeps its files and terminal: named here, opened there.
+	if (computer)
+		return showMenu({
+			title: `Open these in ytimesy on ${computer.device.name}`,
+			items: views.map((view) => ({ ...view, disabled: true })),
+		});
 	showMenu({
 		items: [
-			{
-				title: "Changes",
-				icon: FileDiff,
-				onPress: () =>
-					router.push({
-						pathname: "/changes",
-						params: { projectId, chatId: sessionId },
-					}),
-			},
-			{
-				title: "Files",
-				icon: Folder,
-				onPress: () =>
-					router.push({
-						pathname: "/files",
-						params: { projectId, chatId: sessionId },
-					}),
-			},
-			{
-				title: "Preview",
-				icon: AppWindow,
-				onPress: () =>
-					openSheet({
-						pathname: "/preview",
-						params: { projectId, chatId: sessionId },
-					}),
-			},
-			{
-				title: "Terminal",
-				icon: SquareTerminal,
-				onPress: () =>
-					router.push({
-						pathname: "/terminal",
-						params: { projectId, chatId: sessionId },
-					}),
-			},
+			...views,
 			{ title: "Open on the web", icon: Globe, onPress: () => openLink(url) },
 			{
 				title: "Share link",
