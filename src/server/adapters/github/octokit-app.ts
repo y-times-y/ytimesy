@@ -29,6 +29,7 @@ type GitHubAppListing = {
 		checks?: "read";
 		/** Actions workflow job logs (optional App permission). */
 		actions?: "read";
+		issues?: "read";
 	}) => Promise<string>;
 };
 
@@ -84,10 +85,12 @@ export function createOctokitGitHubListing(): GitHubAppListing {
 				...(input.contents ||
 				input.pullRequests ||
 				input.checks ||
-				input.actions
+				input.actions ||
+				input.issues
 					? {
 							permissions: {
 								...(input.actions ? { actions: input.actions } : {}),
+								...(input.issues ? { issues: input.issues } : {}),
 								...(input.checks ? { checks: input.checks } : {}),
 								...(input.contents ? { contents: input.contents } : {}),
 								...(input.pullRequests

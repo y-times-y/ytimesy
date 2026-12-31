@@ -32,7 +32,7 @@ describe("request_project_secret for GitHub", () => {
 		expect(await ask([{ name: "GH_TOKEN" }])).toEqual({
 			requested: false,
 			error:
-				"GitHub is connected; push the branch; the platform opens the pull request at the end of the turn.",
+				"GitHub is connected and `gh` works without a token; push the branch; the platform opens the pull request at the end of the turn.",
 		});
 	});
 

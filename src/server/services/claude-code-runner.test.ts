@@ -758,7 +758,7 @@ describe("Claude Code runner", () => {
 			JSON.parse(vm.files.get(`${RUNS}/1/options.json`) ?? "").resume,
 		).toBe(CLAUDE_SESSION);
 		expect(vm.files.get(`${RUNS}/1/prompt`)).toMatch(
-			/^\[ytimesy: GitHub is connected; no gh or token[^\]]*\]\n\nSecond\.$/,
+			/^\[ytimesy: GitHub is connected; `gh` works, no token needed[^\]]*\]\n\nSecond\.$/,
 		);
 	});
 

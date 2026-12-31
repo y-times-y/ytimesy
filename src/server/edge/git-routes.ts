@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { proxyGithubGit } from "../../domain/github-git-proxy";
+import { MACHINE_GH_ROUTE } from "../../domain/machine-gh";
 import { timed, withStepTrace } from "../services/step-timing";
 import {
 	authorizeGitProxy,
 	claimGitProxyGrant,
 } from "./github-git-authorization";
+import { answerMachineGh, machineGhSources } from "./machine-gh";
 import {
 	answerMachineGitGrant,
 	MACHINE_GIT_GRANT_PATH,
@@ -50,6 +52,10 @@ export function routeGitEdge(
 		<A extends unknown[], T>(run: (...args: A) => Promise<T>) =>
 		(...args: A) =>
 			scope(() => run(...args));
+	if (path === MACHINE_GH_ROUTE || path.startsWith(`${MACHINE_GH_ROUTE}/`))
+		return withStepTrace({ git: "gh" }, () =>
+			answerMachineGh(request, machineGhSources, undefined, scope),
+		);
 	const machine = machineGitHooks(machineGitSources);
 	return withStepTrace(
 		{ git: path.endsWith("/info/refs") ? "refs" : path.split("/").at(-1) },
