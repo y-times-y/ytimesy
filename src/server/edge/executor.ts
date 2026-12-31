@@ -72,6 +72,8 @@ import type { SessionItem, SessionTurnStatus } from "../../domain/session-item";
 import { TurnBoxReplayGuard } from "../../domain/turn-box-grant";
 import { TURN_BOX_PATHS } from "../../domain/turn-box-protocol";
 import {
+	CLAUDE_ROOM_GIVEN_UP_MESSAGE,
+	isClaudeRunnerBusy,
 	isEdgeOutage,
 	isMachineRefusalThatPasses,
 	isTransientInfrastructureFailure,
@@ -1364,12 +1366,15 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 	private stepWaitMessage: string | null = null;
 	/** Start refusals in a row whose cause waiting does not change (CERTAIN_START_ATTEMPTS). */
 	private certainRefusals = 0;
+	/** The step only waits for room on a Claude runner (CLAUDE_ROOM_WINDOW_MS). */
+	private waitingForRoom = false;
 	/** A step finished, or its turn ended: the next failure starts a new run. Kept, an abandoned turn failed the next message before its first step. */
 	private forgetStepFailures() {
 		this.stepFailureTransient = null;
 		this.stepFailuresSince = null;
 		this.stepWaitMessage = null;
 		this.certainRefusals = 0;
+		this.waitingForRoom = false;
 	}
 	private async advanceTurn(alarmDelayMs = 0) {
 		const active = this.activeTurn();
@@ -1405,6 +1410,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				firstFailureAt: this.stepFailuresSince ?? Date.now(),
 				now: Date.now(),
 				certainRefusals: this.certainRefusals,
+				waitingForRoom: this.waitingForRoom,
 			})
 		) {
 			// Stop driving it and fail it now, so the chat is free and the user is
@@ -1521,9 +1527,12 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			this.certainRefusals = certainStartRefusal(error)
 				? this.certainRefusals + 1
 				: 0;
+			this.waitingForRoom = isClaudeRunnerBusy(error);
 			this.stepWaitMessage = this.certainRefusals
 				? MACHINE_CANNOT_START_MESSAGE
-				: ownHoldMessage(error);
+				: this.waitingForRoom
+					? CLAUDE_ROOM_GIVEN_UP_MESSAGE
+					: ownHoldMessage(error);
 			this.stepFailuresSince ??= Date.now();
 			const attempt = active.resumes + 1;
 			const delay = !transient

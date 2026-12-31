@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
 	ClaudeCodeRunFailure,
+	ClaudeRunnerBusy,
 	ClaudeRunnerRequired,
 } from "#/domain/api-turn-failure";
 import type { ClaudeRunnerBox } from "#/domain/claude-runner";
@@ -114,6 +115,22 @@ describe("a Claude Code turn without a machine (Y²)", () => {
 			`mkdir -p -- '/var/lib/ytimesy-runner/work/${SESSION}'`,
 			30_000,
 		);
+	});
+
+	it("says the runner is busy, so the turn waits in line, when it has no room", async () => {
+		boxShell.mockResolvedValue({
+			exitCode: 0,
+			stdout: "available 102400\n",
+			stderr: "",
+		} as never);
+		vi.mocked(runClaudeCodeStep).mockImplementationOnce(async (input) => {
+			await input.beforeLaunch?.();
+			return { messages: [], outcome: "completed" };
+		});
+		await expect(runClaudeCodeTurnStep(turn())).rejects.toBeInstanceOf(
+			ClaudeRunnerBusy,
+		);
+		boxShell.mockReset();
 	});
 
 	it("serves the six Y² tools over the bridge without a machine", async () => {

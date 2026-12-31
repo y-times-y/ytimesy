@@ -566,6 +566,18 @@ export class ClaudeCodeRunFailure extends Error {
 	}
 }
 
+/**
+ * The runner has no memory for one more Claude process right now. Its executor
+ * keeps the turn in line and tries again (turn-interruption.ts); only a turn
+ * without one shows this.
+ */
+export class ClaudeRunnerBusy extends ClaudeCodeRunFailure {
+	constructor() {
+		super("its runner is busy with other threads, so it did not start.");
+		this.name = "ClaudeRunnerBusy";
+	}
+}
+
 /** Y² on a Claude subscription runs only on a runner box, and this user has none. */
 export class ClaudeRunnerRequired extends Error {
 	constructor() {

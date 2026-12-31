@@ -7,10 +7,11 @@ vi.mock("./conversation-delivery", () => ({
 	relayConversationDeliveriesOnce: vi.fn(async () => undefined),
 }));
 
-import { ApiTurnCancelled } from "#/domain/api-turn-failure";
+import { ApiTurnCancelled, ClaudeRunnerBusy } from "#/domain/api-turn-failure";
 import { CoordinationFailure } from "#/domain/conversation-turn-control";
 import {
 	CERTAIN_START_ATTEMPTS,
+	CLAUDE_ROOM_GIVEN_UP_MESSAGE,
 	MACHINE_CANNOT_START_MESSAGE,
 	TRANSIENT_RETRY_WINDOW_MS,
 } from "#/domain/turn-interruption";
@@ -201,6 +202,28 @@ describe("runBoxTurn", () => {
 			await expect(runBoxTurn(machines, turn(), d.d)).rejects.toThrow();
 			expect(now).toBeGreaterThanOrEqual(TRANSIENT_RETRY_WINDOW_MS - 60_000);
 			expect(d.abandon).toHaveBeenCalledOnce();
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	it("keeps a Claude turn with no room in line, and says why if it never came", async () => {
+		const clock = vi.spyOn(Date, "now");
+		let now = 0;
+		clock.mockImplementation(() => now);
+		try {
+			const busy = () => Promise.reject(new ClaudeRunnerBusy());
+			const d = deps(Array.from({ length: 100 }, () => busy));
+			d.pause.mockImplementation(async (ms: number) => {
+				now += ms + 15_000;
+			});
+			await expect(runBoxTurn(machines, turn(), d.d)).rejects.toThrow();
+			expect(now).toBeGreaterThan(TRANSIENT_RETRY_WINDOW_MS * 3);
+			expect(d.abandon).toHaveBeenCalledWith(
+				expect.anything(),
+				expect.anything(),
+				CLAUDE_ROOM_GIVEN_UP_MESSAGE,
+			);
 		} finally {
 			clock.mockRestore();
 		}

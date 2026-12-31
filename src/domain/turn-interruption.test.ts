@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { MachineNotResponding, TURN_NOT_STARTED } from "./api-turn-failure";
+import {
+	ClaudeRunnerBusy,
+	MachineNotResponding,
+	TURN_NOT_STARTED,
+} from "./api-turn-failure";
 import { CoordinationFailure } from "./conversation-turn-control";
 import {
+	CLAUDE_ROOM_WINDOW_MS,
 	GENUINE_STEP_RETRIES,
+	isClaudeRunnerBusy,
 	isEdgeOutage,
 	isTransientInfrastructureFailure,
 	MAX_TRANSIENT_ATTEMPTS,
@@ -240,4 +246,28 @@ it("a provider start-queue overload is a calm, retried status, not a failed turn
 			"FreestyleApiError 429 INFRASTRUCTURE_OVERLOADED /v5/vms/vm-x/start: infrastructure overloaded: VM start capacity queue wait expired",
 	});
 	expect(passesForOverload(cause)).toBe(true);
+});
+
+describe("a Claude turn waiting for room on a runner", () => {
+	it("waits in line instead of failing, well past the usual window", () => {
+		const busy = new ClaudeRunnerBusy();
+		expect(isClaudeRunnerBusy(busy)).toBe(true);
+		expect(isClaudeRunnerBusy(new Error("x", { cause: busy }))).toBe(true);
+		expect(isClaudeRunnerBusy(new Error("x"))).toBe(false);
+		expect(isTransientInfrastructureFailure(busy)).toBe(true);
+		const at = (elapsed: number, waitingForRoom?: boolean) =>
+			shouldRetryStep({
+				transient: true,
+				failures: 20,
+				firstFailureAt: 0,
+				now: elapsed,
+				waitingForRoom,
+			});
+		expect(at(TRANSIENT_RETRY_WINDOW_MS)).toBe(false);
+		expect(at(TRANSIENT_RETRY_WINDOW_MS, true)).toBe(true);
+		expect(at(CLAUDE_ROOM_WINDOW_MS, true)).toBe(false);
+	});
+	it("is not a machine refusal, so no machine alarm counts it", () => {
+		expect(passesForOverload(new ClaudeRunnerBusy())).toBe(false);
+	});
 });

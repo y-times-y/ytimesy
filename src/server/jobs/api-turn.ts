@@ -166,12 +166,14 @@ import { isTemplateRebuilding } from "#/domain/template-rebuild";
 import { TEST_ACCOUNT_ID } from "#/domain/test-account";
 import { withStoppedNotice } from "#/domain/turn-end";
 import {
+	isClaudeRunnerBusy,
 	isEdgeOutage,
 	isMachineRefusalThatPasses,
 	isTransientInfrastructureFailure,
 } from "#/domain/turn-interruption";
 import {
 	startingMachineItem,
+	WAITING_FOR_CLAUDE_TEXT,
 	withoutStartingMachine,
 } from "#/domain/turn-machine-status";
 import {
@@ -4427,6 +4429,15 @@ async function runApiTurnAttempt(
 						cause instanceof TurnNotStarted ||
 						isTransientInfrastructureFailure(cause))),
 		);
+		// No room for one more Claude run: the turn waits in line, which is no
+		// interruption. Its executor looks again.
+		if (step && isClaudeRunnerBusy(platformRestart)) {
+			await checkpointApiTurn(turn, messages, [
+				...withoutStartingMachine(items),
+				startingMachineItem(turn.id, WAITING_FOR_CLAUDE_TEXT),
+			]).catch(() => {});
+			throw platformRestart;
+		}
 		if (platformRestart) {
 			// One line per interruption, so they are counted without anyone
 			// reporting them (turn.interrupted in the edge or box logs).

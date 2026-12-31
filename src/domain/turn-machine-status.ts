@@ -3,6 +3,10 @@ import type { NoticeSessionItem, SessionItem } from "./session-item";
 
 export const STARTING_MACHINE_TEXT = "Starting your workspace…";
 
+/** A Claude turn in line for room on its runner (ClaudeRunnerBusy). */
+export const WAITING_FOR_CLAUDE_TEXT =
+	"Waiting for other Claude threads to finish…";
+
 /**
  * Shown while a turn waits out a machine refusal that passes (the provider's
  * account limit, our hourly count): the turn is retried by its executor, so

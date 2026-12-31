@@ -1,4 +1,5 @@
 import {
+	ClaudeRunnerBusy,
 	MachineNotResponding,
 	machineFailureRetryable,
 	TURN_NOT_STARTED,
@@ -31,6 +32,22 @@ export const MAX_TRANSIENT_ATTEMPTS = 50;
  * repeated for the whole window while the chat showed nothing.
  */
 export const CERTAIN_START_ATTEMPTS = 6;
+
+/**
+ * A Claude turn whose runner has no room waits in line this long: room comes
+ * when another run ends, and runs can be long. Before, many threads switching
+ * to Claude at once failed after 90 s (2026-12-30: 30 turns).
+ */
+export const CLAUDE_ROOM_WINDOW_MS = 60 * 60_000;
+
+export const CLAUDE_ROOM_GIVEN_UP_MESSAGE =
+	"Claude was busy with other threads for an hour, so this did not start. Your work is saved; send it again, or pick another model.";
+
+export function isClaudeRunnerBusy(cause: unknown, depth = 0): boolean {
+	if (cause instanceof ClaudeRunnerBusy) return true;
+	if (depth > 4 || !(cause instanceof Error)) return false;
+	return isClaudeRunnerBusy(cause.cause, depth + 1);
+}
 
 /** `reason` of an edge refusal whose cause waiting does not change. */
 export const CERTAIN_START_REFUSAL = "start-refused";
@@ -142,6 +159,7 @@ export function isTransientInfrastructureFailure(cause: unknown): boolean {
 	if (cause instanceof CoordinationFailure) return cause.retryable;
 	// A chat machine that stayed down through a whole recovery: resumed, not failed.
 	if (cause instanceof MachineNotResponding) return true;
+	if (isClaudeRunnerBusy(cause)) return true;
 	if (cause instanceof Error)
 		return (
 			cause.message === TURN_NOT_STARTED ||
@@ -168,12 +186,17 @@ export function shouldRetryStep(input: {
 	now: number;
 	/** How many of the last failures in a row were certain start refusals. */
 	certainRefusals?: number;
+	/** The last failure was only a Claude turn waiting for room. */
+	waitingForRoom?: boolean;
 }): boolean {
 	if ((input.certainRefusals ?? 0) >= CERTAIN_START_ATTEMPTS) return false;
 	if (input.transient)
 		return (
 			input.failures < MAX_TRANSIENT_ATTEMPTS &&
-			input.now - input.firstFailureAt < TRANSIENT_RETRY_WINDOW_MS
+			input.now - input.firstFailureAt <
+				(input.waitingForRoom
+					? CLAUDE_ROOM_WINDOW_MS
+					: TRANSIENT_RETRY_WINDOW_MS)
 		);
 	return input.failures <= GENUINE_STEP_RETRIES;
 }
