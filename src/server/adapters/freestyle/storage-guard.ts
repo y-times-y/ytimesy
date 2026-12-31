@@ -1,5 +1,5 @@
 import { machineSize } from "#/domain/machine-size";
-import { runningDecision } from "#/domain/platform-limits";
+import { PLATFORM_LIMITS, runningDecision } from "#/domain/platform-limits";
 import { storageLevel } from "#/domain/storage-retention";
 import { database } from "../database";
 
@@ -127,6 +127,40 @@ export async function assertUserMayStart(
 		return;
 	if (userRunningDecision(observation, userId) === "queue")
 		throw new Error(WORKSPACES_BUSY_MESSAGE);
+}
+
+/** Whether the user's running machines leave room for one of them (or one about to start) to grow. */
+export async function assertUserMayGrow(
+	userId: string,
+	/** What the machine counts for now: nothing while it is paused. */
+	now: { readonly cpu: number; readonly memory: number },
+	target: { readonly cpu: number; readonly memory: number },
+	read: () => Promise<Pick<
+		FleetRunningObservation,
+		"at" | "runningByUser"
+	> | null> = latestRunningObservation,
+	clock = new Date(),
+) {
+	const observation = await read().catch(() => null);
+	if (!observation || clock.getTime() - observation.at.getTime() > FRESH_MS)
+		return;
+	const mine = observation.runningByUser[userId];
+	if (!mine) return;
+	if (
+		mine.vcpu - now.cpu + target.cpu > PLATFORM_LIMITS.userRunningVcpuHard ||
+		mine.memoryGiB + (target.memory - now.memory) / 1024 >
+			PLATFORM_LIMITS.userRunningMemoryGiBHard
+	)
+		throw new MachineGrowthOverLimit();
+}
+
+export class MachineGrowthOverLimit extends Error {
+	constructor() {
+		super(
+			"the person's running machines already use all the memory or CPU one person may have at once",
+		);
+		this.name = "MachineGrowthOverLimit";
+	}
 }
 
 /** runningDecision for one more default-sized machine of this user, from a fleet observation. */

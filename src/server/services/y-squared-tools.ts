@@ -24,6 +24,7 @@ import {
 	canvasSourcePage,
 } from "#/domain/canvas-text";
 import { parseLocalRouteId } from "#/domain/local-route";
+import { type MachineChange, machineChangeText } from "#/domain/machine-size";
 import {
 	attachmentSizeLabel,
 	isViewableImage,
@@ -171,6 +172,7 @@ import {
 	sendComposerMessage,
 	stopTurnKeepingQueue,
 } from "./queued-user-messages";
+import type { changeThreadMachine } from "./thread-machine-change";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 export type YSquaredToolDeps = Deps;
@@ -287,12 +289,12 @@ type Deps = {
 		readonly lineWritten: boolean;
 		readonly running?: boolean;
 	}>;
-	/** Sets a root thread's machine size from its next start (false when it is not this user's root thread). */
-	readonly setMachineSize?: (
-		userId: string,
-		sessionId: string,
+	/** Gives a root thread's machine another size now, and says what it did (thread-machine-change.ts). */
+	readonly changeMachine?: (
+		machines: WorkspaceMachines,
+		thread: Parameters<typeof changeThreadMachine>[1],
 		size: "small" | "medium" | "large",
-	) => Promise<boolean>;
+	) => Promise<MachineChange>;
 	/** The Stop button's path. */
 	readonly stop: (
 		machines: WorkspaceMachines,
@@ -380,10 +382,10 @@ const defaultDeps: Deps = {
 			projectId,
 			computerDeviceId,
 		),
-	setMachineSize: async (userId, sessionId, size) =>
-		(await import("../adapters/thread-machine-size")).setThreadMachineSize(
-			userId,
-			sessionId,
+	changeMachine: async (machines, thread, size) =>
+		(await import("./thread-machine-change")).changeThreadMachine(
+			() => machines,
+			thread,
 			size,
 		),
 	setModel: async (change) =>
@@ -1478,16 +1480,6 @@ export function ySquaredTools(input: {
 				const forward = await forwarded(attachments);
 				if (forward.error) return `Not sent: ${forward.error}`;
 				await markSent(chat.id);
-				// The thread's machine, before this message can start a turn on it.
-				let sizeNote = "";
-				if (machine) {
-					const set = await deps
-						.setMachineSize?.(input.userId, chat.id, machine)
-						.catch(() => false);
-					sizeNote = set
-						? ` Its machine is ${machine} from its next start (a larger machine grows in place; a smaller one is a replacement from the snapshot).`
-						: " Its machine size was not changed (only a root thread of this project can).";
-				}
 				const route = routeOf(chat);
 				const unrunnable = await computerModelRefusal(route.modelId);
 				if (unrunnable) return `Not sent: ${unrunnable}`;
@@ -1495,6 +1487,25 @@ export function ySquaredTools(input: {
 				// wait for its turn to end); queue stays an explicit choice.
 				const mode =
 					requestedMode ?? (chat.turnStatus === "running" ? "steer" : "queue");
+				// Before this message can start a turn on it.
+				const sizeNote = machine
+					? ` ${machineChangeText(
+							machine,
+							await (
+								deps.changeMachine?.(
+									machines,
+									{
+										userId: input.userId,
+										id: chat.id,
+										providerRef: chat.providerRef,
+										machineProvider: chat.machineProvider,
+										turnStatus: chat.turnStatus,
+									},
+									machine,
+								) ?? Promise.reject(new Error("No machine changes here."))
+							).catch((): MachineChange => ({ kind: "unconfirmed" })),
+						)}`
+					: "";
 				const interrupted =
 					mode === "interrupt" && chat.turnStatus === "running";
 				const steered = mode === "steer" && chat.turnStatus === "running";

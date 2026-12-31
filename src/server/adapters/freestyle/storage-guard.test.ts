@@ -4,6 +4,7 @@ import { isMachineRefusalThatPasses } from "#/domain/turn-interruption";
 import { machineFailureKind } from "./machine-failure";
 import {
 	assertStorageHasRoom,
+	assertUserMayGrow,
 	assertUserMayStart,
 	STORAGE_FULL_MESSAGE,
 	WORKSPACES_BUSY_MESSAGE,
@@ -126,6 +127,31 @@ describe("assertStorageHasRoom and least recently used eviction", () => {
 				}),
 				now,
 			),
+		).resolves.toBeUndefined();
+	});
+});
+
+describe("assertUserMayGrow", () => {
+	const medium = { cpu: 4, memory: 8192 };
+	const large = { cpu: 4, memory: 16384 };
+	const reading =
+		(memoryGiB: number, ageMin = 1) =>
+		async () => ({
+			at: at(ageMin),
+			runningByUser: { u1: { machines: 1, vcpu: 4, memoryGiB } },
+		});
+	const cap = PLATFORM_LIMITS.userRunningMemoryGiBHard;
+	it("counts only what the machine adds to the person's running memory", async () => {
+		await expect(
+			assertUserMayGrow("u1", medium, large, reading(cap - 8), now),
+		).resolves.toBeUndefined();
+		await expect(
+			assertUserMayGrow("u1", medium, large, reading(cap - 7), now),
+		).rejects.toThrow("memory or CPU");
+	});
+	it("allows when the reading is stale", async () => {
+		await expect(
+			assertUserMayGrow("u1", medium, large, reading(cap, 600), now),
 		).resolves.toBeUndefined();
 	});
 });

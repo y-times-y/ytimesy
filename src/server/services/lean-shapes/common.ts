@@ -1,6 +1,7 @@
 import { detectMediaType } from "@ai-sdk/provider-utils";
 import type { Tool } from "ai";
 import { z } from "zod";
+import { outOfMemoryNote } from "#/domain/background-command";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
 import {
 	AGENT_OUTPUT_LIMIT_BYTES,
@@ -173,7 +174,7 @@ export const exitText = (result: LeanCommandResult) =>
 		? `${result.status} (stopped at its time limit)`
 		: result.stopped === "output_limit"
 			? `${result.status} (stopped: output exceeded ${AGENT_OUTPUT_LIMIT_BYTES / 1024 / 1024} MB)`
-			: String(result.status);
+			: `${result.status}${outOfMemoryNote(typeof result.status === "number" ? result.status : null)}`;
 
 export const withNote = (text: string, result: LeanCommandResult) =>
 	[text, result.truncationNote, result.note].filter(Boolean).join("\n");

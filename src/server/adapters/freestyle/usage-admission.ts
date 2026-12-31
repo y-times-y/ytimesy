@@ -236,9 +236,17 @@ export async function lockedVm<T>(
 /** What a hold has used: its machine's runtime since the hold's baseline, at its rate. */
 function heldUsage(row: Admission, totalSeconds: number) {
 	return Math.ceil(
-		((totalSeconds - Number(row.baseline_seconds)) *
+		(Math.max(0, totalSeconds - Number(row.baseline_seconds)) *
 			Number(row.hourly_micro_usd)) /
 			3600,
+	);
+}
+
+/** A running machine's total by the clock: the provider's counter may lag while it runs. */
+function runningSeconds(row: Admission, now = Date.now()) {
+	return (
+		Number(row.baseline_seconds) +
+		Math.max(0, Math.ceil((now - new Date(row.updated_at).getTime()) / 1000))
 	);
 }
 
@@ -277,11 +285,14 @@ async function admittedCap(
 			);
 		if (previous.user_id !== userId)
 			throw new Error("VM usage ownership changed.");
-		if (Number(previous.hourly_micro_usd) !== computeHourlyMicroUsd(resources))
-			throw new Error(
-				"VM resources changed; its budget must be reconciled before resuming.",
-			);
+		// The machine grew since (growAdmittedVm): what it ran settles at the
+		// rate it was admitted at, and it goes on under a hold at its new rate.
+		const resized =
+			Number(previous.hourly_micro_usd) !== computeHourlyMicroUsd(resources);
+		if (resized && vmId !== undefined && !settled)
+			totalSeconds = Math.max(totalSeconds, runningSeconds(previous));
 		if (
+			!resized &&
 			!options.renew &&
 			resumeCapDecision({
 				metered: true,
@@ -522,6 +533,88 @@ export async function admitVmResume(
 			at: Date.now(),
 		});
 		return latest;
+	});
+}
+
+/** Runtime a machine is given again when it grows: enough for the turn's next admission to top it up. */
+const GROW_SECONDS = 300;
+
+/**
+ * Grows a VM in place under its admission's lease; `resize` runs once the
+ * higher rate is paid for. A paused machine runs nothing: its next resume
+ * buys the hold for the size it then has. For a running one the hold at the
+ * new rate is saved first, so a machine is never larger than what is paid;
+ * when the resize is refused the hold goes back to the size it kept.
+ */
+export async function growAdmittedVm(
+	vm: Vm,
+	target: VmResources,
+	resize: () => Promise<void>,
+) {
+	if (!infrastructureAdmissionEnabled()) return resize();
+	const before = await vm.data();
+	const slug = before.slug;
+	if (!slug) throw new Error("VM usage identity is missing.");
+	await lockedVm(slug, async (client) => {
+		const latest = await vm.data();
+		if (settledState(latest.state)) return resize();
+		if (latest.totalRunSeconds == null)
+			throw new Error("VM runtime counter is unavailable.");
+		const readmit = async (resources: VmResources) => {
+			const context = await admissionContext(client, slug);
+			const row = context.admission;
+			const total = Math.max(
+				latest.totalRunSeconds ?? 0,
+				row ? runningSeconds(row) : 0,
+			);
+			const { cap } = await admittedCap(
+				slug,
+				resources,
+				total,
+				client,
+				latest.id,
+				GROW_SECONDS,
+				false,
+				context,
+				// Never below what the machine may run now, so it is never past its hold.
+				{
+					renew: true,
+					minimumSeconds: Math.max(
+						0,
+						Math.ceil((latest.maxRunTotalSeconds ?? 0) - Math.floor(total)),
+					),
+				},
+			);
+			const updated: VmData | undefined = await vm.update({
+				maxRunTotalSeconds: cap,
+				automaticRestart: false,
+			});
+			if ((updated ?? (await vm.data())).maxRunTotalSeconds !== cap)
+				throw new Error("Provider did not confirm the execution budget.");
+			recentAdmissions.set(latest.id, {
+				cap,
+				usedSeconds: total,
+				at: Date.now(),
+			});
+		};
+		await readmit(target);
+		try {
+			await resize();
+		} catch (error) {
+			// Refused for certain: nothing changed. An unanswered resize may
+			// still land, so the higher hold stays until the next admission.
+			if (
+				error instanceof FreestyleApiError &&
+				error.status >= 400 &&
+				error.status < 500
+			)
+				await readmit((await vm.data()).resources).catch(() =>
+					console.warn("A refused resize kept its higher usage hold.", {
+						vmId: latest.id,
+					}),
+				);
+			throw error;
+		}
 	});
 }
 

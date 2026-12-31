@@ -344,7 +344,9 @@ export async function ySquaredPort(
 				throw new TurnBoxPortForbidden("y2:cloudThreads:ids");
 			return (deps.cloudThreads ?? cloudThreadIds)(user, project, ids);
 		}
-		case "setMachineSize": {
+		// The older turn servers' name for it; they take a plain yes or no.
+		case "setMachineSize":
+		case "changeMachine": {
 			// Only a thread of the project, and never one on a computer.
 			ownUser(args[0]);
 			const size = args[2];
@@ -352,9 +354,21 @@ export async function ySquaredPort(
 				computer ||
 				(size !== "small" && size !== "medium" && size !== "large")
 			)
-				throw new TurnBoxPortForbidden("y2:setMachineSize:size");
+				throw new TurnBoxPortForbidden(`y2:${dep}:size`);
 			const target = await thread(args[1]);
-			return (await run.setMachineSize?.(user, target.id, size)) ?? false;
+			const change = await run.changeMachine?.(
+				machines(),
+				{
+					userId: user,
+					id: target.id,
+					providerRef: target.providerRef,
+					machineProvider: target.machineProvider,
+					turnStatus: target.turnStatus,
+				},
+				size,
+			);
+			if (dep === "changeMachine") return change;
+			return ["first-start", "grown", "same"].includes(change?.kind ?? "");
 		}
 		case "isYSquared": {
 			// Whether one chat is a Y² of this project (read from the project's mode).

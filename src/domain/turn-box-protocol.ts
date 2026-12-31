@@ -629,6 +629,7 @@ export const Y_SQUARED_PORT_DEPS = [
 	"deviceChats",
 	"cloudThreads",
 	"setMachineSize",
+	"changeMachine",
 	"isYSquared",
 	"threadExtras",
 	"logDecisions",

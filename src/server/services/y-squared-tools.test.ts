@@ -3,7 +3,7 @@ import type { z } from "zod";
 import { Y_SQUARED_MAX_STARTS_PER_TURN } from "#/domain/y-squared";
 import { crewTestDb } from "../edge/crew-test-store";
 import type { YSquaredCrewStore } from "../edge/y-squared-crew-pg";
-import { ySquaredTools } from "./y-squared-tools";
+import { type YSquaredToolDeps, ySquaredTools } from "./y-squared-tools";
 
 // Which chats are local for privacy: a test sets `local.ids`.
 const local = vi.hoisted(() => ({ ids: new Set<string>() }));
@@ -435,10 +435,12 @@ describe("ySquaredTools write tools", () => {
 		expect(plainScope.machineSize).toBeUndefined();
 	});
 
-	it("message_thread changes a thread's machine from its next start, through the existing tool", async () => {
-		const setMachineSize = vi.fn(async () => true);
-		const f = writeFixture({ t1: chat() });
-		const tools = ySquaredTools({
+	const machineTools = (
+		changeMachine: YSquaredToolDeps["changeMachine"],
+		f = writeFixture({ t1: chat() }),
+	) => ({
+		f,
+		tools: ySquaredTools({
 			userId: "u",
 			projectId: "p",
 			selfId: "y2",
@@ -452,48 +454,68 @@ describe("ySquaredTools write tools", () => {
 				stop: f.stop as never,
 				list: f.list as never,
 				crew: f.crew,
-				setMachineSize,
+				changeMachine,
 			},
+		}),
+	});
+
+	it("message_thread grows the thread's machine before the message goes in", async () => {
+		const order: string[] = [];
+		const changeMachine = vi.fn(async () => {
+			order.push("grow");
+			return { kind: "grown" as const, memoryGiB: 16 };
+		});
+		const { f, tools } = machineTools(changeMachine);
+		f.send.mockImplementationOnce(async () => {
+			order.push("send");
+			return { turnStatus: "running" } as never;
 		});
 		const text = await run(tools, "message_thread", {
 			id: "t1",
 			text: "Now run the full suite.",
 			machine: "large",
 		});
-		expect(setMachineSize).toHaveBeenCalledWith("u", "t1", "large");
-		expect(text).toContain("Its machine is large from its next start");
-		expect(text).toContain("a smaller one is a replacement from the snapshot");
+		expect(changeMachine).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({ userId: "u", id: "t1" }),
+			"large",
+		);
+		expect(order).toEqual(["grow", "send"]);
+		expect(text).toContain("Its machine now has 16 GiB of memory");
 		// Without the parameter nothing changes.
 		await run(tools, "message_thread", { id: "t1", text: "More." });
-		expect(setMachineSize).toHaveBeenCalledTimes(1);
+		expect(changeMachine).toHaveBeenCalledTimes(1);
 	});
 
-	it("says when the machine size could not be changed, and still sends the message", async () => {
-		const f = writeFixture({ t1: chat() });
-		const tools = ySquaredTools({
-			userId: "u",
-			projectId: "p",
-			selfId: "y2",
-			machines: {} as never,
-			modelId: "m-y2",
-			harnessId: "api",
-			turnId: "turn-1",
-			deps: {
-				metadata: f.metadata as never,
-				send: f.send as never,
-				stop: f.stop as never,
-				list: f.list as never,
-				crew: f.crew,
-				setMachineSize: async () => false,
-			},
+	it.each([
+		[{ kind: "cannot-shrink", memoryGiB: 16 }, "cannot shrink"],
+		[{ kind: "fixed-size" }, "Start a new thread for a larger one"],
+		[{ kind: "refused", reason: "a limit" }, "not changed: a limit"],
+	] as const)(
+		"says plainly when the machine kept its size (%o), and still sends",
+		async (change, said) => {
+			const { f, tools } = machineTools(async () => change);
+			const text = await run(tools, "message_thread", {
+				id: "t1",
+				text: "Go.",
+				machine: "small",
+			});
+			expect(f.send).toHaveBeenCalled();
+			expect(text).toContain(said);
+		},
+	);
+
+	it("says neither changed nor unchanged when the change got no answer", async () => {
+		const { f, tools } = machineTools(async () => {
+			throw new Error("timeout");
 		});
 		const text = await run(tools, "message_thread", {
 			id: "t1",
 			text: "Go.",
-			machine: "small",
+			machine: "large",
 		});
 		expect(f.send).toHaveBeenCalled();
-		expect(text).toContain("machine size was not changed");
+		expect(text).toContain("not confirmed that its machine is large");
 	});
 
 	it("keys sends by turn and content so a replay does not duplicate", async () => {
