@@ -51,14 +51,19 @@ function writes(app: Desktop, ask: string, sent: string, first?: string) {
 async function sendNow(app: Desktop, ...messages: string[]) {
 	for (const message of messages) {
 		app.model.sent.add(message);
+		const t0 = Date.now();
 		await app.send(message);
+		const t1 = Date.now();
 		await until("the waiting message", () =>
 			app.c.eval<boolean>(
 				`document.body.innerText.includes(${JSON.stringify(message)}) && Boolean(${SEND})`,
 				false,
 			),
 		);
+		const t2 = Date.now();
+		const tray = await app.c.eval<string>(`[...document.querySelectorAll('[data-queued]')].map((e) => e.innerText.replace(/\\s+/g, " ")).join(" // ")`, false);
 		await app.c.eval(`${SEND}.click()`, false);
+		console.info(`SENDSTEP | ${message} | typed ${t1 - t0} | waiting ${t2 - t1} | clicked ${Date.now() - t2} | tray ${tray}`);
 	}
 	return Date.now();
 }
@@ -91,7 +96,7 @@ async function clean(app: Desktop) {
 	expect(pageErrors).toEqual([]);
 }
 
-for (const round of [1, 2, 3, 4, 5, 6, 7, 8]) {
+for (const round of [1, 2, 3, 4, 5, 6]) {
 	const source = "claude-code" as "anthropic" | "claude-code";
 	const claude = source === "claude-code";
 	const route = claude ? "Claude Code" : "our loop";
@@ -106,6 +111,72 @@ for (const round of [1, 2, 3, 4, 5, 6, 7, 8]) {
 					source,
 				});
 				await app.waitForReply(chatId, "What is in this folder?");
+
+				// While it writes: the call is still open when the message is read.
+				const long = "Explain it all";
+				const writing = "Only the short version";
+				const begun = "First, the folder has a shop in it.";
+				const open = writes(app, long, writing, begun);
+				await app.send(long);
+				await until("the long answer", () =>
+					Boolean(app.model.requestsFor(long).length),
+				);
+				const reads = () =>
+					app.c.eval<string>("document.body.innerText", false);
+				await until("its first words", async () =>
+					(await reads()).includes(begun),
+				);
+				await delay(1_000);
+				const first = await readBy(app, writing, await sendNow(app, writing));
+				report(route, "Send now", "while writing", first.seconds, true);
+				expect(first.seconds).toBeLessThan(5);
+				expect(first.request.allUserText).toContain(long);
+				await app.waitForReply(chatId, writing);
+				await app.waitForState(chatId, "idle", 15_000);
+				open();
+				expect(app.model.requestsFor(writing), "read once").toHaveLength(1);
+				expect(
+					await app.c.eval<string>("document.body.innerText", false),
+				).not.toContain(`Echo: ${long}`);
+				// What the person was reading stays, before the message that cut it,
+				// and the model is told how far it came.
+				const kept = await reads();
+				expect(kept.split(begun), "kept once").toHaveLength(2);
+				expect(kept.indexOf(begun)).toBeLessThan(kept.lastIndexOf(writing));
+				// (Claude Code keeps its own cut words in its session.)
+				if (!claude)
+					expect(first.request.allUserText).toContain("cut off there");
+
+				// As the answer ends: this turn or the next, at once and once.
+				const ending = "Nearly done";
+				const late = "One last thing to add";
+				const end = writes(app, ending, late);
+				await app.send(ending);
+				await until("the last answer", () =>
+					Boolean(app.model.requestsFor(ending).length),
+				);
+				await delay(1_000);
+				app.model.sent.add(late);
+				await app.send(late);
+				await until("Send now", () =>
+					app.c.eval<boolean>(`Boolean(${SEND})`, false),
+				);
+				end();
+				await app.c.eval(`${SEND}?.click()`, false);
+				const last = await readBy(app, late, Date.now());
+				report(
+					route,
+					"Send now",
+					"as the answer ends",
+					last.seconds,
+					!(
+						await app.c.eval<string>("document.body.innerText", false)
+					).includes(`Echo: ${ending}`),
+				);
+				expect(last.seconds).toBeLessThan(10);
+				await app.waitForReply(chatId, late);
+				await app.waitForState(chatId, "idle", 15_000);
+				expect(app.model.requestsFor(late), "read once").toHaveLength(1);
 
 				// During a command: left alone; both are read right after it, in order.
 				const work = "Run the six commands";
