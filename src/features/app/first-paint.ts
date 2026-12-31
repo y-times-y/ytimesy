@@ -316,6 +316,10 @@ export const WORKSPACE_PANES_END = "workspace-panes-end";
  * (data-draft-key) and sizes it, before the first paint. Hydration then
  * takes the text up like text typed before the scripts ran. Until then it
  * marks the textarea data-has-text while it holds text.
+ *
+ * On a computer the cursor is in it too, so a reopened thread can be typed in
+ * at once. A phone's keyboard waits for a tap, and a focus the person or the
+ * page already placed stays.
  */
 export function restoreComposerDraft(
 	storageKey: string,
@@ -350,6 +354,14 @@ export function restoreComposerDraft(
 		}
 	}
 	markText();
+	const focused = document.activeElement;
+	if (
+		(!focused || focused === document.body) &&
+		window.matchMedia("(pointer: fine)").matches
+	) {
+		input.focus({ preventScroll: true });
+		input.setSelectionRange(input.value.length, input.value.length);
+	}
 }
 
 export const COMPOSER_DRAFT_SCRIPT = `(${restoreComposerDraft})(${JSON.stringify(COMPOSER_DRAFTS_KEY)},${DRAFT_MAX_AGE_MS},${draftFromStorage},${fitDraftHeight})`;

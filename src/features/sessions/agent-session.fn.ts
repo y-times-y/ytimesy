@@ -17,7 +17,6 @@ import type { SessionTurnStatus } from "#/domain/session-item";
 import type { ChatWaitingOn } from "#/domain/sidebar-chats";
 import { localOnlyEnabledFor } from "#/domain/turn-executor";
 import { startAfterResponse } from "#/server/adapters/after-response";
-import { listSidebarAgentSessions } from "#/server/adapters/agent-sessions";
 import { FreestyleWorkspaceMachinesLive } from "#/server/adapters/freestyle/live";
 import { projectYMode } from "#/server/adapters/y-mode";
 import { ySquaredCrewFor } from "#/server/adapters/y-squared-crew-client";
@@ -32,8 +31,8 @@ import {
 } from "#/server/services/agent-task-activity";
 import { WorkspaceMachineService } from "#/server/services/capabilities";
 import { prewarmChatMachine } from "#/server/services/machine-prewarm";
+import { sidebarChatList } from "#/server/services/sidebar-chat-list";
 import type { WorkspaceMachines } from "#/server/services/workspace-machines";
-import { projectYSquaredSet } from "#/server/services/y-squared-places";
 
 type PublicAgentChat = {
 	readonly id: string;
@@ -92,18 +91,15 @@ export const listProjectAgentSessions = createServerFn({ method: "GET" })
 			// The project's Super agents: its cloud one and one per computer that
 			// runs its threads (which are listed depends on the app; see
 			// projectYSquaredSet).
-			const ySquared = await projectYSquaredSet(user.id, data.projectId, {
-				desktop: isDesktopUserAgent(getRequest().headers.get("user-agent")),
-				localOnly: localOnlyEnabledFor(user.id),
-			}).catch((error: unknown) => {
-				console.error("y_squared.ensure_failed", error);
-				return null;
-			});
-			const sessions = await listSidebarAgentSessions(user.id, data.projectId);
-			return pinnedYSquared(
-				chatsFromAgentSessions(sessions),
-				ySquared?.ids ?? [],
+			const { sessions, ySquaredIds } = await sidebarChatList(
+				user.id,
+				data.projectId,
+				{
+					desktop: isDesktopUserAgent(getRequest().headers.get("user-agent")),
+					localOnly: localOnlyEnabledFor(user.id),
+				},
 			);
+			return pinnedYSquared(chatsFromAgentSessions(sessions), ySquaredIds);
 		} catch (error) {
 			console.error("agent_sessions.list_failed", error);
 			throw error;

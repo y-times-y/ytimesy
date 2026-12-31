@@ -3,6 +3,7 @@ import {
 	dailyInterruptionReport,
 	interruptionDigestText,
 	interruptionRateLimited,
+	splitInterruptionRows,
 } from "./interruption-report";
 
 const row = (
@@ -53,6 +54,37 @@ it("renders the digest with earlier days and canary", () => {
 	expect(text).toContain("1  turn-abandoned/lease-expired");
 	expect(text).toContain("2026-11-23  1 / 0");
 	expect(text).toContain("Canary: 48 runs, 1 failed.");
+});
+
+it("counts real people and keeps our own tests to one line", () => {
+	const at = "2026-12-30T10:00:00Z";
+	const { people, tests } = splitInterruptionRows([
+		{ ...row(at, "turn-failed", "model", true), person: "aaaa1111" },
+		{ ...row(at, "turn-failed", "model", true), person: "aaaa1111" },
+		{ ...row(at, "lease-takeover", "box", false, true), person: "bbbb2222" },
+		{ ...row(at, "turn-failed", "gone", true), person: null },
+		{ ...row(at, "turn-failed", "load", true), person: "cccc3333", test: true },
+		{ ...row(at, "delayed-start", "load"), person: "cccc3333", test: true },
+	]);
+	const text = interruptionDigestText(
+		dailyInterruptionReport(people),
+		"2026-12-30",
+		undefined,
+		people,
+		undefined,
+		tests,
+	);
+	expect(text).toContain(
+		"Interruptions for real people on 2026-12-30 (UTC): 4, user-visible: 3, recovered: 1.",
+	);
+	expect(text).toContain(
+		"By person (hashed, total / user-visible):\n  aaaa1111  2 / 2\n  unknown (chat deleted)  1 / 1\n  bbbb2222  1 / 0",
+	);
+	expect(text).toContain(
+		"Our own test accounts (not counted above): 2 interruptions, 1 user-visible.",
+	);
+	expect(text).not.toContain("cccc3333");
+	expect(text).not.toContain("turn-failed/load");
 });
 
 it("rate limits inside the window only", () => {

@@ -30,7 +30,7 @@ index = subprocess.check_output(git + ['rev-parse', '--git-path', 'index'], env=
 index = pathlib.Path(index) if pathlib.Path(index).is_absolute() else root / index
 with tempfile.TemporaryDirectory(prefix='ytimesy-inspect-') as temporary:
     private_index = pathlib.Path(temporary) / 'index'
-    if index.exists(): shutil.copyfile(index, private_index)
+    if index.exists(): shutil.copy2(index, private_index)
     private_environment = dict(environment, GIT_INDEX_FILE=str(private_index))
     if regular:
         subprocess.run(git + ['add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], input=('\\0'.join(regular) + '\\0').encode(), env=private_environment, check=True, timeout=20)

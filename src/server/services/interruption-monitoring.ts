@@ -12,6 +12,7 @@ import {
 	MACHINE_FAILURE_TARGET_PER_1000,
 	MACHINE_START_FAILED_KIND,
 	machineFailureRateExceeded,
+	splitInterruptionRows,
 	utcDay,
 } from "#/domain/interruption-report";
 import { alertHour } from "#/domain/owner-alerts";
@@ -100,7 +101,9 @@ export async function sendInterruptionDigest(
 	} = {},
 ) {
 	const day = utcDay(new Date(now.getTime() - 24 * 3_600_000));
-	const rows = await (deps.rows ?? interruptionRowsSince)(8);
+	const { people: rows, tests } = splitInterruptionRows(
+		await (deps.rows ?? interruptionRowsSince)(8),
+	);
 	const days = dailyInterruptionReport(rows);
 	const canary = await (deps.canary ?? canaryCountsSince)(1).catch(
 		() => undefined,
@@ -124,9 +127,9 @@ export async function sendInterruptionDigest(
 	await (deps.alert ?? alertOwner)({
 		kind: "interruption-digest",
 		key: day,
-		subject: `ytimesy: ${found?.total ?? 0} interruptions on ${day} (${found?.userVisible ?? 0} user-visible)`,
+		subject: `ytimesy: ${found?.total ?? 0} interruptions for real people on ${day} (${found?.userVisible ?? 0} user-visible)`,
 		text: [
-			interruptionDigestText(days, day, canary, rows, machine),
+			interruptionDigestText(days, day, canary, rows, machine, tests),
 			...(await (deps.usage ?? userUsageDigestLines)().catch(() => [])),
 		].join("\n"),
 	});

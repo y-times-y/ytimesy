@@ -4,6 +4,7 @@ import {
 	interruptionRateLimited,
 } from "#/domain/interruption-report";
 import { sessionItemsFromUnknown } from "#/domain/session-item";
+import { LOAD_USER_PREFIX, TEST_ACCOUNT_ID } from "#/domain/test-account";
 import { database } from "./database";
 import { sessionItemsColumn } from "./session-items-sql";
 
@@ -77,19 +78,27 @@ export function resetInterruptionLimiter() {
 	lastRecorded.clear();
 }
 
+/** SQL: this user id is one of ours (test-account.ts isTestAccountId, or the canary's account). `$2`, `$3`: TEST_USERS. */
+const isTestUserSql = (column: string) =>
+	`(${column}=$2 or ${column} like $3 or exists(select 1 from canary_config c where c.singleton and c.user_id=${column}))`;
+const TEST_USERS = [TEST_ACCOUNT_ID, `${LOAD_USER_PREFIX}%`] as const;
+
 export async function interruptionRowsSince(days: number) {
 	const result = await database().query<InterruptionRow>(
-		"select at,kind,cause,recovered,user_visible,left(md5(session_id::text),8) as chat from interruption_event where at >= now() - $1::int * interval '1 day' order by at",
-		[days],
+		`select e.at,e.kind,e.cause,e.recovered,e.user_visible,left(md5(e.session_id),8) as chat,
+		   left(md5(s.user_id),8) as person, coalesce(${isTestUserSql("s.user_id")},false) as test
+		 from interruption_event e left join agent_session s on s.id::text=e.session_id
+		 where e.at >= now() - $1::int * interval '1 day' order by e.at`,
+		[days, ...TEST_USERS],
 	);
 	return result.rows;
 }
 
-/** Turns created on one UTC day (the denominator of the machine failure rate). */
+/** Real people's turns created on one UTC day (the denominator of the machine failure rate). */
 export async function turnsCreatedOnDay(day: string) {
 	const result = await database().query<{ n: string }>(
-		"select count(*) n from api_turn where created_at >= $1::date and created_at < $1::date + interval '1 day'",
-		[day],
+		`select count(*) n from api_turn t where t.created_at >= $1::date and t.created_at < $1::date + interval '1 day' and not ${isTestUserSql("t.user_id")}`,
+		[day, ...TEST_USERS],
 	);
 	return Number(result.rows[0]?.n ?? 0);
 }
