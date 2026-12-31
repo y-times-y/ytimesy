@@ -858,6 +858,7 @@ const server = createServer(async (request, response) => {
 			secrets: state.secrets,
 			merged: [...state.merged],
 			deletions: state.deletions,
+			phone: state.phone ?? null,
 			projects: state.projects.map(({ fullName }) => fullName),
 			plans: [...state.plans],
 			githubConnected: state.githubConnected,
@@ -1017,6 +1018,10 @@ const server = createServer(async (request, response) => {
 		const repository = REPOSITORIES.find(({ repositoryId }) => repositoryId === asked.repositoryId);
 		if (!repository || repository.defaultBranch !== asked.branch) return send(response, 400, { error: "Invalid request." });
 		return send(response, 200, addProject(repository));
+	}
+	if (url.pathname === "/api/phone/notifications" && request.method === "PUT") {
+		state.phone = JSON.parse(await readBody(request));
+		return send(response, 200, { registered: true });
 	}
 	if (url.pathname === "/api/projects") return send(response, 200, state.projects);
 	if (url.pathname === "/api/github/pull-requests") {

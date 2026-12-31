@@ -34,6 +34,7 @@ vi.mock("@/lib/storage", () => ({
 	writeStored: (key: string, value: unknown) => mocks.stored.set(key, value),
 }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `message-${++mocks.ids}` }));
+vi.mock("@/stores/notifications", () => ({ offerNotifications: () => undefined }));
 vi.mock("@/stores/app", () => ({
 	noteChat: () => undefined,
 	refresh: async () => undefined,

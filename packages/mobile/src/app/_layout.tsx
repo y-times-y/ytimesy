@@ -10,6 +10,7 @@ import { MenuHost } from "@/components/menu";
 import { holdSplash } from "@/lib/splash";
 import { color } from "@/lib/theme";
 import { startRefreshing, stopRefreshing, useApp } from "@/stores/app";
+import { useThreadNotifications } from "@/stores/notifications";
 
 holdSplash();
 void SystemUI.setBackgroundColorAsync(color.background);
@@ -53,6 +54,7 @@ function useRefreshInFront(signedIn: boolean) {
 export default function RootLayout() {
 	const signedIn = useApp((state) => state.signedIn);
 	useRefreshInFront(signedIn);
+	useThreadNotifications(signedIn);
 	return (
 		<GestureHandlerRootView>
 			<KeyboardProvider>
@@ -92,7 +94,7 @@ export default function RootLayout() {
 							<Stack.Screen name="archived" options={{ title: "Archived" }} />
 							<Stack.Screen
 								name="settings"
-								options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }}
+								options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }}
 							/>
 							<Stack.Screen
 								name="delete-account"

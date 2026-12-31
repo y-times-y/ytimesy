@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "486038181844",
+    "project_id": "ytimesy-6cda4",
+    "storage_bucket": "ytimesy-6cda4.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:486038181844:android:7a882bfa235979faf72841",
+        "android_client_info": {
+          "package_name": "com.ytimesy.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD2gMkmoOq03Aty3Lt0Q2la_PzFw5T4-Zk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

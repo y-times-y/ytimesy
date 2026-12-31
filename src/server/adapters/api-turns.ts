@@ -95,6 +95,7 @@ import { evaluationRunForTask } from "./harness-evaluation";
 import { assertUsageWindowsOpen } from "./infrastructure-usage";
 import { alertMachineCannotStart } from "./owner-alerts";
 import { observePeerInbox } from "./peer-inbox-observation";
+import { notifyPhones } from "./phone-notifications";
 import { inboxId } from "./queued-user-messages";
 import {
 	APPENDED_SET,
@@ -1929,7 +1930,12 @@ const SETTLED_TURN_COLUMNS =
 
 function captureSettledTurns(rows: readonly SettledTurnRow[]) {
 	const endedAt = new Date();
-	for (const row of rows)
+	for (const row of rows) {
+		notifyPhones({
+			sessionId: row.session_id,
+			state: row.state,
+			parentSessionId: row.parent_session_id,
+		});
 		void captureTurnFinished(
 			{
 				userId: row.user_id,
@@ -1945,6 +1951,7 @@ function captureSettledTurns(rows: readonly SettledTurnRow[]) {
 				endedAt,
 			},
 		);
+	}
 }
 
 /**

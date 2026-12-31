@@ -2,6 +2,7 @@
 	"expo": {
 		"name": "ytimesy",
 		"slug": "ytimesy",
+		"owner": "ytimesy",
 		"version": "0.1.0",
 		"scheme": "ytimesy",
 		"orientation": "portrait",
@@ -16,6 +17,7 @@
 		},
 		"android": {
 			"package": "com.ytimesy.app",
+			"googleServicesFile": "./google-services.json",
 			"adaptiveIcon": {
 				"foregroundImage": "./assets/adaptive-icon.png",
 				"backgroundColor": "#0A0A0A"
@@ -26,6 +28,14 @@
 			"expo-apple-authentication",
 			"expo-secure-store",
 			"expo-sqlite",
+			[
+				"expo-notifications",
+				{
+					"icon": "./assets/notification-icon.png",
+					"color": "#0A0A0A",
+					"defaultChannel": "threads"
+				}
+			],
 			[
 				"expo-splash-screen",
 				{ "image": "./assets/splash.png", "imageWidth": 96, "backgroundColor": "#0A0A0A" }
@@ -38,6 +48,7 @@
 				}
 			]
 		],
-		"experiments": { "typedRoutes": false }
+		"experiments": { "typedRoutes": false },
+		"extra": { "eas": { "projectId": "5d9c2fa2-5867-44dd-8580-69b374163033" } }
 	}
 }

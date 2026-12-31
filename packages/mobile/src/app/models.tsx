@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { Check, Plus, Zap } from "lucide-react-native";
 import { useState } from "react";
-import { ScrollView, StyleSheet, Switch, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import Animated, { FadeIn, LinearTransition } from "react-native-reanimated";
 import { useStore } from "zustand";
 import { contextWindowLabel } from "#/domain/context-window-option";
@@ -10,7 +10,7 @@ import { Field } from "@/components/field";
 import { LevelSlider } from "@/components/level-slider";
 import { Mark } from "@/components/marks";
 import { Sheet } from "@/components/sheet";
-import { Icon, Press, Txt } from "@/components/ui";
+import { Icon, Press, Toggle, Txt } from "@/components/ui";
 import { UsageBars } from "@/components/usage-bars";
 import { haptic } from "@/lib/haptics";
 import {
@@ -134,13 +134,7 @@ export default function ModelsSheet() {
 								<Txt size="label" style={styles.grow} tone="secondary">
 									Fast
 								</Txt>
-								<Switch
-									accessibilityLabel="Fast"
-									onValueChange={chat.setFast}
-									thumbColor={color.strong}
-									trackColor={{ false: color.bubble, true: color.attention }}
-									value={state.fast}
-								/>
+								<Toggle label="Fast" on={state.fast} onChange={chat.setFast} />
 							</View>
 						) : null}
 					</Animated.View>

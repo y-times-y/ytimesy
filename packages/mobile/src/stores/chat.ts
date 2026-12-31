@@ -20,6 +20,7 @@ import {
 import { readStored, removeStored, writeStored } from "@/lib/storage";
 import { reuseRows, type TimelineRow, timelineRows } from "@/lib/timeline";
 import { noteChat, readComputers, refresh, useApp } from "./app";
+import { offerNotifications } from "./notifications";
 
 export type PickedImage = {
 	readonly id: string;
@@ -493,6 +494,7 @@ function createChat(projectId: string, openedId: string | null) {
 					view.connection.message ?? "The message was not sent. Try again.",
 				);
 			lost = null;
+			offerNotifications();
 			if (!sessionId && view.agentSessionId) {
 				set({ sessionId: view.agentSessionId });
 				open.set(view.agentSessionId, handle);

@@ -162,6 +162,8 @@ def sign_in():
     """A new install: the browser signs in and hands back to the app."""
     server("reset")
     adb("shell", "pm", "clear", PACKAGE)
+    # The system's own question would cover the app after the first message.
+    adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
     launch("Continue with GitHub")
     shot("signed-out")
     tap("Continue with GitHub")
@@ -697,6 +699,20 @@ def settings():
     shot("sign-in")
 
 
+def notifications():
+    """The phone registers by itself, and a switch reaches the server."""
+    if not PACKAGE:
+        return  # Expo Go has no push on Android.
+    until(lambda: server()["phone"], "the phone registered")
+    assert server()["phone"]["finished"] is True, server()["phone"]
+    tap("Settings")
+    see("A thread needs you")
+    shot("notifications")
+    tap("A thread finishes", last=True)
+    until(lambda: server()["phone"]["finished"] is False, "the switch reached the server")
+    assert server()["phone"]["needsYou"] is True, server()["phone"]
+
+
 def delete_account():
     tap("Settings")
     tap("Delete account")
@@ -713,7 +729,7 @@ def delete_account():
     assert server()["deletions"] == 2, server()["deletions"]
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, notifications, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]

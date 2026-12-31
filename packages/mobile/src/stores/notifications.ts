@@ -1,0 +1,172 @@
+import Constants from "expo-constants";
+import * as Notifications from "expo-notifications";
+import { router } from "expo-router";
+import { useEffect } from "react";
+import { AppState, Linking, Platform } from "react-native";
+import { create } from "zustand";
+import {
+	type NotificationThread,
+	notificationThread,
+	PHONE_NOTIFICATION_CHANNEL,
+	PHONE_NOTIFICATIONS_PATH,
+	type PhoneNotificationSettings,
+	type PhoneRegistration,
+} from "#/domain/phone-notifications";
+import { putJson } from "@/lib/api";
+import { PUSH_TOKEN } from "@/lib/config";
+import { readStored, writeStored } from "@/lib/storage";
+import { refresh, useApp } from "./app";
+import { openChat, useHere } from "./here";
+
+const SETTINGS_KEY = "notifications";
+const DEFAULTS: PhoneNotificationSettings = { needsYou: true, finished: true };
+
+/** The Expo project whose push service reaches this build; none, no notifications. */
+const projectId: unknown = Constants.expoConfig?.extra?.eas?.projectId;
+export const NOTIFICATIONS_OFFERED =
+	PUSH_TOKEN !== null || typeof projectId === "string";
+
+type State = PhoneNotificationSettings & {
+	/** The system lets the app notify; null until it is asked. */
+	readonly allowed: boolean | null;
+};
+
+export const useNotifications = create<State>(() => ({
+	...DEFAULTS,
+	...readStored<PhoneNotificationSettings>(SETTINGS_KEY),
+	allowed: null,
+}));
+
+const threadOf = (
+	notification: Notifications.Notification,
+): NotificationThread | null =>
+	notificationThread.safeParse(notification.request.content.data).data ?? null;
+
+async function pushToken() {
+	if (PUSH_TOKEN) return PUSH_TOKEN;
+	return (
+		await Notifications.getExpoPushTokenAsync({ projectId: String(projectId) })
+	).data;
+}
+
+/** Tells the server where to reach this phone. Tried again at each start. */
+async function register() {
+	if (!useNotifications.getState().allowed || !useApp.getState().signedIn)
+		return;
+	const token = await pushToken();
+	const { needsYou, finished } = useNotifications.getState();
+	await putJson(PHONE_NOTIFICATIONS_PATH, {
+		token,
+		needsYou,
+		finished,
+	} satisfies PhoneRegistration);
+}
+
+const quietly = (work: Promise<unknown>) => void work.catch(() => undefined);
+
+async function readPermission() {
+	const { status } = await Notifications.getPermissionsAsync();
+	useNotifications.setState({
+		allowed: status === "undetermined" ? null : status === "granted",
+	});
+}
+
+/** Asks once, when there is something to be told about: after a message is sent. */
+export function offerNotifications() {
+	if (!NOTIFICATIONS_OFFERED || useNotifications.getState().allowed !== null)
+		return;
+	quietly(
+		Notifications.requestPermissionsAsync().then(readPermission).then(register),
+	);
+}
+
+/** Throws, with the switch back, when the server was not told. */
+export async function setNotifications(
+	change: Partial<PhoneNotificationSettings>,
+) {
+	const { needsYou, finished } = useNotifications.getState();
+	const before = { needsYou, finished };
+	const next = { ...before, ...change };
+	useNotifications.setState(next);
+	try {
+		await register();
+		writeStored(SETTINGS_KEY, next);
+	} catch (error) {
+		useNotifications.setState(before);
+		throw error;
+	}
+}
+
+/** The system asks once; after a no, its own settings have the switch. */
+export async function allowNotifications() {
+	const { canAskAgain } = await Notifications.requestPermissionsAsync();
+	await readPermission();
+	if (useNotifications.getState().allowed) await register();
+	else if (!canAskAgain) await Linking.openSettings();
+}
+
+/** A thread being read needs no notification about it. */
+const onScreen = (thread: NotificationThread | null) =>
+	AppState.currentState === "active" &&
+	thread?.sessionId === useHere.getState().chatId;
+
+function openFrom(response: Notifications.NotificationResponse | null) {
+	const thread = response && threadOf(response.notification);
+	if (!thread) return;
+	Notifications.clearLastNotificationResponse();
+	if (router.canDismiss()) router.dismissAll();
+	openChat({ id: thread.sessionId, projectId: thread.projectId });
+	void refresh();
+}
+
+/** A thread that is open takes its notifications with it. */
+async function clearNotificationsOf(chatId: string) {
+	for (const shown of await Notifications.getPresentedNotificationsAsync())
+		if (threadOf(shown)?.sessionId === chatId)
+			await Notifications.dismissNotificationAsync(shown.request.identifier);
+}
+
+export function useThreadNotifications(signedIn: boolean) {
+	useEffect(() => {
+		if (!NOTIFICATIONS_OFFERED || !signedIn) return;
+		Notifications.setNotificationHandler({
+			handleNotification: async (notification) => {
+				const show = !onScreen(threadOf(notification));
+				return {
+					shouldShowBanner: show,
+					shouldShowList: show,
+					shouldPlaySound: show,
+					shouldSetBadge: false,
+				};
+			},
+		});
+		const arrive = () => {
+			quietly(readPermission().then(register));
+			const { chatId } = useHere.getState();
+			if (chatId) quietly(clearNotificationsOf(chatId));
+		};
+		if (Platform.OS === "android")
+			quietly(
+				Notifications.setNotificationChannelAsync(PHONE_NOTIFICATION_CHANNEL, {
+					name: "Threads",
+					importance: Notifications.AndroidImportance.HIGH,
+				}),
+			);
+		arrive();
+		openFrom(Notifications.getLastNotificationResponse());
+		const listeners = [
+			Notifications.addNotificationResponseReceivedListener(openFrom),
+			AppState.addEventListener("change", (state) => {
+				if (state === "active") arrive();
+			}),
+		];
+		const opened = useHere.subscribe(({ chatId }, before) => {
+			if (chatId && chatId !== before.chatId)
+				quietly(clearNotificationsOf(chatId));
+		});
+		return () => {
+			opened();
+			for (const listener of listeners) listener.remove();
+		};
+	}, [signedIn]);
+}

@@ -83,6 +83,8 @@ final class Journeys: XCTestCase {
 		let field = id("composer-input")
 		XCTAssertTrue(field.waitForExistence(timeout: 10))
 		field.tap()
+		// A tap while the sidebar still slides away goes to the sidebar.
+		if !app.keyboards.firstMatch.waitForExistence(timeout: 3) { field.tap() }
 		field.typeText(text)
 	}
 
@@ -108,6 +110,29 @@ final class Journeys: XCTestCase {
 		usleep(800_000)
 		XCTAssertLessThan(reply.frame.maxY, id("composer-input").frame.minY, "the reply is under the composer")
 		XCTAssertEqual(try chat("Fix flaky checkout test")?["turnStatus"] as? String, "completed")
+	}
+
+	/// The system asks after the first message; then a switch reaches the server.
+	func test2bNotifications() throws {
+		arrive()
+		element("Fix flaky checkout test").tap()
+		compose("run it again")
+		id("send-button").tap()
+		let allow = springboard.buttons["Allow"]
+		if allow.waitForExistence(timeout: 6) { allow.tap() }
+		let end = Date().addingTimeInterval(10)
+		while Date() < end, !(try read("state")["phone"] is [String: Any]) { usleep(200_000) }
+		XCTAssertNotNil(try read("state")["phone"] as? [String: Any], "the phone did not register")
+		id("open-sidebar").tap()
+		XCTAssertTrue(id("open-settings").waitForExistence(timeout: 10))
+		usleep(700_000)
+		id("open-settings").tap()
+		see("A thread needs you")
+		id("notify-finished").tap()
+		usleep(1_500_000)
+		let phone = try read("state")["phone"] as? [String: Any]
+		XCTAssertEqual(phone?["finished"] as? Bool, false)
+		XCTAssertEqual(phone?["needsYou"] as? Bool, true)
 	}
 
 	func test3AnswerFromTheList() throws {
