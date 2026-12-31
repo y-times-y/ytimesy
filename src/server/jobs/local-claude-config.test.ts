@@ -179,7 +179,7 @@ describe("claudeVersionNoteOnce", () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yt-claude-note-"));
 		try {
 			const env = { YTIMESY_STATE_DIR: dir };
-			expect(claudeVersionNoteOnce(env, "2.1.321 (Claude Code)")).toBeNull();
+			expect(claudeVersionNoteOnce(env, "2.1.354 (Claude Code)")).toBeNull();
 			const first = claudeVersionNoteOnce(env, "2.1.100 (Claude Code)");
 			expect(first).toContain("2.1.100");
 			expect(claudeVersionNoteOnce(env, "2.1.100 (Claude Code)")).toBeNull();

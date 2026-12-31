@@ -34,6 +34,7 @@ import {
 	claudeCodeProjectDirectory,
 	claudeCodePrompt,
 	isClaudeCodeSessionId,
+	withReportedWindow,
 } from "#/domain/claude-code-stream";
 import {
 	CLAUDE_CODE_FEED_PATH,
@@ -54,7 +55,10 @@ import {
 	isDirectTranscriptPath,
 	MAX_DIRECT_TRANSCRIPT_BYTES,
 } from "#/domain/direct-transcript";
-import { CLAUDE_AGENT_SDK_MODULE } from "#/domain/guest-cli-pin";
+import {
+	CLAUDE_AGENT_SDK_MODULE,
+	claudeAgentSdkOnBox,
+} from "#/domain/guest-cli-pin";
 import type { LeanToolShape } from "#/domain/harness-model-profile";
 import {
 	HTML_PREVIEW_TOOL,
@@ -1003,6 +1007,7 @@ class ClaudeLineReader {
 	contextTokens: number | null = null;
 	/** Claude Code's own count and breakdown, which stands over the one above. */
 	context: ClaudeContext | null = null;
+	private countedModel: string | undefined;
 	private readonly words: ClaudeStreamedWords;
 	constructor(
 		private readonly input: ClaudeCodeStepInput,
@@ -1054,11 +1059,20 @@ class ClaudeLineReader {
 			else if (effect.kind === "api-error") {
 				markTurnPhase("claude:api-error-observed");
 				this.apiError = effect.text;
-			} else if (effect.kind === "result") result = effect.result;
-			else if (effect.kind === "context")
+			} else if (effect.kind === "result") {
+				result = effect.result;
+				if (this.context)
+					this.context = withReportedWindow(
+						this.context,
+						this.countedModel,
+						result.contextWindows,
+					);
+			} else if (effect.kind === "context")
 				this.contextTokens = effect.totalTokens;
-			else if (effect.kind === "context-usage") this.context = effect.context;
-			else if (effect.kind === "compacting")
+			else if (effect.kind === "context-usage") {
+				this.context = effect.context;
+				this.countedModel = effect.model;
+			} else if (effect.kind === "compacting")
 				await this.input.onEvent({
 					type: "context",
 					compacting: effect.active,
@@ -1299,6 +1313,7 @@ async function launchRun(
 				signal: input.signal,
 				redact: input.redact,
 				sleep: input.sleep,
+				...(input.remote ? { boxHome: home } : {}),
 			}),
 		),
 		input.reader
@@ -1436,7 +1451,7 @@ async function launchRun(
 	const argv = [
 		"/usr/local/bin/node",
 		`${inputs}/runner.mjs`,
-		CLAUDE_AGENT_SDK_MODULE,
+		input.remote ? claudeAgentSdkOnBox(home).module : CLAUDE_AGENT_SDK_MODULE,
 		inputs,
 		input.cwd,
 	];

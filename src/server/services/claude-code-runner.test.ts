@@ -27,7 +27,10 @@ import {
 	type ClaudeFeedState,
 } from "#/domain/claude-feed";
 import type { DirectTranscriptStore } from "#/domain/direct-transcript";
-import { CLAUDE_AGENT_SDK_MODULE } from "#/domain/guest-cli-pin";
+import {
+	CLAUDE_AGENT_SDK_MODULE,
+	claudeAgentSdkOnBox,
+} from "#/domain/guest-cli-pin";
 import {
 	CLAUDE_CODE_POLL_SCRIPT,
 	type ClaudeCodeFeed,
@@ -153,7 +156,7 @@ class FakeVm {
 			);
 		}
 		if (
-			command.includes(CLAUDE_AGENT_SDK_MODULE) &&
+			command.includes("claude-agent-sdk/sdk.mjs") &&
 			command.includes("--version")
 		) {
 			this.installs.push(command);
@@ -987,6 +990,50 @@ describe("Claude Code runner", () => {
 		]);
 	});
 
+	it("shows the model's own window, not the size Claude Code compacts at", async () => {
+		const reading = async (
+			answer: object,
+			modelUsage: Record<string, { contextWindow: number }>,
+		) => {
+			const vm = new FakeVm();
+			vm.emit(
+				init,
+				{
+					type: "control_response",
+					response: { response: { totalTokens: 21000, ...answer } },
+				},
+				{ ...success, modelUsage },
+			);
+			vm.status = "0";
+			const step = input(vm);
+			await runClaudeCodeStep(step);
+			const event = step.events.find((one) => one.type === "context");
+			return event?.type === "context" ? event.context : null;
+		};
+		const capped = {
+			model: "claude-opus-5-6",
+			maxTokens: 400_000,
+			autoCompactThreshold: 367_000,
+			isAutoCompactEnabled: true,
+			autocompactSource: "experiment",
+		};
+		expect(
+			await reading(capped, {
+				"claude-opus-5-6": { contextWindow: 1_000_000 },
+			}),
+		).toMatchObject({
+			modelContextWindow: 1_000_000,
+			compactAtTokens: 367_000,
+		});
+		// The run's result knows best (here: a model ytimesy has no size for).
+		expect(
+			await reading(
+				{ ...capped, model: "claude-next-9" },
+				{ "claude-next-9": { contextWindow: 2_000_000 } },
+			),
+		).toMatchObject({ modelContextWindow: 2_000_000 });
+	});
+
 	it("answers a /compact, which Claude Code ends without words", async () => {
 		const vm = new FakeVm();
 		vm.emit(init, { ...success, result: "", num_turns: 0 });
@@ -1107,6 +1154,12 @@ describe("Claude Code runner", () => {
 		expect(system).toContain("mcp__ytimesy__run_code");
 		expect(system).toContain("mcp__ytimesy__update_plan");
 		expect(system).not.toContain("on this chat's own cloud machine");
+		// The box's service user cannot write /opt: its SDK is under its home.
+		const { module } = claudeAgentSdkOnBox(HOME);
+		expect(vm.installs[0]).toContain(module);
+		expect(vm.installs[0]).not.toContain(CLAUDE_AGENT_SDK_MODULE);
+		expect(vm.launched.join("\n")).toContain(module);
+		expect(vm.launched.join("\n")).not.toContain(CLAUDE_AGENT_SDK_MODULE);
 	});
 
 	it("on a runner box saves the session while the run goes, once a minute", async () => {

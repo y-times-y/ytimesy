@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { CLAUDE_CODE_MODEL_MINIMUMS } from "./cli-model-requirements";
+import { CLAUDE_CODE_MODELS } from "./claude-code-route";
+import {
+	CLAUDE_CODE_MODEL_KNOWN_SINCE,
+	CLAUDE_CODE_MODEL_MINIMUMS,
+} from "./cli-model-requirements";
 import { compareVersions } from "./cli-tools";
 import {
 	PINNED_CLAUDE_AGENT_SDK_VERSION,
@@ -38,6 +42,20 @@ describe("the client versions ytimesy identifies as", () => {
 			expect(
 				compareVersions(PINNED_CLAUDE_CODE_VERSION, minimum),
 				`${model} needs Claude Code ${minimum}; the pinned Agent SDK bundles ${PINNED_CLAUDE_CODE_VERSION}`,
+			).toBeGreaterThanOrEqual(0);
+		}
+	});
+
+	it("runs a Claude Code that knows every model it lists: an older build gives a new model 200K instead of 1M (Opus 5.6, 2026-12-31)", () => {
+		for (const model of CLAUDE_CODE_MODELS) {
+			const since = CLAUDE_CODE_MODEL_KNOWN_SINCE[model.id];
+			expect(
+				since,
+				`${model.label}: write the first Claude Code build that knows it`,
+			).toMatch(/^\d+\.\d+\.\d+$/);
+			expect(
+				compareVersions(PINNED_CLAUDE_CODE_VERSION, since ?? "") ?? -1,
+				`${model.label} needs Claude Code ${since}; the pinned Agent SDK bundles ${PINNED_CLAUDE_CODE_VERSION}`,
 			).toBeGreaterThanOrEqual(0);
 		}
 	});

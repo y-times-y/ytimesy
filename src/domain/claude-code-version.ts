@@ -1,3 +1,5 @@
+import { CLAUDE_CODE_KNOWS_ALL_SINCE } from "./cli-model-requirements";
+import { compareVersions } from "./cli-tools";
 import { PINNED_CLAUDE_AGENT_SDK_VERSION } from "./guest-cli-pin";
 
 /**
@@ -13,7 +15,6 @@ export const CLAUDE_CODE_PINNED_VERSION = `2.1.${PINNED_CLAUDE_AGENT_SDK_VERSION
 
 const TESTED_MAJOR = 2;
 const TESTED_MINOR = 1;
-const TESTED_PATCH = Number(CLAUDE_CODE_PINNED_VERSION.split(".")[2]);
 
 /** `2.1.321 (Claude Code)` or `claude 2.2.0` as [major, minor, patch]; null for anything else. */
 export function parseClaudeCodeVersion(
@@ -24,9 +25,10 @@ export function parseClaudeCodeVersion(
 }
 
 /**
- * One plain line when the installed CLI is older than the tested one or on a
- * later minor line; null when it is the tested line (newer patches included)
- * or when the version is not known. Never a reason to stop a turn.
+ * One plain line when the installed CLI does not know every Claude model here
+ * (it gives the newest ones a 200K window) or is on a later minor line than
+ * tested; null otherwise, or when the version is not known. Not said for being
+ * a few patches behind the cloud's. Never a reason to stop a turn.
  */
 export function claudeCodeVersionNote(
 	installed: string | null | undefined,
@@ -35,12 +37,8 @@ export function claudeCodeVersionNote(
 	if (!version) return null;
 	const [major, minor, patch] = version;
 	const shown = `${major}.${minor}.${patch}`;
-	if (
-		major < TESTED_MAJOR ||
-		(major === TESTED_MAJOR && minor < TESTED_MINOR) ||
-		(major === TESTED_MAJOR && minor === TESTED_MINOR && patch < TESTED_PATCH)
-	)
-		return `Claude Code ${shown} is older than ${CLAUDE_CODE_PINNED_VERSION}, the version ytimesy is tested with. Update it for the best results.`;
+	if ((compareVersions(shown, CLAUDE_CODE_KNOWS_ALL_SINCE) ?? 0) < 0)
+		return `Claude Code ${shown} is older than ${CLAUDE_CODE_KNOWS_ALL_SINCE}, the first that knows the newest Claude models. Update it to use their full context.`;
 	if (major > TESTED_MAJOR || minor > TESTED_MINOR)
 		return `Claude Code ${shown} is newer than ytimesy has tested (${CLAUDE_CODE_PINNED_VERSION}). It should work; tell us if it does not.`;
 	return null;
