@@ -10,6 +10,7 @@ import {
 } from "#/domain/machine-size";
 import { publicFailureMessage } from "#/domain/project-workspace";
 import { guestMutationBlockedReason } from "#/domain/workspace";
+import { withDiskReserve } from "#/domain/workspace-disk";
 import {
 	clearWakeFailures,
 	recordWakeFailure,
@@ -252,7 +253,7 @@ export function createFreestyleWorkspaceMachines(
 					Math.ceil(timeoutMs / 1000),
 					() =>
 						freestyle.vms.ref(workspaceId).exec({
-							command,
+							command: withDiskReserve(command),
 							timeoutMs,
 						}),
 				);

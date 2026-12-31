@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { newTypeErrors, typeErrors } from "../scripts/type-ratchet";
+import { newTypeErrors, planFor, typeErrors } from "../scripts/type-ratchet";
 
 const read = (output: string) => typeErrors(output, "tsconfig.json");
 
@@ -28,4 +28,10 @@ test("a project that cannot be read is an error too", () => {
 	expect(read("error TS5083: Cannot read file 'tsconfig.json'.")).toHaveLength(
 		1,
 	);
+});
+
+test("does not start on a machine whose memory it would fill, and takes turns on a small one", () => {
+	expect(planFor(3_915)).toBe("refuse");
+	expect(planFor(8_011)).toBe("in-turn");
+	expect(planFor(16_000)).toBe("at-once");
 });

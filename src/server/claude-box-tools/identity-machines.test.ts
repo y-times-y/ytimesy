@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceId } from "#/domain/ids";
 import { VM_REDACTION_FAILED } from "#/domain/vm-secret-redaction";
+import { withDiskReserve } from "#/domain/workspace-disk";
 import {
 	BoxMachineRefused,
 	BoxRedactedWrite,
@@ -81,7 +82,7 @@ describe("the runner box's identity machines", () => {
 			stderr: "",
 		});
 		expect(exec).toHaveBeenCalledWith({
-			command: "make test",
+			command: withDiskReserve("make test"),
 			timeoutMs: GUEST_EXEC_MAX_MS,
 		});
 		expect(ran).toHaveBeenCalledOnce();

@@ -3,11 +3,15 @@ import { BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS } from "#/domain/background-comm
 import { HEAVY_SLOTS_DIRECTORY, isHeavyJob } from "#/domain/heavy-jobs";
 import { posixShellCommand } from "#/domain/posix-command";
 import { SOURCE_AGENT_SECRETS } from "#/domain/project-secret";
+import { FREE_MB_WORTH_A_WARNING } from "#/domain/workspace-disk";
 import type { AgentToolWorkspace } from "./agent-tool-workspace";
 import { CommandStopUnconfirmed } from "./finished-turn-stop";
 
 /** A heavy command waits for a slot this long at most (or half its own time), then runs anyway. */
 const HEAVY_WAIT_MAX_SECONDS = 300;
+
+const OUT_OF_MEMORY_NOTE =
+	"[This machine ran out of memory while the command ran, and a process was killed. Run less at once or give the tool a lower memory limit. Do not add a swap file: it can fill the disk. A project's settings offer larger machine sizes for new chats.]";
 
 /**
  * A command inherits its launcher's memory protection (a workspace VM's exec
@@ -15,7 +19,7 @@ const HEAVY_WAIT_MAX_SECONDS = 300;
  * while the kernel killed that service, Docker and the user's own servers.
  * Measured on a 4 vCPU / 8 GiB VM, 2026-12-25: raised, only the build dies.
  */
-const RUN = `import base64, fcntl, json, os, pathlib, signal, subprocess, sys, time
+const RUN = `import base64, fcntl, json, os, pathlib, re, signal, subprocess, sys, time
 def started(pid):
     # A process's start time, to fence a recorded pid: /proc on Linux, ps elsewhere (macOS).
     if os.path.isdir('/proc/self'):
@@ -54,10 +58,24 @@ def expendable():
         with open('/proc/self/oom_score_adj','r+') as score:
             if int(score.read())<500: score.seek(0); score.write('500')
     except (OSError,ValueError): pass
+def memory_kills():
+    # This container's own count where there is one (a shared host counts everyone's), else the machine's.
+    for counters in ('/sys/fs/cgroup/memory.events','/proc/vmstat'):
+        try: return int(re.search(r'^oom_kill (\\d+)$',pathlib.Path(counters).read_text(),re.M)[1])
+        except (OSError,TypeError): pass
+    return 0
+def free_megabytes(path):
+    disk=os.statvfs(path); return disk.f_bavail*disk.f_frsize//1048576
+def explain_failure(kills_before):
+    if memory_kills()>kills_before: print(${JSON.stringify(OUT_OF_MEMORY_NOTE)},file=sys.stderr,flush=True)
+    try: free=min(free_megabytes(path) for path in (sys.argv[3],root))
+    except OSError: return
+    if free<${FREE_MB_WORTH_A_WARNING}: print('[This machine has only '+str(free)+' MB of disk left. Delete large files you made, such as swap files, archives and build output, before anything else.]',file=sys.stderr,flush=True)
 environment=os.environ.copy()
 environment.pop('FORCE_COLOR',None)
 environment['NO_COLOR']='1'
 environment['TERM']='dumb'
+kills_before=memory_kills()
 process=subprocess.Popen(['bash','-lc',base64.b64decode(sys.argv[4]).decode('utf-8')],cwd=sys.argv[3],env=environment,start_new_session=True,preexec_fn=expendable)
 tick=started(process.pid)
 temporary=record.with_suffix('.tmp')
@@ -79,6 +97,7 @@ finally:
     try: os.killpg(process.pid,signal.SIGKILL)
     except ProcessLookupError: pass
     record.unlink(missing_ok=True)
+if result: explain_failure(kills_before)
 sys.exit(result if result>=0 else 128-result)`;
 
 /**

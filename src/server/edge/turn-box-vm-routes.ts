@@ -18,6 +18,11 @@ import {
 	vmPlanResponse,
 } from "../../domain/turn-box-vm-protocol";
 import { CERTAIN_START_REFUSAL } from "../../domain/turn-interruption";
+import {
+	DISK_FULL_MESSAGE,
+	DISK_FULL_REFUSAL,
+	isWorkspaceDiskFull,
+} from "../../domain/workspace-disk";
 import type { ApiTurn } from "../adapters/api-turns";
 import {
 	certainStartRefusal,
@@ -368,6 +373,13 @@ async function ensureWatched(
 		if (freestyleRunningCapRefusal(error) || freestyleStorageRefusal(error)) {
 			const handed = await handOff("freestyle-refused");
 			if (handed) return handed;
+		}
+		if (isWorkspaceDiskFull(error)) {
+			deps.log?.("Turn box vm has no disk space left.", { turnId: turn.id });
+			return refuse("unavailable", 503, {
+				reason: DISK_FULL_REFUSAL,
+				message: DISK_FULL_MESSAGE,
+			});
 		}
 		// Waiting does not change it: the box stops after a few tries.
 		if (certainStartRefusal(error)) {

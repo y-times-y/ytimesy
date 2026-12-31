@@ -6,6 +6,7 @@ import { checkExecutionGroups } from "#/domain/check-execution-groups";
 import { sourceEvidenceContentsMatch } from "#/domain/project-source-evidence";
 import { hubTopic } from "#/domain/user-hub";
 import { VM_SECRETS_PYTHON } from "#/domain/vm-secret-redaction";
+import { saysDiskFull, WorkspaceDiskFull } from "#/domain/workspace-disk";
 import { noteUserHub } from "../adapters/user-hub-notes";
 import {
 	type AgentOutput,
@@ -362,7 +363,7 @@ export function apiAgentCommandTools(
 				: undefined;
 		if (missing)
 			throw new Error(
-				`This machine cannot run commands: ${missing} is not installed on it. Your work is saved; the machine needs it installed.`,
+				`This machine cannot run commands: ${missing} is not installed on it. The machine needs it installed.`,
 			);
 		if (result.exitCode) {
 			// Launch and first look are one call: when only the look failed (a
@@ -373,6 +374,8 @@ export function apiAgentCommandTools(
 					.exec(vm, `test -f ${quote(path.output)}`, 15000)
 					.then((check) => check.exitCode === 0)
 					.catch(() => false));
+			if (!started && saysDiskFull(result.stderr))
+				throw new WorkspaceDiskFull();
 			if (!started)
 				throw new Error(
 					"Could not start or observe command. Inspect owned command state before retrying uncertain execution.",

@@ -3,10 +3,9 @@ import { SessionItemId } from "#/domain/ids";
 import { MAX_WORKFLOW_MODEL_STEPS } from "#/domain/model-workflow";
 import {
 	ABANDONED_TURN_MESSAGE,
-	isCertainStartRefusal,
+	certainRefusalMessage,
 	isEdgeOutage,
 	isTransientInfrastructureFailure,
-	MACHINE_CANNOT_START_MESSAGE,
 	shouldRetryStep,
 	stepRetryDelayMs,
 } from "#/domain/turn-interruption";
@@ -141,7 +140,8 @@ export async function runBoxTurn(
 				isEdgeOutage(error);
 			const now = Date.now();
 			if (++failures === 1 || !firstFailureAt) firstFailureAt = now;
-			certainRefusals = isCertainStartRefusal(error) ? certainRefusals + 1 : 0;
+			const refusal = certainRefusalMessage(error);
+			certainRefusals = refusal ? certainRefusals + 1 : 0;
 			if (
 				!shouldRetryStep({
 					transient,
@@ -158,9 +158,7 @@ export async function runBoxTurn(
 				await abandon(
 					turn.id,
 					leaseId,
-					certainRefusals
-						? MACHINE_CANNOT_START_MESSAGE
-						: ABANDONED_TURN_MESSAGE,
+					refusal ?? ABANDONED_TURN_MESSAGE,
 				).catch(() => false);
 				throw error;
 			}

@@ -2,9 +2,11 @@ import { WorkspaceId } from "#/domain/ids";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
 import {
 	unwrapVmRedaction,
+	VM_COMMAND_NOT_RUN,
 	VM_REDACTION_FAILED,
 	vmRedactedCommand,
 } from "#/domain/vm-secret-redaction";
+import { withDiskReserve } from "#/domain/workspace-disk";
 import type {
 	CommandOutput,
 	WorkspaceMachines,
@@ -112,9 +114,9 @@ export function identityWorkspaceMachines(input: {
 		const startedAt = Date.now();
 		try {
 			result = await input.exec({
-				command: redaction
-					? vmRedactedCommand(command, redaction.envPath)
-					: command,
+				command: withDiskReserve(
+					redaction ? vmRedactedCommand(command, redaction.envPath) : command,
+				),
 				timeoutMs: Math.min(GUEST_EXEC_MAX_MS, Math.max(1, timeoutMs)),
 				...(stdin === undefined ? {} : { stdin }),
 			});
@@ -144,7 +146,11 @@ export function identityWorkspaceMachines(input: {
 					stdout: "",
 					stderr: `The command was stopped at its time limit (${Math.round(timeoutMs / 1000)} s). Its output is not shown.`,
 				};
-			throw new Error(VM_REDACTION_FAILED);
+			throw new Error(
+				output.stderr.includes(VM_COMMAND_NOT_RUN)
+					? VM_COMMAND_NOT_RUN
+					: VM_REDACTION_FAILED,
+			);
 		}
 		if (redacted.replaced > 0) redaction.onRedacted?.();
 		return { ...output, stderr: redacted.stderr };

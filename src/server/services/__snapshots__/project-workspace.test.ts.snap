@@ -8,9 +8,13 @@ exports[`a Freestyle session > sends the same guest calls as before when cloning
     "HOME="\${HOME:-/home/ubuntu}"
 DEST="$HOME/"'api'
 if [ -e "$DEST/.git" ]; then
-  common=$(git -C "$DEST" rev-parse --path-format=absolute --git-common-dir) &&
+  install_managed_hook() {
+  if [ -x "$1" ] && printf '%s' "$2" | cmp -s - "$1"; then return 0; fi
+  printf '%s' "$2" > "$1.$$" && chmod +x "$1.$$" && mv -f "$1.$$" "$1" || { rm -f "$1.$$"; return 1; }
+}
+common=$(git -C "$DEST" rev-parse --path-format=absolute --git-common-dir) &&
 mkdir -p "$common/ytimesy-hooks" &&
-printf '%s' '#!/bin/sh
+install_managed_hook "$common/ytimesy-hooks/prepare-commit-msg" '#!/bin/sh
 set -eu
 case "$(git var GIT_AUTHOR_IDENT)" in
   '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
@@ -21,8 +25,8 @@ case "$(git var GIT_COMMITTER_IDENT)" in
   *) echo '\\''Managed Git identity required for the committer (the signed-in user or the ytimesy bot). Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
 esac
 git -c trailer.ifexists=addIfDifferent -c trailer.ifmissing=add interpret-trailers --in-place --trailer '\\''Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' -- "$1"
-' > "$common/ytimesy-hooks/prepare-commit-msg" &&
-printf '%s' '#!/bin/sh
+' &&
+install_managed_hook "$common/ytimesy-hooks/pre-push" '#!/bin/sh
 set -eu
 pending='\\'''\\''
 while read -r local_ref local_oid remote_ref remote_oid; do
@@ -56,17 +60,17 @@ for pending_commit in $pending_commits; do
   fi
 done
 done
-' > "$common/ytimesy-hooks/pre-push" &&
-chmod +x "$common/ytimesy-hooks/prepare-commit-msg" "$common/ytimesy-hooks/pre-push" &&
-git -C "$DEST" config --local user.name 'ytimesy-agent[bot]' &&
-git -C "$DEST" config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com' &&
-git -C "$DEST" config --local user.useConfigOnly true &&
-git -C "$DEST" config --local core.hooksPath "$common/ytimesy-hooks" || exit 1
+' &&
+{ [ "$(git -C "$DEST" config --local --get user.name)" = 'ytimesy-agent[bot]' ] || git -C "$DEST" config --local user.name 'ytimesy-agent[bot]'; } &&
+{ [ "$(git -C "$DEST" config --local --get user.email)" = '328807657+ytimesy-agent[bot]@users.noreply.github.com' ] || git -C "$DEST" config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com'; } &&
+{ [ "$(git -C "$DEST" config --local --get user.useConfigOnly)" = true ] || git -C "$DEST" config --local user.useConfigOnly true; } &&
+{ [ "$(git -C "$DEST" config --local --get core.hooksPath)" = "$common/ytimesy-hooks" ] || git -C "$DEST" config --local core.hooksPath "$common/ytimesy-hooks"; } || exit 1
   echo present
   echo "$DEST"
   printf 'branch:%s\\n' "$(git -C "$DEST" branch --show-current 2>/dev/null)"
   printf 'cwd:%s\\n' "$(cat '/tmp/ytimesy-project-cwd' 2>/dev/null)"
-fi",
+fi
+( [ ! -e /var/tmp/ytimesy-disk-reserve ] && [ $(( $(stat -f -c '%a*%S' "$(dirname /var/tmp/ytimesy-disk-reserve)") / 1048576 )) -ge 1024 ] && fallocate -l 256M /var/tmp/ytimesy-disk-reserve ) >/dev/null 2>&1 </dev/null || :",
     15000,
   ],
   [
@@ -92,9 +96,13 @@ fi",
   [
     "exec",
     "vm",
-    "common=$(git -C '/home/ubuntu/api' rev-parse --path-format=absolute --git-common-dir) &&
+    "install_managed_hook() {
+  if [ -x "$1" ] && printf '%s' "$2" | cmp -s - "$1"; then return 0; fi
+  printf '%s' "$2" > "$1.$$" && chmod +x "$1.$$" && mv -f "$1.$$" "$1" || { rm -f "$1.$$"; return 1; }
+}
+common=$(git -C '/home/ubuntu/api' rev-parse --path-format=absolute --git-common-dir) &&
 mkdir -p "$common/ytimesy-hooks" &&
-printf '%s' '#!/bin/sh
+install_managed_hook "$common/ytimesy-hooks/prepare-commit-msg" '#!/bin/sh
 set -eu
 case "$(git var GIT_AUTHOR_IDENT)" in
   '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
@@ -105,8 +113,8 @@ case "$(git var GIT_COMMITTER_IDENT)" in
   *) echo '\\''Managed Git identity required for the committer (the signed-in user or the ytimesy bot). Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
 esac
 git -c trailer.ifexists=addIfDifferent -c trailer.ifmissing=add interpret-trailers --in-place --trailer '\\''Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' -- "$1"
-' > "$common/ytimesy-hooks/prepare-commit-msg" &&
-printf '%s' '#!/bin/sh
+' &&
+install_managed_hook "$common/ytimesy-hooks/pre-push" '#!/bin/sh
 set -eu
 pending='\\'''\\''
 while read -r local_ref local_oid remote_ref remote_oid; do
@@ -140,12 +148,11 @@ for pending_commit in $pending_commits; do
   fi
 done
 done
-' > "$common/ytimesy-hooks/pre-push" &&
-chmod +x "$common/ytimesy-hooks/prepare-commit-msg" "$common/ytimesy-hooks/pre-push" &&
-git -C '/home/ubuntu/api' config --local user.name 'ytimesy-agent[bot]' &&
-git -C '/home/ubuntu/api' config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com' &&
-git -C '/home/ubuntu/api' config --local user.useConfigOnly true &&
-git -C '/home/ubuntu/api' config --local core.hooksPath "$common/ytimesy-hooks"",
+' &&
+{ [ "$(git -C '/home/ubuntu/api' config --local --get user.name)" = 'ytimesy-agent[bot]' ] || git -C '/home/ubuntu/api' config --local user.name 'ytimesy-agent[bot]'; } &&
+{ [ "$(git -C '/home/ubuntu/api' config --local --get user.email)" = '328807657+ytimesy-agent[bot]@users.noreply.github.com' ] || git -C '/home/ubuntu/api' config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com'; } &&
+{ [ "$(git -C '/home/ubuntu/api' config --local --get user.useConfigOnly)" = true ] || git -C '/home/ubuntu/api' config --local user.useConfigOnly true; } &&
+{ [ "$(git -C '/home/ubuntu/api' config --local --get core.hooksPath)" = "$common/ytimesy-hooks" ] || git -C '/home/ubuntu/api' config --local core.hooksPath "$common/ytimesy-hooks"; }",
     15000,
   ],
   [
@@ -161,9 +168,13 @@ git -C '/home/ubuntu/api' config --local core.hooksPath "$common/ytimesy-hooks""
     "HOME="\${HOME:-/home/ubuntu}"
 DEST="$HOME/"'app'
 if [ -e "$DEST/.git" ]; then
-  common=$(git -C "$DEST" rev-parse --path-format=absolute --git-common-dir) &&
+  install_managed_hook() {
+  if [ -x "$1" ] && printf '%s' "$2" | cmp -s - "$1"; then return 0; fi
+  printf '%s' "$2" > "$1.$$" && chmod +x "$1.$$" && mv -f "$1.$$" "$1" || { rm -f "$1.$$"; return 1; }
+}
+common=$(git -C "$DEST" rev-parse --path-format=absolute --git-common-dir) &&
 mkdir -p "$common/ytimesy-hooks" &&
-printf '%s' '#!/bin/sh
+install_managed_hook "$common/ytimesy-hooks/prepare-commit-msg" '#!/bin/sh
 set -eu
 case "$(git var GIT_AUTHOR_IDENT)" in
   '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
@@ -174,8 +185,8 @@ case "$(git var GIT_COMMITTER_IDENT)" in
   *) echo '\\''Managed Git identity required for the committer (the signed-in user or the ytimesy bot). Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
 esac
 git -c trailer.ifexists=addIfDifferent -c trailer.ifmissing=add interpret-trailers --in-place --trailer '\\''Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' -- "$1"
-' > "$common/ytimesy-hooks/prepare-commit-msg" &&
-printf '%s' '#!/bin/sh
+' &&
+install_managed_hook "$common/ytimesy-hooks/pre-push" '#!/bin/sh
 set -eu
 pending='\\'''\\''
 while read -r local_ref local_oid remote_ref remote_oid; do
@@ -209,17 +220,17 @@ for pending_commit in $pending_commits; do
   fi
 done
 done
-' > "$common/ytimesy-hooks/pre-push" &&
-chmod +x "$common/ytimesy-hooks/prepare-commit-msg" "$common/ytimesy-hooks/pre-push" &&
-git -C "$DEST" config --local user.name 'ytimesy-agent[bot]' &&
-git -C "$DEST" config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com' &&
-git -C "$DEST" config --local user.useConfigOnly true &&
-git -C "$DEST" config --local core.hooksPath "$common/ytimesy-hooks" || exit 1
+' &&
+{ [ "$(git -C "$DEST" config --local --get user.name)" = 'ytimesy-agent[bot]' ] || git -C "$DEST" config --local user.name 'ytimesy-agent[bot]'; } &&
+{ [ "$(git -C "$DEST" config --local --get user.email)" = '328807657+ytimesy-agent[bot]@users.noreply.github.com' ] || git -C "$DEST" config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com'; } &&
+{ [ "$(git -C "$DEST" config --local --get user.useConfigOnly)" = true ] || git -C "$DEST" config --local user.useConfigOnly true; } &&
+{ [ "$(git -C "$DEST" config --local --get core.hooksPath)" = "$common/ytimesy-hooks" ] || git -C "$DEST" config --local core.hooksPath "$common/ytimesy-hooks"; } || exit 1
   echo present
   echo "$DEST"
   printf 'branch:%s\\n' "$(git -C "$DEST" branch --show-current 2>/dev/null)"
   printf 'cwd:%s\\n' "$(cat '/tmp/ytimesy-project-cwd' 2>/dev/null)"
-fi",
+fi
+( [ ! -e /var/tmp/ytimesy-disk-reserve ] && [ $(( $(stat -f -c '%a*%S' "$(dirname /var/tmp/ytimesy-disk-reserve)") / 1048576 )) -ge 1024 ] && fallocate -l 256M /var/tmp/ytimesy-disk-reserve ) >/dev/null 2>&1 </dev/null || :",
     15000,
   ],
   [
@@ -256,9 +267,13 @@ fi",
   [
     "exec",
     "vm",
-    "common=$(git -C '/home/ubuntu/app' rev-parse --path-format=absolute --git-common-dir) &&
+    "install_managed_hook() {
+  if [ -x "$1" ] && printf '%s' "$2" | cmp -s - "$1"; then return 0; fi
+  printf '%s' "$2" > "$1.$$" && chmod +x "$1.$$" && mv -f "$1.$$" "$1" || { rm -f "$1.$$"; return 1; }
+}
+common=$(git -C '/home/ubuntu/app' rev-parse --path-format=absolute --git-common-dir) &&
 mkdir -p "$common/ytimesy-hooks" &&
-printf '%s' '#!/bin/sh
+install_managed_hook "$common/ytimesy-hooks/prepare-commit-msg" '#!/bin/sh
 set -eu
 case "$(git var GIT_AUTHOR_IDENT)" in
   '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
@@ -269,8 +284,8 @@ case "$(git var GIT_COMMITTER_IDENT)" in
   *) echo '\\''Managed Git identity required for the committer (the signed-in user or the ytimesy bot). Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
 esac
 git -c trailer.ifexists=addIfDifferent -c trailer.ifmissing=add interpret-trailers --in-place --trailer '\\''Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' -- "$1"
-' > "$common/ytimesy-hooks/prepare-commit-msg" &&
-printf '%s' '#!/bin/sh
+' &&
+install_managed_hook "$common/ytimesy-hooks/pre-push" '#!/bin/sh
 set -eu
 pending='\\'''\\''
 while read -r local_ref local_oid remote_ref remote_oid; do
@@ -304,12 +319,11 @@ for pending_commit in $pending_commits; do
   fi
 done
 done
-' > "$common/ytimesy-hooks/pre-push" &&
-chmod +x "$common/ytimesy-hooks/prepare-commit-msg" "$common/ytimesy-hooks/pre-push" &&
-git -C '/home/ubuntu/app' config --local user.name 'ytimesy-agent[bot]' &&
-git -C '/home/ubuntu/app' config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com' &&
-git -C '/home/ubuntu/app' config --local user.useConfigOnly true &&
-git -C '/home/ubuntu/app' config --local core.hooksPath "$common/ytimesy-hooks"",
+' &&
+{ [ "$(git -C '/home/ubuntu/app' config --local --get user.name)" = 'ytimesy-agent[bot]' ] || git -C '/home/ubuntu/app' config --local user.name 'ytimesy-agent[bot]'; } &&
+{ [ "$(git -C '/home/ubuntu/app' config --local --get user.email)" = '328807657+ytimesy-agent[bot]@users.noreply.github.com' ] || git -C '/home/ubuntu/app' config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com'; } &&
+{ [ "$(git -C '/home/ubuntu/app' config --local --get user.useConfigOnly)" = true ] || git -C '/home/ubuntu/app' config --local user.useConfigOnly true; } &&
+{ [ "$(git -C '/home/ubuntu/app' config --local --get core.hooksPath)" = "$common/ytimesy-hooks" ] || git -C '/home/ubuntu/app' config --local core.hooksPath "$common/ytimesy-hooks"; }",
     15000,
   ],
   [
@@ -330,9 +344,13 @@ exports[`a Freestyle session > sends the same guest calls as before when reusing
     "HOME="\${HOME:-/home/ubuntu}"
 DEST="$HOME/"'api'
 if [ -e "$DEST/.git" ]; then
-  common=$(git -C "$DEST" rev-parse --path-format=absolute --git-common-dir) &&
+  install_managed_hook() {
+  if [ -x "$1" ] && printf '%s' "$2" | cmp -s - "$1"; then return 0; fi
+  printf '%s' "$2" > "$1.$$" && chmod +x "$1.$$" && mv -f "$1.$$" "$1" || { rm -f "$1.$$"; return 1; }
+}
+common=$(git -C "$DEST" rev-parse --path-format=absolute --git-common-dir) &&
 mkdir -p "$common/ytimesy-hooks" &&
-printf '%s' '#!/bin/sh
+install_managed_hook "$common/ytimesy-hooks/prepare-commit-msg" '#!/bin/sh
 set -eu
 case "$(git var GIT_AUTHOR_IDENT)" in
   '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
@@ -343,8 +361,8 @@ case "$(git var GIT_COMMITTER_IDENT)" in
   *) echo '\\''Managed Git identity required for the committer (the signed-in user or the ytimesy bot). Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
 esac
 git -c trailer.ifexists=addIfDifferent -c trailer.ifmissing=add interpret-trailers --in-place --trailer '\\''Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' -- "$1"
-' > "$common/ytimesy-hooks/prepare-commit-msg" &&
-printf '%s' '#!/bin/sh
+' &&
+install_managed_hook "$common/ytimesy-hooks/pre-push" '#!/bin/sh
 set -eu
 pending='\\'''\\''
 while read -r local_ref local_oid remote_ref remote_oid; do
@@ -378,17 +396,17 @@ for pending_commit in $pending_commits; do
   fi
 done
 done
-' > "$common/ytimesy-hooks/pre-push" &&
-chmod +x "$common/ytimesy-hooks/prepare-commit-msg" "$common/ytimesy-hooks/pre-push" &&
-git -C "$DEST" config --local user.name 'ytimesy-agent[bot]' &&
-git -C "$DEST" config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com' &&
-git -C "$DEST" config --local user.useConfigOnly true &&
-git -C "$DEST" config --local core.hooksPath "$common/ytimesy-hooks" || exit 1
+' &&
+{ [ "$(git -C "$DEST" config --local --get user.name)" = 'ytimesy-agent[bot]' ] || git -C "$DEST" config --local user.name 'ytimesy-agent[bot]'; } &&
+{ [ "$(git -C "$DEST" config --local --get user.email)" = '328807657+ytimesy-agent[bot]@users.noreply.github.com' ] || git -C "$DEST" config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com'; } &&
+{ [ "$(git -C "$DEST" config --local --get user.useConfigOnly)" = true ] || git -C "$DEST" config --local user.useConfigOnly true; } &&
+{ [ "$(git -C "$DEST" config --local --get core.hooksPath)" = "$common/ytimesy-hooks" ] || git -C "$DEST" config --local core.hooksPath "$common/ytimesy-hooks"; } || exit 1
   echo present
   echo "$DEST"
   printf 'branch:%s\\n' "$(git -C "$DEST" branch --show-current 2>/dev/null)"
   printf 'cwd:%s\\n' "$(cat '/tmp/ytimesy-project-cwd' 2>/dev/null)"
-fi",
+fi
+( [ ! -e /var/tmp/ytimesy-disk-reserve ] && [ $(( $(stat -f -c '%a*%S' "$(dirname /var/tmp/ytimesy-disk-reserve)") / 1048576 )) -ge 1024 ] && fallocate -l 256M /var/tmp/ytimesy-disk-reserve ) >/dev/null 2>&1 </dev/null || :",
     15000,
   ],
   [
@@ -411,9 +429,13 @@ fi",
     "HOME="\${HOME:-/home/ubuntu}"
 DEST="$HOME/"'app'
 if [ -e "$DEST/.git" ]; then
-  common=$(git -C "$DEST" rev-parse --path-format=absolute --git-common-dir) &&
+  install_managed_hook() {
+  if [ -x "$1" ] && printf '%s' "$2" | cmp -s - "$1"; then return 0; fi
+  printf '%s' "$2" > "$1.$$" && chmod +x "$1.$$" && mv -f "$1.$$" "$1" || { rm -f "$1.$$"; return 1; }
+}
+common=$(git -C "$DEST" rev-parse --path-format=absolute --git-common-dir) &&
 mkdir -p "$common/ytimesy-hooks" &&
-printf '%s' '#!/bin/sh
+install_managed_hook "$common/ytimesy-hooks/prepare-commit-msg" '#!/bin/sh
 set -eu
 case "$(git var GIT_AUTHOR_IDENT)" in
   '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
@@ -424,8 +446,8 @@ case "$(git var GIT_COMMITTER_IDENT)" in
   *) echo '\\''Managed Git identity required for the committer (the signed-in user or the ytimesy bot). Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
 esac
 git -c trailer.ifexists=addIfDifferent -c trailer.ifmissing=add interpret-trailers --in-place --trailer '\\''Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' -- "$1"
-' > "$common/ytimesy-hooks/prepare-commit-msg" &&
-printf '%s' '#!/bin/sh
+' &&
+install_managed_hook "$common/ytimesy-hooks/pre-push" '#!/bin/sh
 set -eu
 pending='\\'''\\''
 while read -r local_ref local_oid remote_ref remote_oid; do
@@ -459,17 +481,17 @@ for pending_commit in $pending_commits; do
   fi
 done
 done
-' > "$common/ytimesy-hooks/pre-push" &&
-chmod +x "$common/ytimesy-hooks/prepare-commit-msg" "$common/ytimesy-hooks/pre-push" &&
-git -C "$DEST" config --local user.name 'ytimesy-agent[bot]' &&
-git -C "$DEST" config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com' &&
-git -C "$DEST" config --local user.useConfigOnly true &&
-git -C "$DEST" config --local core.hooksPath "$common/ytimesy-hooks" || exit 1
+' &&
+{ [ "$(git -C "$DEST" config --local --get user.name)" = 'ytimesy-agent[bot]' ] || git -C "$DEST" config --local user.name 'ytimesy-agent[bot]'; } &&
+{ [ "$(git -C "$DEST" config --local --get user.email)" = '328807657+ytimesy-agent[bot]@users.noreply.github.com' ] || git -C "$DEST" config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com'; } &&
+{ [ "$(git -C "$DEST" config --local --get user.useConfigOnly)" = true ] || git -C "$DEST" config --local user.useConfigOnly true; } &&
+{ [ "$(git -C "$DEST" config --local --get core.hooksPath)" = "$common/ytimesy-hooks" ] || git -C "$DEST" config --local core.hooksPath "$common/ytimesy-hooks"; } || exit 1
   echo present
   echo "$DEST"
   printf 'branch:%s\\n' "$(git -C "$DEST" branch --show-current 2>/dev/null)"
   printf 'cwd:%s\\n' "$(cat '/tmp/ytimesy-project-cwd' 2>/dev/null)"
-fi",
+fi
+( [ ! -e /var/tmp/ytimesy-disk-reserve ] && [ $(( $(stat -f -c '%a*%S' "$(dirname /var/tmp/ytimesy-disk-reserve)") / 1048576 )) -ge 1024 ] && fallocate -l 256M /var/tmp/ytimesy-disk-reserve ) >/dev/null 2>&1 </dev/null || :",
     15000,
   ],
   [

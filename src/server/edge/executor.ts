@@ -81,6 +81,10 @@ import {
 	stepRetryDelayMs,
 } from "../../domain/turn-interruption";
 import { settledHubTurnStatus, userHubEnabledFor } from "../../domain/user-hub";
+import {
+	DISK_FULL_MESSAGE,
+	isWorkspaceDiskFull,
+} from "../../domain/workspace-disk";
 import { isWorkspaceHostEdgePath } from "../../domain/workspace-host-protocol";
 import { crewNoteFromItems, crewProjectFor } from "../../domain/y-squared-crew";
 import { BUILD_ID } from "../../lib/build-id";
@@ -1518,12 +1522,13 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				isPlatformRestart(error) ||
 				isEdgeOutage(error);
 			this.stepFailureTransient = transient;
-			this.certainRefusals = certainStartRefusal(error)
-				? this.certainRefusals + 1
-				: 0;
-			this.stepWaitMessage = this.certainRefusals
-				? MACHINE_CANNOT_START_MESSAGE
-				: ownHoldMessage(error);
+			const refusal = isWorkspaceDiskFull(error)
+				? DISK_FULL_MESSAGE
+				: certainStartRefusal(error)
+					? MACHINE_CANNOT_START_MESSAGE
+					: null;
+			this.certainRefusals = refusal ? this.certainRefusals + 1 : 0;
+			this.stepWaitMessage = refusal ?? ownHoldMessage(error);
 			this.stepFailuresSince ??= Date.now();
 			const attempt = active.resumes + 1;
 			const delay = !transient

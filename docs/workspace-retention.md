@@ -9,7 +9,7 @@ New chat machines may start on EC2 workspace hosts when Freestyle is near its ca
 | Ordinary turn (read, grep, git status, small edit) | under 0.1 GiB | about 0 | under 1 s |
 | Install (`pnpm install --frozen-lockfile`, warm store) | 0.6 GiB | 2.6 / 0.1 | 20 s |
 | Targeted test run (3 files) | 0.4 GiB | 1.4 / 1.4 | 1.5 s |
-| Type-check (`tsc --noEmit`) | 3.0 GiB | 3.5 / 1.3 | 69 s |
+| Type-check (`tsc --noEmit`) | 3.0 GiB (3.9 GB on 2026-12-31; `pnpm typecheck` refuses a machine under 5.5 GB) | 3.5 / 1.3 | 69 s |
 | Build (`vite build`, to the unresolved production import) | 2.3 GiB | 2.9 / 2.2 | 10 s of a longer build |
 | Full test suite (`vitest run`) | 3.7 GiB | 3.9 / 2.4, 1,301 CPU-s | not finished in 590 s |
 | Deploy (build + Alchemy upload) | not measurable off the production overlay | | about 2 min observed |

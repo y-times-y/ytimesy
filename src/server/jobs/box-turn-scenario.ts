@@ -5,6 +5,7 @@ import {
 	withAttachmentNote,
 } from "../../domain/message-attachment";
 import type { VmEnsureResponse } from "../../domain/turn-box-vm-protocol";
+import { withoutDiskReserve } from "../../domain/workspace-disk";
 import type { GuestExec } from "../claude-box-tools/identity-machines";
 import { fakeEdge } from "../edge/turn-box-fake-edge";
 import { runTurnRunnerBox } from "./box-runner";
@@ -324,7 +325,7 @@ export async function scenario(input: {
 				return { stdout: "/home/ubuntu/repo", stderr: "", statusCode: 0 };
 			// A reader helper's commands run wrapped (as the reader user, base64).
 			if (
-				command.startsWith("python3 -c") ||
+				withoutDiskReserve(command).startsWith("python3 -c") ||
 				command.includes(
 					Buffer.from("python3 -c").toString("base64").slice(0, 12),
 				)

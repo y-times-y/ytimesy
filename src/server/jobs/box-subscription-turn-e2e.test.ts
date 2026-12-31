@@ -5,6 +5,7 @@ import {
 } from "../../domain/api-turn-failure";
 import { subscriptionTurnRevision } from "../../domain/subscription-turn";
 import type { VmEnsureResponse } from "../../domain/turn-box-vm-protocol";
+import { withoutDiskReserve } from "../../domain/workspace-disk";
 import type { GuestExec } from "../claude-box-tools/identity-machines";
 import { fakeEdge } from "../edge/turn-box-fake-edge";
 
@@ -421,7 +422,7 @@ async function scenario(input: {
 	const guest: () => GuestExec = () => async (options) => {
 		if (options.command.includes("ytimesy-project-cwd"))
 			return { stdout: "/home/ubuntu/repo", stderr: "", statusCode: 0 };
-		if (options.command.startsWith("python3 -c"))
+		if (withoutDiskReserve(options.command).startsWith("python3 -c"))
 			return { stdout: PACKET, stderr: "", statusCode: 0 };
 		return { stdout: "ok\n", stderr: "", statusCode: 0 };
 	};

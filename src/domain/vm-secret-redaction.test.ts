@@ -11,6 +11,7 @@ import {
 } from "./project-secret";
 import {
 	unwrapVmRedaction,
+	VM_COMMAND_NOT_RUN,
 	VM_REDACTION_FAILED,
 	vmRedactedCommand,
 	vmRedactionProbe,
@@ -152,6 +153,30 @@ describe("redacting runtime secrets on the VM", () => {
 		expect(ran.stderr).toContain(VM_REDACTION_FAILED);
 		expect(ran.stderr).not.toContain(VALUES[0]);
 		expect(unwrapVmRedaction(ran.stderr)).toBeNull();
+	});
+
+	it.runIf(process.platform === "linux")(
+		"still runs and redacts when the disk takes no temporary directory",
+		() => {
+			const ran = onVm(
+				`export TMPDIR=${join(directory, "no-such-directory")}
+${vmRedactedCommand(`echo ${VALUES[0]}`, path)}`,
+			);
+			expect(ran).toMatchObject({ exitCode: 0, stdout: `${REDACTED}\n` });
+			expect(unwrapVmRedaction(ran.stderr)?.replaced).toBe(1);
+		},
+	);
+
+	it("says that the command did not run when nothing can hold its output", () => {
+		const ran = onVm(
+			`mktemp() { return 1; }
+${vmRedactedCommand("echo ran", path)}`,
+		);
+		expect(ran).toMatchObject({
+			exitCode: 125,
+			stdout: "",
+			stderr: `${VM_COMMAND_NOT_RUN}\n`,
+		});
 	});
 
 	it("does not trust output without the filter's final marker", () => {
