@@ -91,6 +91,9 @@ function threadRow(entry: LocalChatListEntry, folder: string): LocalThreadRow {
 			// The store's own turn state: a chat working here lists as Working while another is open.
 			turnStatus: localTurnStatus(entry.state),
 			...(entry.waitingOn ? { waitingOn: entry.waitingOn } : {}),
+			...(entry.workedSince
+				? { workedSince: new Date(entry.workedSince).toISOString() }
+				: {}),
 			...(entry.imported ? { sourceLabel: entry.imported.from } : {}),
 			...(entry.imported?.history ? { history: entry.imported.history } : {}),
 			// Only a model the chat's source named: nothing is guessed for a row.

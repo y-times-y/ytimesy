@@ -386,7 +386,7 @@ export async function listSidebarAgentSessions(
 	// kept on the row (waiting_on, maintained by a trigger on items and
 	// turn_status; supabase/migrations/20261026110000_agent_session_waiting_on.sql).
 	const result = await database().query(
-		`/* listSidebarAgentSessions */ select ${SESSION_COLUMNS.replace(",items,", ",null as items,")},s.thread_number,s.waiting_on,s.machine_size,
+		`/* listSidebarAgentSessions */ select ${SESSION_COLUMNS.replace(",items,", ",null as items,")},s.thread_number,s.waiting_on,s.machine_size,s.work_started_at,
 		  s.chat_role,s.device_id::text as device_id,s.execution_place,
 		  (select d.name from local_device d where d.id=s.device_id) as computer_name,
 		  -- Opened but never used (as reusableEmptyChat): the sidebar lists it only while open.
@@ -432,9 +432,11 @@ export async function listSidebarAgentSessions(
 			computer_name,
 			execution_place,
 			machine_size,
+			work_started_at,
 			...row
 		}: AgentSessionRow & {
 			working_since: Date | string | null;
+			work_started_at?: Date | string | null;
 			waiting_on: ChatWaitingOn | null;
 			unused: boolean | null;
 			waits_for_setup?: boolean | null;
@@ -457,6 +459,10 @@ export async function listSidebarAgentSessions(
 			...(unused ? { unused: true as const } : {}),
 			...(waits_for_setup ? { waitsForSetup: true as const } : {}),
 			...(starting ? { starting: true as const } : {}),
+			// Kept between turns too, so it is listed only while the thread works.
+			...(work_started_at && row.working_since
+				? { workedSince: new Date(work_started_at).toISOString() }
+				: {}),
 			workingSince:
 				row.working_since instanceof Date
 					? row.working_since.toISOString()

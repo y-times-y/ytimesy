@@ -338,6 +338,26 @@ describe("the sidebar's list after a send on this computer", () => {
 		]);
 	});
 
+	it("is read again when a turn starts or ends here, once each, not at every step", async () => {
+		const page = listening();
+		const list = vi.fn(async () => ({ available: true, chats: [] }));
+		wiredBridge(async () => ({ started: true }));
+		if (bridge.current) bridge.current.list = list;
+		const source = await import("./session-source");
+		await source.readLocalChatEntries();
+		const reads: Promise<unknown>[] = [];
+		page.addEventListener(source.LOCAL_TURN_CHANGED, () =>
+			reads.push(source.readLocalChatEntries()),
+		);
+		for (const turn of ["running", "running", "ended", "running"] as const) {
+			source.noteLocalTurn(CHAT, turn);
+			await new Promise((resolve) => setTimeout(resolve));
+			await Promise.all(reads);
+		}
+		expect(reads).toHaveLength(3);
+		expect(list).toHaveBeenCalledTimes(4);
+	});
+
 	it("is left alone when the computer did not take the message", async () => {
 		vi.spyOn(console, "info").mockImplementation(() => undefined);
 		const page = listening();

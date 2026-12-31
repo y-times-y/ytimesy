@@ -62,6 +62,7 @@ import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
 import {
 	type SidebarChatStatus,
 	type SidebarPullRequest,
+	shownWorkingSince,
 	sidebarChatStatus,
 	sidebarChatStatusLabel,
 	sidebarChatUnread,
@@ -696,7 +697,7 @@ export function ProjectSidebar({
 			connection: chatConnection(chat),
 			waitsForSetup: chat.waitsForSetup,
 			starting: chat.starting,
-			workingSince: chat.workingSince,
+			workingSince: shownWorkingSince(chat),
 			waitingOn: chatWaitingOn(chat),
 			pr: chat.pr,
 			unread: sidebarChatUnread({

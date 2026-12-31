@@ -227,6 +227,10 @@ export function serverOnlySendReason(pending: {
 
 /** Fired when this computer took a message: its list is read again at once. Where the chat runs did not change. */
 export const LOCAL_MESSAGE_TAKEN = "ytimesy:local-message-taken";
+/** Fired when a turn starts or ends on this computer: its chat list says since when the chat works. */
+export const LOCAL_TURN_CHANGED = "ytimesy:local-turn-changed";
+/** The last word heard of each chat's turn: progress says "running" many times a turn. */
+const heardTurns = new Map<string, ComputerTurn>();
 
 /**
  * What a desktop send does: start the turn on this computer when the chat is
@@ -659,5 +663,13 @@ export function noteChatModel(
 /** The runner says a turn of the chat runs or ended here: the local source looks again for the chat. */
 export function noteLocalTurn(chatId: string, turn: ComputerTurn) {
 	computerTurns.heard(chatId, turn);
-	void source?.then((read) => read.noteLocalTurn(chatId));
+	const changed = heardTurns.get(chatId) !== turn;
+	heardTurns.set(chatId, turn);
+	void source?.then((read) => {
+		read.noteLocalTurn(chatId);
+		if (!changed) return;
+		read.forgetList();
+		if (typeof window !== "undefined")
+			window.dispatchEvent(new Event(LOCAL_TURN_CHANGED));
+	});
 }

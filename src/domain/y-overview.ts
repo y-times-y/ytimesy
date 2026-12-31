@@ -1,5 +1,6 @@
 import { workspacePublicationBranch } from "./publication";
 import type { SessionTurnStatus } from "./session-item";
+import { shownWorkingSince } from "./sidebar-chat-status";
 import type { ChatWaitingOn } from "./sidebar-chats";
 import type { RepositoryPullRequest } from "./sidebar-pr";
 import { threadLabel } from "./thread-label";
@@ -20,6 +21,7 @@ export type YOverviewThread = {
 	readonly workingBranch?: string | null;
 	readonly waitingOn?: ChatWaitingOn | null;
 	readonly workingSince?: string | null;
+	readonly workedSince?: string | null;
 	readonly unused?: boolean;
 	/** Created or queued, its turn about to run (SidebarChat.starting). */
 	readonly starting?: boolean;
@@ -175,7 +177,7 @@ export function yOverview(input: {
 				threadNumber: thread.threadNumber ?? null,
 				label: labelOf(input.projectName, thread),
 				title: thread.title,
-				workingSince: thread.workingSince ?? null,
+				workingSince: shownWorkingSince(thread),
 				updatedAt,
 			});
 	}
