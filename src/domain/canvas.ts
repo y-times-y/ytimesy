@@ -69,8 +69,27 @@ export const CANVAS_CSP = [
 
 const CSP_META = `<meta http-equiv="Content-Security-Policy" content="${CANVAS_CSP}">`;
 
-/** A leading doctype (after comments and whitespace), which must stay first. */
-const LEADING_DOCTYPE = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i;
+/**
+ * Where a leading doctype ends (after comments and whitespace), which must
+ * stay first; 0 without one. Read in steps: one pattern for all of it takes
+ * twice as long for every comment more.
+ */
+export function leadingDoctypeEnd(html: string): number {
+	const space = /\s*/y;
+	let at = 0;
+	for (;;) {
+		space.lastIndex = at;
+		space.exec(html);
+		at = space.lastIndex;
+		if (!html.startsWith("<!--", at)) break;
+		const end = html.indexOf("-->", at + 4);
+		if (end < 0) return 0;
+		at = end + 3;
+	}
+	const doctype = /<!doctype[^>]*>/iy;
+	doctype.lastIndex = at;
+	return doctype.test(html) ? doctype.lastIndex : 0;
+}
 
 /**
  * The document the frame renders: the agent's HTML with the policy first,
@@ -86,9 +105,7 @@ export function canvasDocument(
 	options: { inline?: boolean } = {},
 ): string {
 	const head = `${CSP_META}${CANVAS_BRIDGE_SCRIPT}${canvasKitHead(theme, options)}`;
-	const doctype = LEADING_DOCTYPE.exec(html);
-	if (!doctype) return `${head}${html}`;
-	const end = doctype[0].length;
+	const end = leadingDoctypeEnd(html);
 	return `${html.slice(0, end)}${head}${html.slice(end)}`;
 }
 
