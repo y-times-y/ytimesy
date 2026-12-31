@@ -13,6 +13,7 @@ import { NOTIFICATIONS_OFFERED } from "@/stores/notifications";
 
 const LINKS = [
 	{ title: "Open on the web", path: "/" },
+	{ title: "Support", path: "/support" },
 	{ title: "Privacy", path: "/privacy" },
 	{ title: "Terms", path: "/terms" },
 ] as const;
