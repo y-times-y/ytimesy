@@ -90,3 +90,28 @@ export function requiredDesktopUpdate(
 /** A channel as people read it. Its key stays "beta" in feeds, settings and version numbers. */
 export const desktopChannelName = (channel: "stable" | "beta") =>
 	channel === "stable" ? "stable" : "early access";
+
+/**
+ * A version as a person reads it. Only someone on early access sees the
+ * pre-release part; for everyone else 0.2.0-beta.15 is "0.2.0 (build 15)".
+ */
+export function shownDesktopVersion(
+	version: string,
+	channel: "stable" | "beta" | null,
+): string {
+	if (channel === "beta") return version;
+	const [numbers = version, ...rest] = version.split("-");
+	const build = /(\d+)$/.exec(rest.join("-"))?.[1];
+	return build ? `${numbers} (build ${build})` : numbers;
+}
+
+/** The copyable line: `0.2.0-beta.1 (early access, a1b2c3d)`, `0.2.0 (build 1, a1b2c3d)` or `0.2.0 (stable, a1b2c3d)`. */
+export function desktopVersionLine(info: {
+	readonly version: string;
+	readonly channel: "stable" | "beta";
+	readonly commit: string;
+}): string {
+	const shown = shownDesktopVersion(info.version, info.channel);
+	if (shown.endsWith(")")) return `${shown.slice(0, -1)}, ${info.commit})`;
+	return `${shown} (${desktopChannelName(info.channel)}, ${info.commit})`;
+}

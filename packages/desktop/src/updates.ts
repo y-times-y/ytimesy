@@ -23,6 +23,7 @@ import {
 	atLeast,
 	type DesktopVersionPolicy,
 	requiredDesktopUpdate,
+	shownDesktopVersion,
 } from "../../../src/domain/desktop-version.ts";
 
 export { atLeast };
@@ -112,14 +113,19 @@ export type UpdateState =
 	| { readonly kind: "failed"; readonly message: string };
 
 /** What the menu says about updates, from the updater's state. */
-export function updateMenuLabel(state: UpdateState) {
+export function updateMenuLabel(
+	state: UpdateState,
+	channel: UpdateChannel = "stable",
+) {
+	const shown =
+		"version" in state ? shownDesktopVersion(state.version, channel) : "";
 	switch (state.kind) {
 		case "ready":
-			return `Restart to Update (${state.version})`;
+			return `Restart to Update: ${shown}`;
 		case "manual":
-			return `Version ${state.version} Is Available…`;
+			return `Version ${shown} Is Available…`;
 		case "downloading":
-			return `Downloading ${state.version}…`;
+			return `Downloading ${shown}…`;
 		case "installing":
 			return "Updating…";
 		case "checking":

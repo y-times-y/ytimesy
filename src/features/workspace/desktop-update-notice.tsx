@@ -25,16 +25,23 @@ export default function DesktopUpdateNotice() {
 	const [update, setUpdate] = useState<AppUpdateView | null>(null);
 	// Restart to update pressed while a local chat runs: the question about waiting.
 	const [asking, setAsking] = useState(false);
+	const [channel, setChannel] = useState<"stable" | "beta" | null>(null);
 	useEffect(() => {
 		const bridge = window.ytimesyDesktop?.updates;
 		if (!bridge) return;
 		let live = true;
+		const readChannel = () =>
+			void window.ytimesyDesktop?.about?.().then((about) => {
+				if (live) setChannel(about.channel);
+			});
+		readChannel();
 		void bridge.state().then((state) => {
 			if (!live) return;
 			setUpdate(state);
 			noteDesktopUpdate(state);
 		});
 		const off = bridge.onState((state) => {
+			readChannel();
 			setUpdate(state);
 			noteDesktopUpdate(state);
 			if (state.kind !== "ready" || !state.chatRunning) setAsking(false);
@@ -50,7 +57,7 @@ export default function DesktopUpdateNotice() {
 		() => null,
 	);
 	if (updating) return <UpdatingScreen />;
-	const prompt = updatePrompt({ update, asking });
+	const prompt = updatePrompt({ update, asking, channel });
 	if (!prompt) return null;
 	const bridge = window.ytimesyDesktop?.updates;
 	const run = (action: UpdatePromptAction) => {

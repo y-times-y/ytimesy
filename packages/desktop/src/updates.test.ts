@@ -88,7 +88,7 @@ it("checks after launch and every few hours, downloads, and installs only when a
 	updater.emit("update-available", { version: "0.2.0" });
 	expect(updateMenuLabel(updates.state())).toBe("Downloading 0.2.0…");
 	updater.emit("update-downloaded", { version: "0.2.0" });
-	expect(updateMenuLabel(updates.state())).toBe("Restart to Update (0.2.0)");
+	expect(updateMenuLabel(updates.state())).toBe("Restart to Update: 0.2.0");
 	expect(report).toHaveBeenCalledWith("update_ready");
 	// Never installed by itself; a ready update is not checked again.
 	vi.advanceTimersByTime(CHECK_EVERY_MS);

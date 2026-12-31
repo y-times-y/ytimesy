@@ -40,6 +40,7 @@ import {
 } from "../../../src/domain/desktop-bridge.ts";
 import { isDesktopSignInProvider } from "../../../src/domain/desktop-sign-in.ts";
 import type { AppUpdateView } from "../../../src/domain/desktop-update.ts";
+import { shownDesktopVersion } from "../../../src/domain/desktop-version.ts";
 import { reconnectDelayMs } from "../../../src/domain/hub-link.ts";
 import type { ReplyRenderer } from "../../../src/domain/mod-reply-blocks.ts";
 import { SELF_CHECK_GLOBAL } from "../../../src/domain/mods-self-check.ts";
@@ -207,9 +208,9 @@ function configuredOrigin() {
 const APP_ORIGIN = configuredOrigin();
 const APP_VERSION = app.getVersion();
 const USER_DATA = app.getPath("userData");
-let preferences: Preferences = readPreferences(USER_DATA, APP_VERSION);
+let preferences: Preferences = readPreferences(USER_DATA);
 function setPreferences(change: Partial<Preferences>) {
-	preferences = writePreferences(USER_DATA, change, APP_VERSION);
+	preferences = writePreferences(USER_DATA, change);
 	refreshChrome();
 }
 /** Started by the login item: the tray only, until the person opens a window. */
@@ -1260,6 +1261,12 @@ function registerBridge() {
 		fromApp(event);
 		updates?.cancelWait();
 	});
+	// Settings' Early access switch; the menu's Help > Updates is the same choice.
+	ipcMain.handle(CHANNELS.updateSetChannel, (event, value: unknown) => {
+		fromApp(event);
+		if (value === "beta" || value === "stable") changeUpdateChannel(value);
+		return appInfo();
+	});
 	ipcMain.on(CHANNELS.updateCheck, (event) => {
 		fromApp(event);
 		updates?.checkNow();
@@ -1455,7 +1462,7 @@ function buildMenu() {
 							...(updates && update
 								? [
 										{
-											label: updateMenuLabel(update),
+											label: updateMenuLabel(update, preferences.updateChannel),
 											enabled:
 												update.kind !== "checking" &&
 												update.kind !== "downloading",
@@ -1508,7 +1515,7 @@ function buildMenu() {
 					? [
 							{ type: "separator" as const },
 							{
-								label: updateMenuLabel(update),
+								label: updateMenuLabel(update, preferences.updateChannel),
 								enabled:
 									update.kind !== "checking" && update.kind !== "downloading",
 								click: checkForUpdatesFromMenu,
@@ -1887,7 +1894,9 @@ function refreshChrome() {
 					launchAtLogin: preferences.launchAtLogin,
 					keepRunningInTray: preferences.keepRunningInTray,
 					platform: process.platform,
-					updateLabel: update ? updateMenuLabel(update) : null,
+					updateLabel: update
+						? updateMenuLabel(update, preferences.updateChannel)
+						: null,
 				},
 				{
 					open: showWindow,
@@ -2287,7 +2296,10 @@ const starting = app.whenReady().then(async () => {
 					state.kind !== "idle"
 				) {
 					manualCheckAsked = false;
-					const said = manualCheckResult(state, APP_VERSION);
+					const said = manualCheckResult(
+						state,
+						shownDesktopVersion(APP_VERSION, preferences.updateChannel),
+					);
 					if (said) {
 						const options = {
 							type: "info" as const,
