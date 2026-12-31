@@ -103,8 +103,8 @@ broken for an unrelated reason; say why in the pull request.
 3. Check the draft release: install it on a Mac, open a chat, read the notes.
    Nobody has it yet at this point.
 4. Publish the release, then Actions > Desktop > promote. Installed apps
-   update from then on (a version with a suffix such as `-beta.5` goes to
-   both the Stable and Beta feeds).
+   update from then on (`stable` reaches everyone, `beta` only
+   early access; a suffix such as `-beta.5` is for early access).
 
 ## CLI
 

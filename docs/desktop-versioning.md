@@ -18,10 +18,8 @@ hyphen (`0.2.0-beta.1`).
 - **Pre-release** (`-beta.N`, `-rc.N`): a version not yet promoted to Stable.
   The Beta channel gets it first.
 
-The first public line is a Beta: `0.2.0-beta.1`, `0.2.0-beta.2`, and so on.
-When a beta has been used for long enough with no problem, the same code is
-released as `0.2.0` and promoted to Stable. The next work goes on as
-`0.3.0-beta.1`.
+`0.2.0` is the first stable version. After it everyone gets plain numbers
+(`0.2.1`, `0.2.2`), and early access gets the next one first (`0.2.1-beta.1`).
 
 The number lives in one place: a **tag**. Tag `desktop-v0.2.0-beta.1` and the
 release workflow stamps `0.2.0-beta.1` into `packages/desktop/package.json`
@@ -32,7 +30,7 @@ files (`latest*.yml`) name it. The `version` in the repository's
 
 ## Channels
 
-- **Stable**: what everyone gets unless they turn on early access. While there is no release without a pre-release part, the newest pre-release that is good enough for everyone is promoted here too. The default.
+- **Stable**: what everyone gets unless they turn on early access. The default.
 - **Beta**: every release, pre-releases included (Settings > This computer > Early access, or Help > Updates; its key stays `beta` in feeds, settings and version numbers).
   Off until the person turns it on; only their own choice is saved.
 

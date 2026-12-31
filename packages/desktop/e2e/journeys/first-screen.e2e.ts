@@ -50,8 +50,9 @@ test("a new chat on the Mac asks what to build in the project, and the headline 
 			let seen: Screen | null = null;
 			await waitUntil(async () => {
 				seen = await app.c.eval<Screen>(SCREEN, false);
-				return seen.headline !== null && seen.row !== null;
-			}, "the headline");
+				// The app names the added folder a moment after its store has it.
+				return seen.headline === ASKED.headline && seen.row !== null;
+			}, "the headline to name the added folder");
 			await app.shot("first-screen-mac");
 			expect(seen).toEqual(ASKED);
 			const chat = await app.startChat("Write the release notes", {
