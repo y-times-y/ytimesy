@@ -93,25 +93,22 @@ export const desktopChannelName = (channel: "stable" | "beta") =>
 
 /**
  * A version as a person reads it. Only someone on early access sees the
- * pre-release part; for everyone else 0.2.0-beta.15 is "0.2.0 (build 15)".
+ * pre-release part; for everyone else 0.2.0-beta.15 is "0.2.0".
  */
 export function shownDesktopVersion(
 	version: string,
 	channel: "stable" | "beta" | null,
 ): string {
-	if (channel === "beta") return version;
-	const [numbers = version, ...rest] = version.split("-");
-	const build = /(\d+)$/.exec(rest.join("-"))?.[1];
-	return build ? `${numbers} (build ${build})` : numbers;
+	return channel === "beta" ? version : (version.split("-")[0] ?? version);
 }
 
-/** The copyable line: `0.2.0-beta.1 (early access, a1b2c3d)`, `0.2.0 (build 1, a1b2c3d)` or `0.2.0 (stable, a1b2c3d)`. */
+/** The copyable line: `0.2.0-beta.1 (early access, a1b2c3d)` or `0.2.0 (a1b2c3d)`; the commit says which build it is. */
 export function desktopVersionLine(info: {
 	readonly version: string;
 	readonly channel: "stable" | "beta";
 	readonly commit: string;
 }): string {
-	const shown = shownDesktopVersion(info.version, info.channel);
-	if (shown.endsWith(")")) return `${shown.slice(0, -1)}, ${info.commit})`;
-	return `${shown} (${desktopChannelName(info.channel)}, ${info.commit})`;
+	return info.channel === "beta"
+		? `${info.version} (${desktopChannelName("beta")}, ${info.commit})`
+		: `${shownDesktopVersion(info.version, "stable")} (${info.commit})`;
 }

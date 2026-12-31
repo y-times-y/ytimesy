@@ -37,7 +37,7 @@ export function aboutPanelOptions(info: AppVersionInfo) {
 		applicationVersion: shownDesktopVersion(info.version, info.channel),
 		// Shown after the version in parentheses on macOS: the build.
 		version:
-			info.channel === "stable" && info.version.includes("-")
+			info.channel === "stable"
 				? info.commit
 				: `${desktopChannelName(info.channel)} ${info.commit}`,
 		copyright: "ytimesy",
