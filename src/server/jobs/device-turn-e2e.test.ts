@@ -525,7 +525,7 @@ async function scenario(input: {
 	const turnOptions = () => ({
 		...(local ? { local } : {}),
 		logins: {
-			apiKey: async (provider) =>
+			held: async (provider) =>
 				provider === (input.provider ?? "anthropic")
 					? input.key === undefined
 						? KEY
@@ -1839,7 +1839,7 @@ describe("the device's identity", () => {
 		const runner = startDeviceRunner({
 			edgeUrl: "https://edge.test",
 			identity: s.edge.deviceIdentity,
-			logins: { apiKey: async () => KEY },
+			logins: { held: async () => KEY },
 			allowed: () => true,
 			fetch: s.fetchAll,
 			pollMs: 1_000,
@@ -1865,7 +1865,7 @@ describe("the device's identity", () => {
 		const runner = startDeviceRunner({
 			edgeUrl: "https://edge.test",
 			identity: s.edge.deviceIdentity,
-			logins: { apiKey: async () => KEY },
+			logins: { held: async () => KEY },
 			allowed: () => true,
 			fetch: s.fetchAll,
 			pollMs: 1_000,

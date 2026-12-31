@@ -1307,7 +1307,9 @@ export function LocalModels({
 							title={
 								section.plan
 									? `${section.line}. Runs on this computer, in a folder you pick. Never used for training.`
-									: "The request is made by this computer with your key, not by ytimesy."
+									: section.kind === "server"
+										? "Requests go straight to your own server, not to a model provider."
+										: "The request is made by this computer with your key, not by ytimesy."
 							}
 						>
 							{section.plan

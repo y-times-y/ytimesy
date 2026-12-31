@@ -986,7 +986,7 @@ if (values.browser) {
 				userId: owner,
 				deviceId: miniId as string,
 			}),
-			logins: { apiKey: async () => "sk-ant-preview-key" },
+			logins: { held: async () => "sk-ant-preview-key" },
 			allowed: (folder) => folder === repo,
 			modelBaseUrl: { anthropic: modelUrl },
 			name: "Mac mini",

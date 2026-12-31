@@ -4,6 +4,7 @@
  * turn said, which of the project's threads are working, and the route the
  * wake runs on. Nothing here leaves the computer.
  */
+import { isLocalServerRoute } from "../../../../../src/domain/local-model-server.ts";
 import {
 	localRouteId,
 	parseLocalRevision,
@@ -71,6 +72,9 @@ export function storeY2Wakes(input: {
 		targetOf: (chatId) => {
 			// A helper reports to the thread that started it, never to the Super agent.
 			if (store.getHelper(chatId)) return null;
+			// A chat on the person's own model: a wake would hand its words to the
+			// Super agent's provider, or take the one graphics chip it runs on.
+			if (isLocalServerRoute(route(chatId))) return null;
 			const entry = entries().find((chat) => chat.id === chatId);
 			if (!entry?.projectId || entry.role === "y2") return null;
 			const project = store

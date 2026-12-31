@@ -63,7 +63,7 @@ describe("look and the self-check on any chat", () => {
 	it("gives look to a project chat, and checks only once that chat changes the app", async () => {
 		const eyes = customize();
 		const ports = await deviceTurnPorts(session(PROJECT), {
-			logins: { apiKey: async () => "key" },
+			logins: { held: async () => "key" },
 			workspace: (() => {
 				throw new Error("unused");
 			}) as never,
@@ -105,7 +105,7 @@ describe("look and the self-check on any chat", () => {
 	it("checks a chat in the mods folder from the start, before it writes", async () => {
 		const eyes = customize();
 		const ports = await deviceTurnPorts(session(MODS), {
-			logins: { apiKey: async () => "key" },
+			logins: { held: async () => "key" },
 			workspace: (() => {
 				throw new Error("unused");
 			}) as never,

@@ -27,7 +27,7 @@ describe("attached files in a chat on a computer", () => {
 			claudeRelay: () => undefined,
 		} as unknown as TurnBoxTurnSession;
 		const ports = await deviceTurnPorts(session, {
-			logins: { apiKey: async () => "key" },
+			logins: { held: async () => "key" },
 			workspace: (() => {
 				throw new Error("unused");
 			}) as never,

@@ -1,6 +1,7 @@
 import type { ModelMessage } from "ai";
 import { describe, expect, it, vi } from "vitest";
 import {
+	budgetPressure,
 	CONTEXT_SUMMARY_INSTRUCTIONS,
 	compactApiHistory,
 	contextMeasurement,
@@ -646,4 +647,34 @@ describe("what fills the context", () => {
 			work: 0,
 		});
 	});
+});
+
+it("does not count the instructions against a small window twice", () => {
+	const history: ModelMessage[] = [
+		{ role: "user", content: "List the files." },
+		{ role: "assistant", content: "README.md" },
+	];
+	const fixed = 13_000;
+	const budget = modelContextBudget({
+		contextWindow: 32_768,
+		fixedTokens: fixed,
+	});
+	const first = contextMeasurement(
+		history.slice(0, 1),
+		history.slice(1),
+		9_300,
+		20,
+	);
+	expect(budgetPressure(history, first, fixed, 32_768)).toBeLessThan(100);
+	// A chat that really fills up is still summarized, with room left for an answer.
+	const long: ModelMessage[] = [
+		...history,
+		{ role: "user", content: "x".repeat(33_000) },
+	];
+	const full = contextMeasurement(long, [], 21_500, 20);
+	expect(budgetPressure(long, full, fixed, 32_768)).toBeGreaterThan(
+		budget.compactAtTokens,
+	);
+	// The large models are measured as before.
+	expect(budgetPressure(history, first, fixed, 1_000_000)).toBe(9_320);
 });

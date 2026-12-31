@@ -100,7 +100,7 @@ async function startRunner(
 	const runner = startDeviceRunner({
 		edgeUrl: harness.url,
 		identity: await harness.identity(),
-		logins: { apiKey: async () => null, saveLogin: async () => undefined },
+		logins: { held: async () => null, saveLogin: async () => undefined },
 		allowed: () => false,
 		name: "Test computer",
 		pollMs: 600_000,

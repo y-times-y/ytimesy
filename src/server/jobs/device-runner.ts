@@ -48,6 +48,7 @@ import {
 } from "./device-claude-code";
 import { DeviceHubClient, type HubSocketFactory } from "./device-hub-client";
 import { type LiveReadOptions, LiveReadService } from "./device-live-reads";
+import { LocalModelProblem } from "./device-local-models";
 import type { MoveSummary } from "./device-move-to-cloud";
 import {
 	type DeviceCustomize,
@@ -541,7 +542,7 @@ async function runDeviceTurnWatched(
 			);
 		await failBeforeStart(
 			session,
-			error instanceof LocalLoginMissing
+			error instanceof LocalLoginMissing || error instanceof LocalModelProblem
 				? error.message
 				: "This chat cannot run on this computer.",
 		);

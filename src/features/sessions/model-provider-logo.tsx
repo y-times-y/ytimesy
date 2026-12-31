@@ -1,5 +1,6 @@
 import { Box, Server } from "lucide-react";
 import { isClaudeCodeRoute } from "#/domain/claude-code-route";
+import { isLocalServer } from "#/domain/local-model-server";
 import { parseLocalRouteId } from "#/domain/local-route";
 import { parseModelRouteId } from "#/domain/model-connection";
 import icons from "#/domain/model-provider-icons.json";
@@ -78,7 +79,8 @@ export function ModelProviderLogo({
 	if (provider === "claude-code") provider = "anthropic";
 	if (provider === "codex") provider = "openai";
 	if (provider === "anthropic") return <ClaudeMark size={size} />;
-	if (provider === "custom") return <Server size={size} aria-hidden="true" />;
+	if (provider === "custom" || isLocalServer(provider))
+		return <Server size={size} aria-hidden="true" />;
 	if (provider === "x-ai") return <XaiMark size={size} />;
 	if (provider === "grok") return <GrokMark size={size} />;
 	if (provider === "z-ai")

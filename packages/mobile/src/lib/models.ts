@@ -58,6 +58,9 @@ const LOCAL_MARKS: Readonly<Record<LocalProvider, string>> = {
 	google: "gemini",
 	openrouter: "openrouter",
 	xai: "grok",
+	ollama: "custom",
+	"lm-studio": "custom",
+	"local-server": "custom",
 };
 
 /** The logo for a model, from its id alone. */

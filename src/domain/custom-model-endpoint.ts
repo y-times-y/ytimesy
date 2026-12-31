@@ -11,7 +11,7 @@
 export const CUSTOM_ENDPOINT_NOT_HTTPS =
 	"Use an address that starts with https://, without a port, a password or a query.";
 export const CUSTOM_ENDPOINT_PRIVATE =
-	"Cloud chats can't reach an address on your computer or a private network. Use a public one.";
+	"Cloud chats can't reach your computer. For a local model, start a chat on this computer in the Mac app.";
 export const CUSTOM_ENDPOINT_IP = "Use a domain name, not an IP address.";
 export const CUSTOM_ENDPOINT_OURS =
 	"This address is ytimesy's own. Use your model provider's address.";

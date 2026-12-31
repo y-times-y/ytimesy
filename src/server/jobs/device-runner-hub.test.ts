@@ -108,7 +108,7 @@ const start = (
 	const runner = startDeviceRunner({
 		edgeUrl: EDGE,
 		identity: edge.deviceIdentity,
-		logins: { apiKey: async () => null, saveLogin: async () => undefined },
+		logins: { held: async () => null, saveLogin: async () => undefined },
 		allowed: () => false,
 		fetch: edge.fetchEdge,
 		now: () => edge.state.now,
@@ -139,7 +139,7 @@ describe("a renewed identity", () => {
 		const runner = startDeviceRunner({
 			edgeUrl: EDGE,
 			identity: edge.deviceIdentity,
-			logins: { apiKey: async () => null, saveLogin: async () => undefined },
+			logins: { held: async () => null, saveLogin: async () => undefined },
 			allowed: () => false,
 			fetch: (url, init) => {
 				called.push(new Headers(init?.headers).get("authorization") ?? "");
@@ -203,7 +203,7 @@ describe("sealed messages waiting at the server", () => {
 		const runner = startDeviceRunner({
 			edgeUrl: EDGE,
 			identity: edge.deviceIdentity,
-			logins: { apiKey: async () => null, saveLogin: async () => undefined },
+			logins: { held: async () => null, saveLogin: async () => undefined },
 			allowed: () => false,
 			fetch: async (url, init) => {
 				const path = new URL(String(url)).pathname;
@@ -279,7 +279,7 @@ describe("what the computer offers", () => {
 		const runner = startDeviceRunner({
 			edgeUrl: EDGE,
 			identity: edge.deviceIdentity,
-			logins: { apiKey: async () => null, saveLogin: async () => undefined },
+			logins: { held: async () => null, saveLogin: async () => undefined },
 			allowed: () => false,
 			capabilities: () => ({ providers }) as never,
 			fetch: async (url, init) => {

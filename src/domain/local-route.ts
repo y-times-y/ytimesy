@@ -26,6 +26,10 @@ export const LOCAL_PROVIDERS = [
 	"xai",
 	"codex",
 	"claude-code",
+	// Models running on the person's own computer or network (local-model-server.ts).
+	"ollama",
+	"lm-studio",
+	"local-server",
 ] as const;
 export type LocalProvider = (typeof LOCAL_PROVIDERS)[number];
 
@@ -58,6 +62,25 @@ const LOCAL_ONLY_PROVIDERS: Record<
 		kind: "anthropic",
 		author: "anthropic",
 	},
+	// The address here only names the source: a turn uses the one the app holds.
+	ollama: {
+		label: "Ollama",
+		baseUrl: "http://127.0.0.1:11434/v1",
+		kind: "compatible",
+		author: "ollama",
+	},
+	"lm-studio": {
+		label: "LM Studio",
+		baseUrl: "http://127.0.0.1:1234/v1",
+		kind: "compatible",
+		author: "lm-studio",
+	},
+	"local-server": {
+		label: "Local server",
+		baseUrl: "http://127.0.0.1/v1",
+		kind: "compatible",
+		author: "local-server",
+	},
 };
 
 /**
@@ -88,6 +111,8 @@ export type LocalPlanModel = {
 	readonly label: string;
 	/** The plan offers Fast mode on this model. */
 	readonly fast?: boolean;
+	/** Tokens a model on the person's own server is run with. */
+	readonly contextWindow?: number;
 };
 const localOnly = (provider: LocalProvider) =>
 	(
@@ -213,6 +238,7 @@ export function localConnection(
 				id: model.id,
 				label: model.label,
 				toolStreamingVerified: false,
+				...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
 			})),
 		};
 	return {

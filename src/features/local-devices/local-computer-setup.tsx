@@ -34,6 +34,7 @@ import {
 	renewLocalDeviceFn,
 	setRemoteStartsFn,
 } from "./local-devices.fn";
+import { LocalModelRows } from "./local-model-rows";
 import { DEVICES_KEY } from "./use-computers";
 
 // Loaded only here, inside the desktop app's Settings: the entry bundle never carries it.
@@ -430,6 +431,7 @@ function ModelRows({ state }: { state: LocalChatsState }) {
 						)
 					: []),
 			])}
+			{state.modelServers ? <LocalModelRows state={state} /> : null}
 		</ul>
 	);
 }
