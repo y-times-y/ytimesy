@@ -8,6 +8,7 @@ import {
 	it,
 	vi,
 } from "vitest";
+import { type MessageSender, queuedUserItem } from "../src/domain/session-item";
 import {
 	notifyPhones,
 	registerPhone,
@@ -151,4 +152,30 @@ it("a stopped turn, a helper's turn and a failed send bother nobody", async () =
 	expect(() => notifyPhones({ ...turn, state: "completed" })).not.toThrow();
 	await vi.waitFor(() => expect(warned).toHaveBeenCalledOnce());
 	warned.mockRestore();
+});
+
+it("a Super agent that woke by itself is no news; one the person asked is", async () => {
+	await registerPhone({ id: "s1", userId: "alice" }, { token: phoneA, ...all });
+	await db.exec(`update agent_session set chat_role='y2' where id='${chat}'`);
+	const ringsAfter = async (sentBy: MessageSender) => {
+		sent = [];
+		await db.exec("delete from agent_session_item");
+		await db.query(
+			`insert into agent_session_item(session_id,item_id,position,kind,starts_turn,item)
+			 values($1,'m',0,'userMessage',true,$2)`,
+			[
+				chat,
+				JSON.stringify(queuedUserItem("news", "m", undefined, [], sentBy)),
+			],
+		);
+		await tellPhones(chat);
+		return sent.length;
+	};
+	expect(await ringsAfter("wake")).toBe(0);
+	expect(await ringsAfter("helper")).toBe(0);
+	expect(await ringsAfter("person")).toBe(1);
+	await db.exec(
+		`update agent_session set waiting_on='question' where id='${chat}'`,
+	);
+	expect(await ringsAfter("wake")).toBe(1);
 });
