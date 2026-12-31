@@ -64,10 +64,9 @@ What it does:
    more; only the rehearsal runs chats on a real Intel Mac.
 3. **Promote** (Actions › Desktop › Run workflow › `promote`, version, channel):
    copies that version's update files to the channel's feed release,
-   `desktop-stable` or `desktop-beta`. A pre-release version (one with a
-   suffix, like `0.2.0-beta.2`) goes to both feeds, whatever channel is chosen:
-   a fresh install of a beta build follows Beta, an app saved on Stable follows
-   Stable, and a feed left behind would silently miss the release. Installed apps on that channel see it
+   `desktop-stable` or `desktop-beta`. `beta` reaches only early access. `stable`
+   reaches everyone: it writes both feeds, unless early access already serves
+   something newer (`scripts/desktop-feeds.mjs`). Installed apps on that channel see it
    within about four hours (or at their next start) and install it when they
    quit.
 
