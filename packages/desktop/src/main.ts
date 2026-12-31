@@ -95,6 +95,7 @@ import {
 	readSavedChoice,
 	saveChoice,
 } from "./diagnostics-reporter.ts";
+import { holdFirstPage, loadFirstPage } from "./early-page";
 import { openElectronPreviewPage } from "./html-preview/electron-page.ts";
 import { createHtmlPreview } from "./html-preview/html-preview.ts";
 import { startLocalChats, systemKeychain } from "./local/host.ts";
@@ -211,8 +212,6 @@ function setPreferences(change: Partial<Preferences>) {
 	preferences = writePreferences(USER_DATA, change, APP_VERSION);
 	refreshChrome();
 }
-/** How long the first window may wait for the crash reporter. */
-const CRASH_REPORTER_WAIT_MS = 300;
 /** Started by the login item: the tray only, until the person opens a window. */
 const HIDDEN_START = startedHidden(
 	process.argv,
@@ -389,15 +388,20 @@ function startDiagnostics() {
  * Electron's crash reporter writes native minidumps to the data folder always
  * (they stay on this computer) and uploads them to our Worker only while the
  * choice allows it. The upload URL carries the install id and this month's
- * token; with no token yet (first run, or a new month) one is asked for first,
- * and only when sharing is on.
+ * token; with no token yet (first run, or a new month) one is asked for, and
+ * only when sharing is on.
  */
-async function startCrashReporter() {
+async function startCrashReporter(atLaunch = false) {
 	if (crashReporterStarted) return;
 	crashReporterStarted = true;
 	try {
 		let token = reporter.cachedToken();
-		if (!token && sharingAllowed) token = await reporter.token();
+		if (!token && sharingAllowed) {
+			// A start never waits for the server: this launch keeps its dumps here,
+			// and the token is there for the next one.
+			if (atLaunch) void reporter.token();
+			else token = await reporter.token();
+		}
 		const query = new URLSearchParams({
 			install: reporter.installId(),
 			v: `desktop-${APP_VERSION}`,
@@ -956,14 +960,23 @@ function createWindow(target: string | null = APP_ORIGIN, show = true) {
 			void pageCrashed(window, details.reason, details.exitCode);
 	});
 	// The window opens at once on a branded loading screen, never blank, and
-	// the app replaces it when it has loaded.
+	// the app replaces it when it has loaded. At a start the page is asked for
+	// right behind it, not after everything else has started (early-page.ts).
 	void window
 		.loadURL(pathToFileURL(path.join(__dirname, "loading.html")).toString())
 		.catch(() => undefined)
-		.then(() => firstPage)
-		.then((first) => {
-			if (!window.isDestroyed()) void window.loadURL(target ?? first);
-		});
+		.then(() =>
+			loadFirstPage({
+				origin: APP_ORIGIN,
+				target,
+				started: () => pagesOpen,
+				first: firstPage,
+				load: (url) => {
+					// A load that fails or is replaced is did-fail-load's to handle.
+					if (!window.isDestroyed()) window.loadURL(url).catch(() => undefined);
+				},
+			}),
+		);
 	return window;
 }
 
@@ -1918,19 +1931,15 @@ const starting = app.whenReady().then(async () => {
 	};
 	screen.on("display-removed", recheck);
 	screen.on("display-metrics-changed", recheck);
+	// The connection the first page needs opens while the rest starts.
+	session.defaultSession.preconnect({ url: APP_ORIGIN, numSockets: 1 });
 	// Before anything else opens: a copy that updates could never replace.
 	if ((await offerMoveToApplications()) === "leaving") return;
 	// Crash and error diagnostics start before any window exists.
 	startDiagnostics();
 	// With a saved choice the crash reporter starts now; on the first run it
 	// starts when the first page has told us the choice (applyChoice).
-	// Once a month it asks the server for a token first: a slow answer does not
-	// hold the window back.
-	if (hasSavedChoice(USER_DATA))
-		await Promise.race([
-			startCrashReporter(),
-			new Promise((resolve) => setTimeout(resolve, CRASH_REPORTER_WAIT_MS)),
-		]);
+	if (hasSavedChoice(USER_DATA)) void startCrashReporter(true);
 	// The usage choice can change in Settings without a page load: look again.
 	setInterval(() => {
 		for (const window of userWindows()) void readChoiceFrom(window.webContents);
@@ -2086,6 +2095,20 @@ const starting = app.whenReady().then(async () => {
 	});
 	computer = computerUse;
 	registerComputerIpc({ controller: computerUse, fromApp });
+	// Development only (scripts/desktop-dev.ts): start signed in on a local
+	// web app. Never in an installed build.
+	const devSession = devSessionCookie({
+		packaged: app.isPackaged,
+		env: process.env,
+	});
+	if (devSession)
+		await session.defaultSession.cookies.set({
+			url: APP_ORIGIN,
+			name: "better-auth.session_token",
+			value: devSession,
+		});
+	// The page's answer waits for what follows; its request does not.
+	holdFirstPage(session.defaultSession.webRequest, APP_ORIGIN, firstPage);
 	// On screen now, on its loading page: what follows can take seconds with a
 	// slow shell profile, and an update should be back at once.
 	if (!HIDDEN_START && userWindows().length === 0) createWindow(null);
@@ -2311,18 +2334,6 @@ const starting = app.whenReady().then(async () => {
 	const target = link ? deepLinkTarget(link, APP_ORIGIN) : null;
 	// Started at login: the page loads (notifications, local chats) behind
 	// the tray icon, and shows when the person opens it.
-	// Development only (scripts/desktop-dev.ts): start signed in on a local
-	// web app. Never in an installed build.
-	const devSession = devSessionCookie({
-		packaged: app.isPackaged,
-		env: process.env,
-	});
-	if (devSession)
-		await session.defaultSession.cookies.set({
-			url: APP_ORIGIN,
-			name: "better-auth.session_token",
-			value: devSession,
-		});
 	openPages(target ?? APP_ORIGIN);
 	if (HIDDEN_START) createWindow(null, !trayExpected);
 });
