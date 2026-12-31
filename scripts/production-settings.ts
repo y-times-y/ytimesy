@@ -42,6 +42,11 @@ export const PROJECT_FORWARDED_SETTINGS = [
 	// Who gets "make the app your own" (src/domain/customization-flag.ts): user ids
 	// or emails, or "*". Unset (the default): nobody, and none of it shows.
 	"YTIMESY_CUSTOMIZATION_USERS",
+	// Sign in with Apple in the phone app (src/server/auth/apple-sign-in.ts): all
+	// three or none.
+	"APPLE_TEAM_ID",
+	"APPLE_SIGN_IN_KEY_ID",
+	"APPLE_SIGN_IN_PRIVATE_KEY",
 ] as const;
 
 /** The EC2 owner-trial lists, whose ids must be production user ids. */
