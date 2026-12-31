@@ -36,7 +36,8 @@ beforeEach(async () => {
 	 create table model_connection(id text primary key,user_id text not null,provider text,
 	   label text,base_url text,sealed_credential text,models jsonb,revision text,
 	   kind text not null default 'key',status text not null default 'ready',
-	   updated_at timestamptz not null default now(),plan_usage jsonb,plan_usage_at timestamptz,limited_until timestamptz);`);
+	   updated_at timestamptz not null default now(),plan_usage jsonb,plan_usage_at timestamptz,limited_until timestamptz,
+	   account_id uuid not null default gen_random_uuid());`);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) =>
 		db.query(sql, values),
 	);
@@ -46,6 +47,10 @@ beforeEach(async () => {
 		{ access_token: accessToken, refresh_token: "r", expires_in: 3600 },
 		[],
 	);
+	// The day's model list is read already: these requests are the usage's.
+	await db.query("update model_connection set plan_usage=$1::jsonb", [
+		JSON.stringify({ grokModels: { checkedAt: Date.now() } }),
+	]);
 });
 afterEach(async () => {
 	vi.restoreAllMocks();
@@ -169,5 +174,142 @@ describe("reads the Grok plan's usage for the picker", () => {
 			)
 		).rows[0];
 		expect(row).toEqual({ plan_usage: null, status: "ready" });
+	});
+});
+
+describe("reads the plan's own model list again, once a day", () => {
+	const DAY = 24 * 60 * 60_000;
+	const listing = (...ids: string[]) => ({ data: ids.map((id) => ({ id })) });
+	/** xAI with this answer for /models, and a working usage reading. */
+	const xai = (models: () => Response | Promise<Response>) =>
+		vi.fn<typeof fetch>(async (url) =>
+			String(url) === "https://api.x.ai/v1/models"
+				? models()
+				: new Response(JSON.stringify(billing(10)), { status: 200 }),
+		);
+	const answer = (...ids: string[]) =>
+		xai(() => new Response(JSON.stringify(listing(...ids))));
+	const modelReads = (fetch: ReturnType<typeof xai>) =>
+		fetch.mock.calls.filter(([url]) => String(url).endsWith("/models")).length;
+	const row = async () => {
+		const found = (
+			await db.query<{
+				models: { id: string; toolStreamingVerified: boolean }[];
+				status: string;
+				revision: string;
+				updated: string;
+			}>(
+				"select models,status,revision,updated_at::text as updated from model_connection",
+			)
+		).rows[0];
+		if (!found) throw new Error("no row");
+		return { ...found, ids: found.models.map((model) => model.id) };
+	};
+	/** The list was last read this long ago (null: never), and the picker may read again. */
+	const lastRead = (ago: number | null) =>
+		db.query(
+			"update model_connection set plan_usage_at=null,plan_usage=$1::jsonb",
+			[
+				ago === null
+					? null
+					: JSON.stringify({ grokModels: { checkedAt: Date.now() - ago } }),
+			],
+		);
+	beforeEach(async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		await db.query("update model_connection set models=$1::jsonb", [
+			JSON.stringify([
+				{ id: "grok-4.7", label: "Grok 4.7", toolStreamingVerified: true },
+			]),
+		]);
+		await lastRead(null);
+	});
+
+	it("adds a model xAI opened to the account, without touching the sign-in", async () => {
+		const before = await row();
+		const fetch = answer("grok-4.7", "grok-5-beta");
+		expect(percents(await grokPlanUsageForPicker("u1", { fetch }))).toEqual([
+			10,
+		]);
+		const after = await row();
+		expect(after.ids.sort()).toEqual(["grok-4.7", "grok-5-beta"]);
+		expect(
+			after.models.find((model) => model.id === "grok-4.7")
+				?.toolStreamingVerified,
+		).toBe(true);
+		// A queued message matches on the revision.
+		expect([after.revision, after.status, after.updated]).toEqual([
+			before.revision,
+			before.status,
+			before.updated,
+		]);
+		const call = fetch.mock.calls.find(([url]) =>
+			String(url).endsWith("/models"),
+		);
+		expect(new Headers(call?.[1]?.headers).get("authorization")).toBe(
+			`Bearer ${accessToken}`,
+		);
+	});
+
+	it("asks once a day, though the usage is read every five minutes", async () => {
+		const fetch = answer("grok-4.7");
+		await grokPlanUsageForPicker("u1", { fetch });
+		await db.query(
+			"update model_connection set plan_usage_at=now()-interval '6 minutes'",
+		);
+		await grokPlanUsageForPicker("u1", { fetch });
+		expect(modelReads(fetch)).toBe(1);
+		expect(fetch).toHaveBeenCalledTimes(3);
+		await lastRead(DAY + 1_000);
+		await grokPlanUsageForPicker("u1", { fetch });
+		expect(modelReads(fetch)).toBe(2);
+	});
+
+	it("drops a model xAI no longer lists for the account", async () => {
+		await grokPlanUsageForPicker("u1", {
+			fetch: answer("grok-4.7", "grok-5-beta"),
+		});
+		await lastRead(DAY + 1_000);
+		await grokPlanUsageForPicker("u1", { fetch: answer("grok-4.7") });
+		expect((await row()).ids).toEqual(["grok-4.7"]);
+	});
+
+	it("keeps the old list and the connection when the read fails or returns nothing", async () => {
+		for (const fetch of [
+			xai(() => new Response("{}", { status: 401 })),
+			xai(() => new Response("{}", { status: 403 })),
+			xai(() => new Response("oops", { status: 200 })),
+			xai(() => Promise.reject(new TypeError("network"))),
+			answer(),
+			answer("not-a-model-we-know"),
+		]) {
+			await lastRead(null);
+			expect(percents(await grokPlanUsageForPicker("u1", { fetch }))).toEqual([
+				10,
+			]);
+			expect(modelReads(fetch)).toBe(1);
+			expect(await row()).toMatchObject({ ids: ["grok-4.7"], status: "ready" });
+		}
+	});
+
+	it("saves the list even when the usage can't be read", async () => {
+		const fetch = vi.fn<typeof globalThis.fetch>(async (url) =>
+			String(url).endsWith("/models")
+				? new Response(JSON.stringify(listing("grok-4.7", "grok-5-beta")))
+				: new Response("{}", { status: 500 }),
+		);
+		expect(await grokPlanUsageForPicker("u1", { fetch })).toBeNull();
+		expect((await row()).ids).toContain("grok-5-beta");
+	});
+
+	it("does not give one account's list to another that took its place meanwhile", async () => {
+		const fetch = xai(async () => {
+			await db.query(
+				"update model_connection set account_id=gen_random_uuid()",
+			);
+			return new Response(JSON.stringify(listing("grok-4.7", "grok-5-beta")));
+		});
+		await grokPlanUsageForPicker("u1", { fetch });
+		expect((await row()).ids).toEqual(["grok-4.7"]);
 	});
 });

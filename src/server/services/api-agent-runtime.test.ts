@@ -1,4 +1,4 @@
-import { APICallError, simulateReadableStream, tool } from "ai";
+import { APICallError, generateText, simulateReadableStream, tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Effect } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -1850,5 +1850,55 @@ describe("Grok's reasoning effort", () => {
 				reasoning: "high",
 			}),
 		).toBeUndefined();
+	});
+
+	/** The JSON body that reaches xAI for a turn's step on this effort. */
+	const bodySent = async (modelId: string, reasoning?: string) => {
+		const bodies: Record<string, unknown>[] = [];
+		const baseUrl = "https://api.x.ai/v1";
+		const runtime = await runtimeFor({ baseUrl, modelId, reasoning });
+		// This file mocks the model; the request itself is the real one's.
+		const { connectedLanguageModel } = await vi.importActual<
+			typeof import("#/server/adapters/api-model")
+		>("#/server/adapters/api-model");
+		const model = connectedLanguageModel(
+			{ provider: "compatible", baseUrl, apiKey: "fixture-secret", modelId },
+			async (url, init) => {
+				expect(String(url)).toBe(`${baseUrl}/responses`);
+				bodies.push(JSON.parse(String(init?.body)));
+				return new Response("{}", { status: 404 });
+			},
+		);
+		await generateText({
+			model,
+			...(runtime.requestSettings?.("Be brief.") as object),
+			prompt: "hi",
+			maxRetries: 0,
+			maxOutputTokens: 100,
+		}).catch(() => {});
+		return bodies[0];
+	};
+
+	it("reaches Grok 5 Beta on the Responses API as a level it takes, and nothing it doesn't", async () => {
+		for (const [chosen, sent] of [
+			["low", "low"],
+			["medium", "medium"],
+			["high", "high"],
+			["max", "max"],
+			["xhigh", "high"],
+			["minimal", "low"],
+		])
+			expect(
+				(await bodySent("grok-5-beta", chosen))?.reasoning,
+				chosen,
+			).toEqual({ effort: sent });
+		// No choice: xAI's own default (medium) applies.
+		const plain = await bodySent("grok-5-beta");
+		expect(plain).toMatchObject({ model: "grok-5-beta", store: false });
+		for (const field of ["reasoning", "temperature", "top_p", "service_tier"])
+			expect(plain).not.toHaveProperty(field);
+		expect(JSON.stringify(await bodySent("grok-5-beta", "max"))).not.toContain(
+			'"developer"',
+		);
 	});
 });

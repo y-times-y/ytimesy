@@ -4,12 +4,21 @@ import {
 	grokPlanUsageFromBilling,
 	grokPlanUsageFromJson,
 } from "#/domain/grok-plan-usage";
+import type { ConnectedModel } from "#/domain/model-connection";
+import {
+	grokPlanModelsFromJson,
+	namesGrokModel,
+	XAI_API_BASE_URL,
+} from "#/domain/xai-subscription";
 import { database } from "../adapters/database";
+import { discoverConnectionModels } from "../adapters/model-catalog";
 import { xaiOAuthJson } from "./xai-oauth";
 import { xaiSubscriptionAccessToken } from "./xai-subscription";
 
 /** How old the reading may get before opening the picker or Settings reads it again. */
 export const GROK_PLAN_USAGE_REFRESH_SECONDS = 5 * 60;
+/** How often the account's model list is read again. */
+const GROK_PLAN_MODELS_REFRESH_MS = 24 * 60 * 60_000;
 const READ_TIMEOUT_MS = 4_000;
 /** One read per user at a time in this isolate; the database claim covers the rest. */
 const reads = new Map<string, Promise<GrokPlanUsage | null>>();
@@ -38,18 +47,20 @@ async function readFresh(
 	options: { fetch?: typeof fetch; timeoutMs?: number },
 ): Promise<GrokPlanUsage | null> {
 	const claimed = (
-		await database().query<{ id: string }>(
+		await database().query<ClaimedPlan>(
 			`update model_connection set plan_usage_at=now()
 			 where user_id=$1 and kind='xai-subscription' and status='ready'
 			 and (plan_usage_at is null or plan_usage_at < now() - make_interval(secs => $2))
-			 returning id`,
+			 returning id,account_id::text as "accountId",models,plan_usage as "planUsage"`,
 			[userId, GROK_PLAN_USAGE_REFRESH_SECONDS],
 		)
 	).rows[0];
 	if (!claimed) return readGrokPlanUsage(userId);
 	let usage: GrokPlanUsage | null = null;
+	let models: Promise<void> | undefined;
 	try {
 		const { token } = await xaiSubscriptionAccessToken(userId, claimed.id);
+		models = refreshGrokPlanModels(userId, claimed, token, options);
 		const response = await (options.fetch ?? fetch)(GROK_PLAN_USAGE_URL, {
 			headers: {
 				authorization: `Bearer ${token}`,
@@ -75,13 +86,99 @@ async function readFresh(
 			reason: error instanceof Error ? error.name : "unknown",
 		});
 	}
+	await models;
 	if (!usage) return readGrokPlanUsage(userId);
+	// The account's own model list is kept beside the reading.
 	await database().query(
-		`update model_connection set plan_usage=$3::jsonb,plan_usage_at=now()
+		`update model_connection set plan_usage_at=now(),plan_usage=$3::jsonb
+		 || jsonb_strip_nulls(jsonb_build_object('grokModels',plan_usage->'grokModels'))
 		 where user_id=$1 and id=$2 and kind='xai-subscription'`,
 		[userId, claimed.id, JSON.stringify(usage)],
 	);
 	return usage;
+}
+
+type ClaimedPlan = {
+	id: string;
+	accountId: string;
+	models: ConnectedModel[] | null;
+	planUsage: unknown;
+};
+
+/**
+ * The account's own model list, asked of xAI again once a day so a model xAI
+ * opens to it (Grok 5 Beta) appears without a new sign-in. It runs only where
+ * the usage reading does: opening the picker or Settings, never a send. On a
+ * failure or an answer with no Grok model the old list stays, and the
+ * connection's status is never touched. The write is skipped when another
+ * account took the connection meanwhile. Never throws.
+ */
+async function refreshGrokPlanModels(
+	userId: string,
+	plan: ClaimedPlan,
+	token: string,
+	options: { fetch?: typeof fetch; timeoutMs?: number },
+): Promise<void> {
+	const last = grokPlanModelsFromJson(plan.planUsage);
+	const now = Date.now();
+	if (now - last.checkedAt < GROK_PLAN_MODELS_REFRESH_MS) return;
+	try {
+		const listed = await readGrokModels(token, options);
+		const verified = new Set(
+			(plan.models ?? []).flatMap((model) =>
+				model.toolStreamingVerified ? [model.id] : [],
+			),
+		);
+		const models = listed?.map((model) => ({
+			...model,
+			toolStreamingVerified: verified.has(model.id),
+		}));
+		await database().query(
+			`update model_connection set models=coalesce($4::jsonb,models),
+			 plan_usage=coalesce(plan_usage,'{}'::jsonb) || jsonb_build_object('grokModels',$5::jsonb)
+			 where user_id=$1 and id=$2 and kind='xai-subscription' and account_id=$3::uuid`,
+			[
+				userId,
+				plan.id,
+				plan.accountId,
+				models ? JSON.stringify(models) : null,
+				JSON.stringify({
+					...last,
+					checkedAt: now,
+					...(models ? { models } : {}),
+				}),
+			],
+		);
+	} catch (error) {
+		console.warn("The Grok plan's model list could not be saved.", {
+			reason: error instanceof Error ? error.name : "unknown",
+		});
+	}
+}
+
+/** xAI's model list for this token, or null when it could not be read or names no Grok model. */
+async function readGrokModels(
+	token: string,
+	options: { fetch?: typeof fetch; timeoutMs?: number },
+): Promise<ConnectedModel[] | null> {
+	const read = options.fetch ?? fetch;
+	try {
+		const models = await discoverConnectionModels(
+			{ provider: "compatible", baseUrl: XAI_API_BASE_URL, apiKey: token },
+			(url, init) =>
+				read(url, {
+					...init,
+					redirect: "manual",
+					signal: AbortSignal.timeout(options.timeoutMs ?? READ_TIMEOUT_MS),
+				}),
+		);
+		return namesGrokModel(models) ? models : null;
+	} catch (error) {
+		console.warn("The Grok plan's model list could not be read from xAI.", {
+			reason: error instanceof Error ? error.name : "unknown",
+		});
+		return null;
+	}
 }
 
 /** The latest reading while the plan is connected, or null when there is none. */

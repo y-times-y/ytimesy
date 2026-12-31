@@ -742,6 +742,8 @@ def notifications():
 
 def delete_account():
     tap("Settings")
+    see("Delete account")  # In sight as Settings opens, without scrolling.
+    shot("settings-foot")
     tap("Delete account")
     see("Your GitHub repositories stay.")
     tap("Delete my account")  # Nothing typed yet: it must do nothing.

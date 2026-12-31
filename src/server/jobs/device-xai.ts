@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { XaiSubscriptionUnavailable } from "#/domain/api-turn-failure";
 import {
+	modelRefusedResponse,
 	xaiForbiddenVerdict,
 	xaiRefreshRejected,
 } from "#/domain/xai-subscription";
@@ -119,8 +120,10 @@ async function unlessSpent(response: Response): Promise<Response> {
 		.clone()
 		.text()
 		.catch(() => "");
-	if (xaiForbiddenVerdict(body) === "usage-limit")
+	const verdict = xaiForbiddenVerdict(body);
+	if (verdict === "usage-limit")
 		throw new XaiSubscriptionUnavailable("usage-limit");
+	if (verdict === "model-refused") return modelRefusedResponse(body);
 	return response;
 }
 

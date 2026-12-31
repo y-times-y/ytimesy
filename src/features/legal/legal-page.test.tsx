@@ -41,6 +41,17 @@ it("renders the Terms with links between the documents", () => {
 	expect(html).not.toContain(".md");
 });
 
+it("the support page says how to reach us, with no version line", () => {
+	const html = renderToStaticMarkup(
+		<LegalPage markdown={readFileSync("src/content/support.md", "utf8")} />,
+	);
+	expect(html).toContain('href="mailto:support@ytimesy.com"');
+	expect(html).toContain('href="/privacy"');
+	expect(html).toContain('href="/training"');
+	expect(text(html)).toContain("How do I delete my account?");
+	expect(text(html)).not.toContain("Version");
+});
+
 it("shows the draft banner only while the documents are not in effect", () => {
 	const draft = renderToStaticMarkup(
 		<LegalPage markdown={source("terms.md")} version="v" inEffect={false} />,

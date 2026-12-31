@@ -55,7 +55,8 @@ const components: Components = {
 /** A legal document rendered from its markdown source in src/content/legal. */
 export function LegalPage(props: {
 	readonly markdown: string;
-	readonly version: string;
+	/** A legal document's; the support page has none. */
+	readonly version?: string;
 	/** Defaults to LEGAL_DOCUMENTS_IN_EFFECT. */
 	readonly inEffect?: boolean;
 	/** Shown above the document (the Privacy Policy's choices). */
@@ -83,9 +84,11 @@ export function LegalPage(props: {
 					{props.markdown}
 				</Streamdown>
 			</article>
-			<p className="mt-10 text-xs text-muted-foreground">
-				Version {props.version}
-			</p>
+			{props.version && (
+				<p className="mt-10 text-xs text-muted-foreground">
+					Version {props.version}
+				</p>
+			)}
 		</main>
 	);
 }

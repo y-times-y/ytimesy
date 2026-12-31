@@ -17,7 +17,7 @@ const FAMILIES: readonly { readonly maker: string; readonly name: string }[] = [
 		maker: "openai",
 		name: `GPT${HYPHEN}${VERSION}(?:[ \\u2010\\u2011-](?:Astra|Sol|Terra|Luna)\\b)?`,
 	},
-	{ maker: "grok", name: `Grok ${VERSION}` },
+	{ maker: "grok", name: `Grok ${VERSION}(?: Beta\\b)?` },
 	{
 		maker: "google",
 		name: `Gemini ${VERSION}(?: (?:Carbon|Neon|Hydrogen|Argon|Flash|Pro)\\b)?`,

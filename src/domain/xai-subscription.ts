@@ -55,10 +55,11 @@ export function xaiSubscriptionNeedsSignIn(
 /**
  * The catalog's Grok models, as the xAI API names them: what the connection
  * offers when xAI's model list is unavailable to the subscription's token.
+ * A limited-access model is never among them: only xAI's own list says who has it.
  */
 export function catalogXaiModels(): ConnectedModel[] {
 	return API_MODEL_LIST.flatMap((entry) =>
-		entry.author === "x-ai" && entry.directId
+		entry.author === "x-ai" && entry.directId && !entry.limitedAccess
 			? [
 					{
 						id: entry.directId,
@@ -77,11 +78,41 @@ export function catalogXaiModels(): ConnectedModel[] {
 export function xaiSubscriptionModels(
 	discovered: readonly ConnectedModel[] | null,
 ): ConnectedModel[] {
-	const catalog = catalogXaiModels();
-	const listed = new Set(catalog.map((model) => model.id));
-	return discovered?.some((model) => listed.has(model.id))
-		? [...discovered]
-		: catalog;
+	return namesGrokModel(discovered) ? [...discovered] : catalogXaiModels();
+}
+
+/** Whether a list read from xAI names a Grok model we know: anything else is no answer. */
+export function namesGrokModel(
+	models: readonly ConnectedModel[] | null,
+): models is readonly ConnectedModel[] {
+	return Boolean(
+		models?.some((model) =>
+			API_MODEL_LIST.some(
+				(entry) => entry.author === "x-ai" && entry.directId === model.id,
+			),
+		),
+	);
+}
+
+/**
+ * An account's own model list as its plan's usage JSON carries it (it moves
+ * with the account when accounts are switched): when xAI was last asked, and
+ * what it last answered.
+ */
+export type GrokPlanModels = {
+	readonly checkedAt: number;
+	readonly models?: readonly ConnectedModel[];
+};
+
+export function grokPlanModelsFromJson(planUsage: unknown): GrokPlanModels {
+	const value = (planUsage as { grokModels?: Partial<GrokPlanModels> } | null)
+		?.grokModels;
+	return {
+		checkedAt: typeof value?.checkedAt === "number" ? value.checkedAt : 0,
+		...(Array.isArray(value?.models) && value.models.length
+			? { models: value.models }
+			: {}),
+	};
 }
 
 /**
@@ -120,21 +151,53 @@ const LIMIT_WORDING =
 const PLAN_REFUSAL =
 	/not (?:eligible|entitled)|(?:does not|doesn't|do not|don't) (?:include|have (?:an? )?(?:active )?(?:grok |supergrok )?(?:subscription|access))|no (?:active )?(?:grok |supergrok )?subscription|subscription (?:is )?(?:required|inactive|expired|cancell?ed)|requires? (?:an? )?(?:active )?(?:supergrok|grok|x premium|premium)/i;
 
+/**
+ * One model this account may not use (Grok 5 Beta is open to some accounts):
+ * a model is named next to missing access. Read before the limit wording,
+ * since "access is limited" is no spent plan; it says nothing about the plan.
+ */
+const MODEL_NAMED = String.raw`(?:\bmodels?\b|\bgrok-\d)`;
+const NO_ACCESS = String.raw`(?:(?:\bnot|n't) have (?:access|permission)|\bno access|\baccess (?:to [^"]{0,60})?is (?:limited|restricted)|\bnot (?:available|enabled|authorized|allowed|permitted)|\bdoes not exist)`;
+const MODEL_REFUSAL = new RegExp(
+	`${MODEL_NAMED}[^"]{0,120}${NO_ACCESS}|${NO_ACCESS}[^"]{0,120}${MODEL_NAMED}|access to [^"]{0,40}${MODEL_NAMED}[^"]{0,60}(?:limited|restricted)`,
+	"i",
+);
+
 export type XaiForbiddenVerdict =
+	| "model-refused"
 	| "usage-limit"
 	| "not-eligible"
 	| "unavailable";
 
 /**
- * What a 403's body says: "usage-limit" when it speaks of a limit, credits
- * or resources (checked first, since xAI's limit text also names the
- * subscription); "not-eligible" only for an explicit refusal of the plan;
+ * What a 403's body says: "model-refused" when it refuses the one model;
+ * "usage-limit" when it speaks of a limit, credits or resources (checked
+ * before the plan, since xAI's limit text also names the subscription); "not-eligible" only for an explicit refusal of the plan;
  * anything else (an edge block, an empty body) is "unavailable". Only
  * "not-eligible" is recorded on the connection.
  */
 export function xaiForbiddenVerdict(body: string): XaiForbiddenVerdict {
+	if (MODEL_REFUSAL.test(body)) return "model-refused";
 	if (LIMIT_WORDING.test(body)) return "usage-limit";
 	return PLAN_REFUSAL.test(body) ? "not-eligible" : "unavailable";
+}
+
+/**
+ * A model refusal as the turn's failure text reads it: with the code that
+ * says "This model isn't available from your provider. Pick another model."
+ * and never moves the turn to another model on its own.
+ */
+export function modelRefusedResponse(body: string): Response {
+	return new Response(
+		JSON.stringify({
+			error: {
+				code: "model_not_found",
+				type: "invalid_request_error",
+				message: body.slice(0, 1_000) || "xAI refused this model.",
+			},
+		}),
+		{ status: 403, headers: { "content-type": "application/json" } },
+	);
 }
 
 /**

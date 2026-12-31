@@ -1,4 +1,4 @@
-import { API_MODEL_LIST } from "./api-model-list";
+import { API_MODEL_LIST, isLimitedAccessModel } from "./api-model-list";
 import {
 	claudeCodeModelLabel,
 	parseClaudeCodeRouteId,
@@ -315,6 +315,9 @@ export function preferredListedModelId(
 	// Never default to a retired model while a current one is listed.
 	const current = offerable.filter((model) => !isRetiredModel(model.id));
 	const listed = current.length ? current : offerable;
+	// A limited-access model is the person's to choose, never the default.
+	const open = listed.filter((model) => !isLimitedAccessModel(model.id));
+	const defaults = open.length ? open : listed;
 	const lastUsed = options?.lastUsedId?.trim();
 	if (lastUsed && !excluded.has(lastUsed)) {
 		if (listed.length === 0 || listed.some((model) => model.id === lastUsed)) {
@@ -322,19 +325,19 @@ export function preferredListedModelId(
 		}
 	}
 	return (
-		listed.find(
+		defaults.find(
 			(model) =>
 				model.id.startsWith("opencode/") && model.id.includes("muse-spark-1.3"),
 		)?.id ??
-		listed.find(
+		defaults.find(
 			(model) => model.id.startsWith("opencode/") && model.id.includes("spark"),
 		)?.id ??
-		listed.find(
+		defaults.find(
 			(model) =>
 				model.id.startsWith("opencode/") &&
 				(model.id.endsWith("-free") || model.id.includes("contributor-free")),
 		)?.id ??
-		listed[0]?.id ??
+		defaults[0]?.id ??
 		""
 	);
 }

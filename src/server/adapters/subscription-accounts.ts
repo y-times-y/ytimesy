@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { API_MODEL_LIST } from "#/domain/api-model-list";
 import {
 	claudePlanUsageBars,
 	claudePlanUsageFromJson,
@@ -19,6 +20,7 @@ import {
 	type SubscriptionAccountState,
 	type SubscriptionProvider,
 } from "#/domain/subscription-accounts";
+import { grokPlanModelsFromJson } from "#/domain/xai-subscription";
 import { seal, unseal } from "../auth/token-vault";
 import {
 	checkClaudeSetupToken,
@@ -641,6 +643,12 @@ async function readWaiting(
 	};
 }
 
+const LIMITED_GROK_MODELS = API_MODEL_LIST.flatMap((model) =>
+	model.author === "x-ai" && model.limitedAccess && model.directId
+		? [model.directId]
+		: [],
+);
+
 async function writeSlot(
 	client: Client,
 	provider: "codex" | "claude" | "grok",
@@ -658,9 +666,14 @@ async function writeSlot(
 				})
 			: held.secret;
 	const sealed = await seal(secret, slotBinding(provider, userId));
+	const ownModels = grokPlanModelsFromJson(held.planUsage).models;
 	if (provider === "grok")
 		await client.query(
+			// The model list is this account's own: its last answer from xAI, or
+			// until it is asked, the list without the limited-access models.
 			`update model_connection set account_id=$2::uuid,sealed_credential=$3,account_label=$4,
+			 models=coalesce($11::jsonb,(select coalesce(jsonb_agg(model),'[]'::jsonb)
+			  from jsonb_array_elements(models) model where not model->>'id' = any($12::text[]))),
 			 status=$5,limited_until=$6,priority=$7,last_used_at=$8,plan_usage=$9::jsonb,plan_usage_at=$10,
 			 activated_at=now(),updated_at=now() where user_id=$1 and kind='xai-subscription'`,
 			[
@@ -674,6 +687,8 @@ async function writeSlot(
 				held.lastUsedAt,
 				held.planUsage === null ? null : JSON.stringify(held.planUsage),
 				held.planUsageAt,
+				ownModels ? JSON.stringify(ownModels) : null,
+				LIMITED_GROK_MODELS,
 			],
 		);
 	else if (provider === "codex")
