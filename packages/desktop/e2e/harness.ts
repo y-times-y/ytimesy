@@ -2090,16 +2090,21 @@ export class Desktop {
 					if ((await this.c.eval<string>(`${COMPOSER}.value`, false)) !== text)
 						continue;
 				}
+				const at = Date.now();
+				const look = () => this.c.eval<string>(`JSON.stringify({value: ${COMPOSER}?.value, focused: document.activeElement === ${COMPOSER}, active: document.activeElement?.outerHTML.slice(0,160), disabled: ${COMPOSER}?.disabled, readOnly: ${COMPOSER}?.readOnly, rows: [...document.querySelectorAll('button[aria-label="Send queued message"]')].length, log: (window.__keys||[]).slice(-12)})`, false).catch((e) => String(e));
+				await this.c.eval(`if(!window.__keys){window.__keys=[];const t0=performance.now();for(const k of ["keydown","input","submit","focusin","focusout"])addEventListener(k,(e)=>window.__keys.push([Math.round(performance.now()),k,e.key||"",e.target.tagName,e.defaultPrevented]),true);addEventListener("keydown",(e)=>{const x=e;setTimeout(()=>window.__keys.push([Math.round(performance.now()),"after",x.key,x.defaultPrevented]),0)},true);}`, false);
+				const before = await look();
 				await enter();
-				if (
-					await waitFor(
-						this.c,
-						`document.body.innerText.includes(${JSON.stringify(text)})`,
-						4000,
-					)
-				)
-					return;
-			} catch {
+				const seen = await waitFor(
+					this.c,
+					`document.body.innerText.includes(${JSON.stringify(text)})`,
+					4000,
+				);
+				if (!seen || attempt > 0)
+					console.info(`LOSTENTER | ${text} | attempt ${attempt} | seen ${seen} | ${Date.now() - at} ms | before ${before} | after ${await look()}`);
+				if (seen) return;
+			} catch (error) {
+				console.info(`LOSTENTER | ${text} | attempt ${attempt} | threw ${String(error).slice(0, 200)}`);
 				await delay(400);
 			}
 		}

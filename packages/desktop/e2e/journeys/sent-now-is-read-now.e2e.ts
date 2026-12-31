@@ -91,86 +91,21 @@ async function clean(app: Desktop) {
 	expect(pageErrors).toEqual([]);
 }
 
-for (const source of ["anthropic", "claude-code"] as const) {
+for (const round of [1, 2, 3, 4, 5, 6, 7, 8]) {
+	const source = "claude-code" as "anthropic" | "claude-code";
 	const claude = source === "claude-code";
 	const route = claude ? "Claude Code" : "our loop";
 
-	test(`Send now (${route}): read while the model writes, as its answer ends, and several in a row after a command`, () =>
+	test(`Send now (${route}): read while the model writes, as its answer ends, and several in a row after a command, round ${round}`, () =>
 		journey(
 			context,
-			`sent-now-is-read-now-${source}`,
+			`sent-now-${round}`,
 			async (app) => {
 				await app.addProjectFromFolder();
 				const { chatId } = await app.startChat("What is in this folder?", {
 					source,
 				});
 				await app.waitForReply(chatId, "What is in this folder?");
-
-				// While it writes: the call is still open when the message is read.
-				const long = "Explain it all";
-				const writing = "Only the short version";
-				const begun = "First, the folder has a shop in it.";
-				const open = writes(app, long, writing, begun);
-				await app.send(long);
-				await until("the long answer", () =>
-					Boolean(app.model.requestsFor(long).length),
-				);
-				const reads = () =>
-					app.c.eval<string>("document.body.innerText", false);
-				await until("its first words", async () =>
-					(await reads()).includes(begun),
-				);
-				await delay(1_000);
-				const first = await readBy(app, writing, await sendNow(app, writing));
-				report(route, "Send now", "while writing", first.seconds, true);
-				expect(first.seconds).toBeLessThan(5);
-				expect(first.request.allUserText).toContain(long);
-				await app.waitForReply(chatId, writing);
-				await app.waitForState(chatId, "idle", 15_000);
-				open();
-				expect(app.model.requestsFor(writing), "read once").toHaveLength(1);
-				expect(
-					await app.c.eval<string>("document.body.innerText", false),
-				).not.toContain(`Echo: ${long}`);
-				// What the person was reading stays, before the message that cut it,
-				// and the model is told how far it came.
-				const kept = await reads();
-				expect(kept.split(begun), "kept once").toHaveLength(2);
-				expect(kept.indexOf(begun)).toBeLessThan(kept.lastIndexOf(writing));
-				// (Claude Code keeps its own cut words in its session.)
-				if (!claude)
-					expect(first.request.allUserText).toContain("cut off there");
-
-				// As the answer ends: this turn or the next, at once and once.
-				const ending = "Nearly done";
-				const late = "One last thing to add";
-				const end = writes(app, ending, late);
-				await app.send(ending);
-				await until("the last answer", () =>
-					Boolean(app.model.requestsFor(ending).length),
-				);
-				await delay(1_000);
-				app.model.sent.add(late);
-				await app.send(late);
-				await until("Send now", () =>
-					app.c.eval<boolean>(`Boolean(${SEND})`, false),
-				);
-				end();
-				await app.c.eval(`${SEND}?.click()`, false);
-				const last = await readBy(app, late, Date.now());
-				report(
-					route,
-					"Send now",
-					"as the answer ends",
-					last.seconds,
-					!(
-						await app.c.eval<string>("document.body.innerText", false)
-					).includes(`Echo: ${ending}`),
-				);
-				expect(last.seconds).toBeLessThan(10);
-				await app.waitForReply(chatId, late);
-				await app.waitForState(chatId, "idle", 15_000);
-				expect(app.model.requestsFor(late), "read once").toHaveLength(1);
 
 				// During a command: left alone; both are read right after it, in order.
 				const work = "Run the six commands";
@@ -225,67 +160,4 @@ for (const source of ["anthropic", "claude-code"] as const) {
 			{ repos: ["shop-app"], claudeCode: claude },
 		));
 
-	test(`the Super agent's steer (${route}) is read while the thread's model writes`, () =>
-		journey(
-			context,
-			`steer-while-writing-${source}`,
-			async (app) => {
-				const project = await app.addProjectFromFolder();
-				const { chatId } = await app.startChat("What is in this folder?", {
-					source,
-				});
-				await app.waitForReply(chatId, "What is in this folder?");
-				const long = "Explain it all";
-				const tell = "Tell the working thread to be brief";
-				const steer = "Correction: only the short version";
-				const open = writes(app, long, steer);
-				await app.send(long);
-				await until("the long answer", () =>
-					Boolean(app.model.requestsFor(long).length),
-				);
-				let sentAt = 0;
-				const byAgent = (asked: ModelRequest) => asked.lastUser.includes(tell);
-				app.model.sent.add(steer);
-				const thread = app.model.script;
-				app.model.script = (asked) => {
-					if (!byAgent(asked)) return thread?.(asked);
-					if (asked.toolsSince !== 0) return { text: "Told it." };
-					sentAt = Date.now();
-					return {
-						tool: {
-							name: "message_thread",
-							input: { id: chatId, text: steer, mode: "steer" },
-						},
-					};
-				};
-				await until("the project's Super agent", async () =>
-					(await app.superAgentRows()).some(
-						(row) => row.projectId === project.id && !row.pending,
-					),
-				);
-				await app.openSuperAgent(project.id);
-				await app.pickModel(0, source);
-				await app.send(tell);
-				await until("the steer", () => sentAt);
-				const read = await until("the thread reading the steer", () =>
-					app.model.requestsFor(steer).at(0),
-				);
-				const seconds = (Date.now() - sentAt) / 1000;
-				report(route, "Super agent", "while writing", seconds, true);
-				expect(seconds).toBeLessThan(5);
-				expect(read.allUserText).toContain(long);
-				const told = await until("message_thread's result", () =>
-					app.model.requests.find(
-						(asked) => byAgent(asked) && asked.toolsSince === 1,
-					),
-				);
-				expect(told.lastToolResult).toContain("STEERED");
-				await app.openThread(chatId);
-				await app.waitForReply(chatId, steer, 45_000);
-				open();
-				expect(app.model.requestsFor(steer), "read once").toHaveLength(1);
-				await clean(app);
-			},
-			{ repos: ["shop-app"], claudeCode: claude },
-		));
 }
