@@ -437,6 +437,7 @@
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .inline-model-connect {
 	padding: 5px 10px 12px;

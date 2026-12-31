@@ -14,6 +14,7 @@ import { parseLocalRouteId } from "#/domain/local-route";
 import { parseModelRouteId } from "#/domain/model-connection";
 import type { ReasoningLevel, SessionModel } from "./model-capabilities";
 import {
+	IN_PLAN,
 	INCLUDED_IN_PLAN,
 	modelContextLabel,
 	modelPriceDisplay,
@@ -86,7 +87,7 @@ export function ModelRowMeta({
 					title={priceTitle}
 				>
 					<span aria-hidden="true">
-						{price.kind === "plan" ? INCLUDED_IN_PLAN : price.short}
+						{price.kind === "plan" ? IN_PLAN : price.short}
 					</span>
 					<span className="sr-only">
 						{price.kind === "plan"
