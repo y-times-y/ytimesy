@@ -1,7 +1,7 @@
 import { isInternalChildTaskMessage, startsTurn } from "./child-task-activity";
+import type { ConversationSnapshot } from "./conversation-delivery";
 import { isLocalProjectId } from "./local-chat-reads";
 import type { SessionItem, SessionTurnStatus } from "./session-item";
-import type { TurnPhase } from "./turn-phase";
 
 /** When the live progress stream last delivered this chat's turn. */
 export type LiveProgressMark = {
@@ -28,7 +28,9 @@ export type SessionProgress = {
 	readonly hasOlderItems?: boolean;
 	readonly turnStatus: SessionTurnStatus;
 	/** What the running turn waits on, when the server knows. */
-	readonly phase?: TurnPhase;
+	readonly phase?: ConversationSnapshot["progress"]["phase"];
+	/** With `phase`: the chat's own machine is waking (turnPhaseOf). */
+	readonly waking?: boolean;
 };
 
 /**

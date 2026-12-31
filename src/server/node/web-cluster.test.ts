@@ -118,7 +118,7 @@ async function startFixture(workers = 3): Promise<Fixture> {
 			if (!check()) watchers.push(() => check());
 		});
 	await waitFor((l) => "primary" in l);
-	await ready(port);
+	await ready(port, workers);
 	return { child, port, lines, waitFor, exited };
 }
 
@@ -144,14 +144,17 @@ function get(port: number, path: string) {
 	);
 }
 
-async function ready(port: number) {
-	for (let i = 0; i < 150; i++) {
+/** Every worker answers, not just the first one up. */
+async function ready(port: number, workers: number) {
+	const up = new Set<unknown>();
+	for (let i = 0; i < 300; i++) {
 		try {
-			if ((await get(port, "/healthz")).status === 200) return;
+			up.add((await get(port, "/page")).body.pid);
+			if (up.size === workers) return;
 		} catch {}
-		await new Promise((r) => setTimeout(r, 100));
+		await new Promise((r) => setTimeout(r, 50));
 	}
-	throw new Error("fixture did not start");
+	throw new Error(`${up.size} of ${workers} workers started`);
 }
 
 const pidsOf = async (port: number, count: number) =>

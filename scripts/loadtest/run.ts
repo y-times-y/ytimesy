@@ -25,6 +25,7 @@ import {
 	DEFAULT_THRESHOLDS,
 	evaluate,
 	formatMs,
+	largest,
 	lsnBytes,
 	markdownTable,
 	mean,
@@ -40,6 +41,7 @@ import {
 } from "./metrics";
 import {
 	applyMigrations,
+	containerLog,
 	containerOomKilled,
 	containerStats,
 	docker,
@@ -47,6 +49,7 @@ import {
 	startPostgres,
 } from "./postgres";
 import { seed } from "./seed";
+import { slowestPlans } from "./settings";
 import { mulberry32 } from "./workload";
 
 export type Config = {
@@ -352,11 +355,15 @@ export async function runCell(
 		.filter((kind) => WRITE_KINDS.has(kind))
 		.map((kind) => ({ kind, ...ops.summary(kind) }))
 		.filter((entry) => entry.count > 0);
-	const worst = writeSummaries.reduce<{ kind: string; ms: number } | null>(
-		(best, entry) =>
-			!best || entry.p95 > best.ms ? { kind: entry.kind, ms: entry.p95 } : best,
-		null,
-	);
+	const worst = writeSummaries
+		.filter((entry) => entry.kind !== "finalize")
+		.reduce<{ kind: string; ms: number } | null>(
+			(best, entry) =>
+				!best || entry.p95 > best.ms
+					? { kind: entry.kind, ms: entry.p95 }
+					: best,
+			null,
+		);
 	const waits = statements.values("wait");
 	const loadAvg = cpuUsed.user / 1000 + cpuUsed.system / 1000;
 	const generatorShare = loadAvg / (elapsedSeconds * 1000);
@@ -366,9 +373,11 @@ export async function runCell(
 		.reduce((sum, kind) => sum + ops.summary(kind).errors, 0);
 	const facts: RunFacts = {
 		writeP95Worst: worst,
-		connectionWaitMaxMs: waits.length ? Math.max(...waits) : 0,
+		finalizeP95Ms:
+			writeSummaries.find((entry) => entry.kind === "finalize")?.p95 ?? null,
+		connectionWaitMaxMs: waits.length ? largest(waits) : 0,
 		cpuShareMean: mean(cpuSamples),
-		memoryShareMax: memorySamples.length ? Math.max(...memorySamples) : 0,
+		memoryShareMax: memorySamples.length ? largest(memorySamples) : 0,
 		oomKilled,
 		errors,
 		generatorSaturated: generatorShare > 0.9 || loopP99 > 500,
@@ -377,9 +386,7 @@ export async function runCell(
 	const pass = passed(checks, facts);
 	const walBytesPerSecond = walRate(walPoints);
 	const walStatsBytes = Number(walEnd.bytes) - Number(walStart.bytes);
-	const connections = connectionSamples.length
-		? Math.max(...connectionSamples)
-		: 0;
+	const connections = connectionSamples.length ? largest(connectionSamples) : 0;
 
 	const opRows = ops.kinds().map((kind) => {
 		const s = ops.summary(kind);
@@ -564,6 +571,10 @@ async function main() {
 		try {
 			const cell = await runCell(base, container, thresholds, log, adapters);
 			console.log(`\n${cell.report}`);
+			if (!cell.pass)
+				console.log(
+					`\nSlowest plans:\n${slowestPlans(containerLog(container.name), 5).join("\n\n")}`,
+				);
 			process.exitCode = cell.pass ? 0 : 1;
 		} finally {
 			container.stop();

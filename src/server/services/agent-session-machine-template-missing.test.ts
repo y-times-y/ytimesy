@@ -95,6 +95,76 @@ describe("a project whose template is gone", () => {
 		},
 	);
 
+	// Production 2026-12-29: every rebuild of the project failed, and its new
+	// chat waited 25 minutes for one before it failed without a word.
+	it.each([
+		["Snapshot sh-old not found (404 NOT_FOUND)", "repo-vm"],
+		["Snapshot sh-old not found (404 NOT_FOUND)", null],
+		["Owned snapshot resources cannot be verified before spending.", "repo-vm"],
+		["Owned snapshot resources cannot be verified before spending.", null],
+	])(
+		"starts the chat on a plain machine at once and rebuilds behind it (%s, template VM %s)",
+		async (provisionError, templateProviderRef) => {
+			const provisioned: string[] = [];
+			const steps: string[] = [];
+			const machines = {
+				...runtime({ provisionError, ensureError: "VM not found (404)" }).api,
+				provisionSession: async (_slug: string, snapshotId: string) => {
+					provisioned.push(snapshotId);
+					if (snapshotId === "sh-old") throw new Error(provisionError);
+					return WorkspaceId("plain-vm");
+				},
+			};
+			const result = await executeSessionMachinePlan({
+				...base,
+				machines,
+				templateProviderRef,
+				rebuildMissingTemplate: async () => {
+					steps.push("rebuild");
+				},
+				saveSessionProviderRef: async (id) => {
+					steps.push(`save ${id}`);
+				},
+				freshBoot: {
+					snapshotId: async () => "tools-image",
+					record: async () => {
+						steps.push("record");
+					},
+				},
+			});
+			// "boot-fresh": the project's saved services are not on this machine.
+			expect(result).toMatchObject({
+				providerRef: "plain-vm",
+				planKind: "boot-fresh",
+			});
+			expect(provisioned).toEqual(["sh-old", "tools-image"]);
+			// Recorded before the chat names its machine, so a retry finds it.
+			expect(steps).toEqual(["rebuild", "record", "save plain-vm"]);
+		},
+	);
+
+	it("starts plain even when the rebuild cannot be requested", async () => {
+		const result = await executeSessionMachinePlan({
+			...base,
+			machines: {
+				...runtime({ provisionError: "" }).api,
+				provisionSession: async (_slug: string, snapshotId: string) => {
+					if (snapshotId === "sh-old") throw new Error("not found (404)");
+					return WorkspaceId("plain-vm");
+				},
+			},
+			templateProviderRef: null,
+			rebuildMissingTemplate: async () => {
+				throw new Error("the queue is down");
+			},
+			freshBoot: {
+				snapshotId: async () => "tools-image",
+				record: async () => undefined,
+			},
+		});
+		expect(result.providerRef).toBe("plain-vm");
+	});
+
 	it("still reseals from the build VM when it exists (no rebuild)", async () => {
 		const sealed: string[] = [];
 		let first = true;

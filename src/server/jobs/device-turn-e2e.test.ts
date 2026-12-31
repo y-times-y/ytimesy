@@ -2291,9 +2291,11 @@ describe("a send from the app's own window (local-first phase 2)", () => {
 		expect(s.edge.state.started).toEqual([]);
 	}, 60_000);
 
-	it("starts the model without the server's round trips: first request to the model at 0, 80 and 150 ms round trips (harness measure)", async () => {
+	it("starts the model without the server's round trips: first request to the model on a fast and a very slow connection (harness measure)", async () => {
 		const rows: { rtt: number; before: number; after: number }[] = [];
-		for (const rtt of [0, 80, 150]) {
+		// A slow connection far above a busy machine's noise (131 ms seen), so one
+		// round trip inside the path cannot be mistaken for it.
+		for (const rtt of [0, 600]) {
 			// Today's path: the page's server send, then the claim, history and the
 			// reads the turn makes, each a round trip to the edge.
 			const old = await scenario({
@@ -2329,8 +2331,8 @@ describe("a send from the app's own window (local-first phase 2)", () => {
 			console.log(`FIRSTWORD ${JSON.stringify(rows)}`);
 		const slow = rows.at(-1) as (typeof rows)[number];
 		const loop = rows[0] as (typeof rows)[number];
-		// Independent of the round trip: within a small margin of the loopback value.
-		expect(slow.after - loop.after).toBeLessThan(60);
+		// Independent of the round trip: a single one would add 600 ms.
+		expect(slow.after - loop.after).toBeLessThan(300);
 		expect(slow.after).toBeLessThan(slow.before);
 	}, 120_000);
 });

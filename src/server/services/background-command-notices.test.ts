@@ -304,6 +304,38 @@ describe("waking a chat between turns", () => {
 		expect(dependencies.notify).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		["completed helper", "done", 1],
+		["stopped helper", "idle", 0],
+		["failed helper", "failed", 0],
+	])(
+		"wakes a %s only while it may still wait",
+		async (_, taskState, notices) => {
+			const id = crypto.randomUUID();
+			const chat = await session([{ id, status: "0" }]);
+			const items = chat.items.map((item) =>
+				item.kind === "dynamicToolCall" && item.background
+					? { ...item, background: { ...item.background, wake: true as const } }
+					: item,
+			);
+			const dependencies = chatDependencies(chat.sessionId, items);
+			const helper = {
+				...metadata(chat.sessionId),
+				agentRole: "writer",
+				agentBudget: null,
+				taskState,
+			} as unknown as ReturnType<typeof metadata>;
+			await wakeChatsForBackgroundCommands(hostMachines(), {
+				...dependencies,
+				open: async () => ({ session: helper, items }),
+				metadata: async () => helper,
+			});
+			expect(dependencies.notify).toHaveBeenCalledTimes(notices);
+			// Its card closes either way.
+			expect(dependencies.applyExits).toHaveBeenCalledOnce();
+		},
+	);
+
 	it("checks chats a few at a time, not one after another, and stops starting new ones past its budget", async () => {
 		const machines = hostMachines();
 		let inFlight = 0;

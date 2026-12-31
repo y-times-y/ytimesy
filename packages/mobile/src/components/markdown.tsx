@@ -268,9 +268,9 @@ const styles = StyleSheet.create({
 	em: { fontStyle: "italic" },
 	del: { textDecorationLine: "line-through" },
 	link: { color: color.link },
+	// No background: it cannot be rounded, and fills the line where code wraps.
 	codespan: {
-		backgroundColor: color.raised,
-		color: color.strong,
+		color: code.inline,
 		fontFamily: mono,
 		fontSize: 14,
 	},

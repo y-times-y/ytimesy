@@ -1,6 +1,7 @@
 import { gzipSync } from "node:zlib";
 import type { ModelMessage } from "ai";
 import { ApiTurnCancelled } from "#/domain/api-turn-failure";
+import type { WakeInput } from "#/domain/chat-wake";
 import type { McpCallResult } from "#/domain/claude-code-mcp";
 import {
 	DEVICE_HUB_KEY_PATH,
@@ -49,7 +50,10 @@ import {
 import { turnUsageFact } from "#/domain/usage-report";
 import type { LocalNextSuggestion } from "../../domain/next-suggestion";
 import type { InboxRow } from "../edge/device-hub/device-hub-routes";
+import type { PeerSendAnswer } from "../services/thread-peer-paid";
 import { LOCAL_HELPER_OPS, NOT_HELPER_OP } from "./local-helpers";
+import type { LocalOwnModel } from "./local-own-model";
+import type { SpentPlan } from "./local-plan-switch";
 import type { QueuedSendsLink } from "./local-queue";
 import { EdgeEndpoints } from "./turn-box-endpoints";
 import { TunnelClient, TunnelClosed } from "./turn-box-tunnel-client";
@@ -353,6 +357,8 @@ type ClientOptions = {
 
 /** After a failed or dropped box socket, the next attempt waits this long (register and claim use HTTP meanwhile). */
 const LINK_RETRY_MS = 15_000;
+/** A claim is held for at most 25 s: without an answer by now, the socket's other end is gone. */
+const CLAIM_TIMEOUT_MS = 40_000;
 
 function nonce() {
 	return Array.from(crypto.getRandomValues(new Uint8Array(8)), (value) =>
@@ -389,6 +395,30 @@ export class TurnBoxEdgeClient {
 			options.endpoints ??
 			new EdgeEndpoints(options.originUrls ?? [], options.edgeUrl);
 		this.options = { ...options, endpoints: this.endpoints };
+		this.claimEndpoints = new EdgeEndpoints([], options.edgeUrl);
+	}
+
+	/** Where claims go when the edge names an address of their own (`claimOrigins`). */
+	private readonly claimEndpoints: EdgeEndpoints;
+	private get claimsApart() {
+		return this.claimEndpoints.list().length > 1;
+	}
+	private get linkEndpoints() {
+		return this.claimsApart ? this.claimEndpoints : this.endpoints;
+	}
+	private claimsOnLink = 0;
+
+	/** Leaves the socket for the preferred address; only between claims, as a claim cut short can lose its turn. */
+	private moveLink() {
+		if (!this.link || this.claimsOnLink > 0) return;
+		if (this.linkBase === this.linkEndpoints.preferred()) return;
+		const socket = this.linkSocket;
+		this.link.closed();
+		this.link = null;
+		this.linkSocket = null;
+		this.linkBase = null;
+		this.linkRetryAt = 0;
+		socket?.close();
 	}
 
 	/** The base URL the box's own socket is open on. */
@@ -406,7 +436,8 @@ export class TurnBoxEdgeClient {
 		if (performance.now() < this.linkRetryAt) return Promise.resolve();
 		const factory = this.options.socket ?? runtimeBoxSocket;
 		this.linkOpening = (async () => {
-			for (const base of this.endpoints.candidates()) {
+			const endpoints = this.linkEndpoints;
+			for (const base of endpoints.candidates()) {
 				const socket = await openBoxSocketWithin(
 					factory,
 					new URL(TURN_BOX_PATHS.link, base).href,
@@ -414,10 +445,11 @@ export class TurnBoxEdgeClient {
 					TURN_BOX_SOCKET_OPEN_TIMEOUT_MS,
 				);
 				if (!socket) {
-					this.endpoints.failed(base);
+					endpoints.failed(base);
 					continue;
 				}
-				this.endpoints.succeeded(base);
+				// An address for claims has proved itself once a claim is answered.
+				if (endpoints === this.endpoints) endpoints.succeeded(base);
 				const tunnel = new TunnelClient((text) => socket.send(text));
 				socket.onMessage((data) => {
 					if (isTunnelFrameText(data)) tunnel.handle(data);
@@ -428,8 +460,8 @@ export class TurnBoxEdgeClient {
 						this.link = null;
 						this.linkSocket = null;
 						this.linkBase = null;
+						this.linkRetryAt = performance.now() + 2_000;
 					}
-					this.linkRetryAt = performance.now() + 2_000;
 				});
 				this.link = tunnel;
 				this.linkSocket = socket;
@@ -458,16 +490,36 @@ export class TurnBoxEdgeClient {
 			},
 			body: JSON.stringify(body),
 		};
-		if (TURN_BOX_TUNNEL_LINK_PATHS.has(path)) {
+		const claiming = path === TURN_BOX_PATHS.claim;
+		if (
+			TURN_BOX_TUNNEL_LINK_PATHS.has(path) &&
+			(claiming || !this.claimsApart)
+		) {
+			if (claiming) this.moveLink();
 			await this.connectLink();
 			if (this.link?.canCarry(init)) {
+				const base = this.linkBase;
+				const apart = claiming && this.claimsApart && base;
+				if (claiming) this.claimsOnLink++;
 				try {
-					return await this.link.fetch(href, init);
+					const response = await this.link.fetch(
+						href,
+						claiming
+							? { ...init, signal: AbortSignal.timeout(CLAIM_TIMEOUT_MS) }
+							: init,
+					);
+					if (apart) {
+						if (response.ok) this.claimEndpoints.succeeded(apart);
+						else this.claimEndpoints.failed(apart);
+					}
+					return response;
 				} catch (error) {
+					if (apart) this.claimEndpoints.failed(apart);
 					// A claim cut mid-call is never sent again (it may have taken a
 					// turn); a heartbeat is harmless to repeat over HTTP.
-					if (!(error instanceof TunnelClosed) || path === TURN_BOX_PATHS.claim)
-						throw error;
+					if (!(error instanceof TunnelClosed) || claiming) throw error;
+				} finally {
+					if (claiming) this.claimsOnLink--;
 				}
 			}
 		}
@@ -501,15 +553,10 @@ export class TurnBoxEdgeClient {
 			this.latestVersion = result.data.latestVersion;
 		this.restartApproved = result.data.restartApproved ?? null;
 		// The edge's current origin addresses (absent: this box's own list stays).
-		if (result.data.origins) {
-			this.endpoints.adopt(result.data.origins);
-			// The box's own socket moves to the preferred address when it changed.
-			if (this.linkBase && this.linkBase !== this.endpoints.preferred()) {
-				const socket = this.linkSocket;
-				this.linkRetryAt = 0;
-				socket?.close();
-			}
-		}
+		// The box's own socket follows at its next claim (moveLink).
+		if (result.data.origins) this.endpoints.adopt(result.data.origins);
+		if (result.data.claimOrigins)
+			this.claimEndpoints.adopt(result.data.claimOrigins);
 		return true;
 	}
 
@@ -570,6 +617,11 @@ export class DeviceEdgeClient {
 	}
 
 	/** The app's heartbeat (shown as online); false once the device is revoked or not enabled. */
+	/** The person's "Ask before using a paid key", as last answered; undefined: not known. */
+	askBeforePaid: boolean | undefined;
+	/** The person's "Switch automatically during outages", answered along with it. */
+	switchesModels: boolean | undefined;
+
 	async register(input: {
 		running: number;
 		name?: string;
@@ -579,9 +631,24 @@ export class DeviceEdgeClient {
 		capabilities?: DeviceCapabilities;
 		/** The sealing public key (base64url) the transit queue seals to. */
 		publicKey?: string;
+		/** Asks for the person's setting about paid keys along with it. */
+		readPaidSetting?: true;
 	}) {
 		const response = await this.call(TURN_BOX_PATHS.deviceRegister, input);
-		await response.body?.cancel().catch(() => undefined);
+		if (input.readPaidSetting) {
+			const answer = (await response.json().catch(() => null)) as {
+				askBeforePaid?: unknown;
+				switchesModels?: unknown;
+			} | null;
+			this.switchesModels =
+				response.ok && typeof answer?.switchesModels === "boolean"
+					? answer.switchesModels
+					: undefined;
+			this.askBeforePaid =
+				response.ok && typeof answer?.askBeforePaid === "boolean"
+					? answer.askBeforePaid
+					: undefined;
+		} else await response.body?.cancel().catch(() => undefined);
 		if (response.status === 403 || response.status === 401) return false;
 		if (!response.ok)
 			throw new Error(`Device registration failed (${response.status}).`);
@@ -788,6 +855,9 @@ export type StandalonePorts = (
 	args: unknown,
 ) => Promise<unknown>;
 
+/** The version of a history the computer built itself (seedHistory). */
+export const SEEDED_HISTORY_VERSION = "local-start";
+
 export class TurnBoxTurnSession {
 	/**
 	 * A turn that runs on the computer alone (local-only chats): same surface as
@@ -860,6 +930,8 @@ export class TurnBoxTurnSession {
 	reportAtFinalize:
 		| { summary: string; eventType: "completed" | "failed" }
 		| undefined = undefined;
+	/** Set in place of a report: a helper here whose turn ended waits to be woken (helper-wait.ts). */
+	waitingFor: string | undefined = undefined;
 	/** Why the turn failed, sent with finalize: the edge records it. */
 	failureAtFinalize: string | undefined = undefined;
 	/** When the edge last confirmed the lease (a renewal, or a checkpoint's piggybacked one). */
@@ -1048,7 +1120,7 @@ export class TurnBoxTurnSession {
 	) {
 		this.itemsFromId = itemsFrom;
 		this.messagesOffset = messagesFrom;
-		this.seededHistory = { version: "local-start", ...history };
+		this.seededHistory = { version: SEEDED_HISTORY_VERSION, ...history };
 	}
 	/**
 	 * The model SDK's settings: the edge proxy as base URL, a placeholder
@@ -1334,6 +1406,29 @@ export class TurnBoxTurnSession {
 			}));
 			return [...(rows ?? []), ...sent];
 		}
+		// This computer keeps the wakes of the chats it runs (local-chat-wakes.ts).
+		if (this.localWakes && op === "wakes")
+			return this.localWakes.answer((args as BoxPortArgs<"wakes">).input);
+		// This computer keeps the chat, so it decides (local-own-model.ts).
+		if (
+			op === "ownModel" &&
+			this.localOwnModel &&
+			(this.standalonePorts || this.contentStaysHereNow())
+		)
+			return this.localOwnModel.answer(
+				this.turn,
+				(args as BoxPortArgs<"ownModel">).request,
+				Boolean(this.standalonePorts),
+			);
+		// This computer keeps the project's threads too (thread-peers.ts in the app).
+		if (
+			(op === "peerThread" || op === "peerSend") &&
+			this.localThreads &&
+			(this.standalonePorts || this.contentStaysHereNow())
+		)
+			return op === "peerThread"
+				? this.localThreads.read((args as BoxPortArgs<"peerThread">).id)
+				: this.localThreads.send(args as BoxPortArgs<"peerSend">);
 		if (queued && op === "peerInboxAccept")
 			for (const id of (args as { ids: readonly string[] }).ids)
 				queued.taken(id);
@@ -1342,6 +1437,29 @@ export class TurnBoxTurnSession {
 
 	/** The app's queue behind this chat's turn (local-queue.ts, set by the runner); absent: none. */
 	queuedSends: QueuedSendsLink | null = null;
+
+	/** The app's wakes for this chat (set by the runner); absent: none are kept here. */
+	localWakes: {
+		readonly answer: (input: WakeInput) => string;
+		/** The chat's and its helpers' (a move to the cloud would lose them). */
+		readonly waiting: () => number;
+		/** A helper's turn: what it still waits for as it ends with these items. */
+		readonly waitsFor?: (items: readonly SessionItem[]) => readonly string[];
+	} | null = null;
+	/** The project's other threads, for a chat this computer keeps (set by the runner); absent: the edge answers. */
+	localThreads: {
+		readonly read: (id?: string) => string;
+		readonly send: (
+			message: BoxPortArgs<"peerSend">,
+		) => Promise<PeerSendAnswer>;
+	} | null = null;
+	/** change_model for the chats this computer keeps (set by the runner); absent: the edge answers. */
+	localOwnModel: Pick<LocalOwnModel, "answer"> | null = null;
+	/**
+	 * The turn's subscription is used up: true when the same turn goes on with
+	 * another one (local-plan-switch.ts), so the caller settles nothing.
+	 */
+	planSpent: ((stopped: SpentPlan) => Promise<boolean>) | null = null;
 
 	private async answerPort<Op extends BoxPortOp>(
 		op: Op,

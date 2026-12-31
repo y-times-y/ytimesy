@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { contextWindowLabel } from "#/domain/context-window-option";
 import { modelDisplayName } from "#/domain/model-display";
+import { noteFirstStep } from "#/features/analytics/first-steps";
 import { ClaudeSignInLine } from "./desktop-sign-in";
 import "./model-picker.css";
 import { type KeyboardEvent, type ReactNode, useMemo, useState } from "react";
@@ -419,6 +420,7 @@ export function HarnessPicker({
 			open={open}
 			onOpenChange={(value) => {
 				setOpen(value);
+				if (value) noteFirstStep("model_picker_opened");
 				if (value) {
 					setFavorites(readModelFavorites());
 					setSearch("");

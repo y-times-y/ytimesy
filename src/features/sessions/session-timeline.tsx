@@ -1,11 +1,4 @@
-import {
-	Check,
-	ChevronRight,
-	Clock3,
-	Copy,
-	LoaderCircle,
-	X,
-} from "lucide-react";
+import { Check, ChevronRight, Copy, LoaderCircle } from "lucide-react";
 import type { ReactNode } from "react";
 import {
 	createContext,
@@ -17,6 +10,7 @@ import {
 	useState,
 } from "react";
 import { toast } from "sonner";
+import { Button } from "#/components/ui/button";
 import { agentCall } from "#/domain/agent-call";
 import { parseAgentMessage } from "#/domain/agent-exchange";
 import {
@@ -47,6 +41,7 @@ import {
 	backgroundCommandStatus,
 } from "#/domain/background-command";
 import { latestCanvasRevision } from "#/domain/canvas";
+import { chatEvent } from "#/domain/chat-event";
 import { checkSummary } from "#/domain/check-summary";
 import {
 	type AgentTaskActivity,
@@ -81,6 +76,7 @@ import {
 	KIND_ICONS,
 	KIND_TAGS,
 } from "#/domain/helper-names";
+import { liveStepOf } from "#/domain/live-step";
 import {
 	LOCAL_CONNECTION_LABEL,
 	type LocalConnection,
@@ -94,6 +90,7 @@ import { secretRequestOutcome } from "#/domain/secret-request";
 import { activityGlyphForToolName } from "#/domain/session-activity";
 import {
 	compactTimelineItems,
+	type ErrorSessionItem,
 	type FileChangeEntry,
 	fileChangesFromSessionItems,
 	isQueuedUserMessage,
@@ -116,18 +113,19 @@ import {
 import { type RowKeyMemory, timelineRowKeys } from "#/domain/timeline-row-keys";
 import { toolActivity, toolDetailTitle } from "#/domain/tool-detail";
 import type { TurnPhase } from "#/domain/turn-phase";
+import { startingTurnLabel } from "#/domain/turn-phase";
 import {
 	reuseUnchangedItems,
 	reuseUnchangedRows,
 	sameJsonValue,
 } from "#/domain/unchanged-items";
 import { userQuestionReply } from "#/domain/user-question";
+import { MESSAGE_SENDERS } from "#/domain/waiting-message";
 import {
 	SetupProjectContext,
 	SetupRequestItem,
 	SetupRequestRow,
 } from "#/features/projects/environment-build-progress";
-import { useAutoGrow } from "../app/use-auto-grow";
 import { CanvasCard, MemoCanvasCard } from "../canvas/canvas-card";
 import {
 	type CanvasFocus,
@@ -154,6 +152,7 @@ import {
 	PastedTextReader,
 	PastedTextTile,
 } from "./attachment-tile";
+import { ChatEventLine } from "./chat-event-line";
 import { ComputerUseRequestCard } from "./computer-use-request-card";
 import { ClaudeSignedOutActions } from "./desktop-sign-in";
 import { FileChangeCounts } from "./file-change-counts";
@@ -161,6 +160,7 @@ import { FileMentionButton } from "./file-mention";
 import { InlineMarkdown } from "./inline-markdown";
 import { LazyDetails } from "./lazy-details";
 import { LiveCollapsible } from "./live-collapsible";
+import { LiveStepLine } from "./live-step-line";
 import { McpServerIcon } from "./mcp-server-icon";
 import {
 	type MemoryMarkerActions,
@@ -179,6 +179,8 @@ import {
 	type PushApprovalActions,
 	PushApprovalCard,
 } from "./push-approval-card";
+import { waitsInTray } from "./queued-tray";
+import type { FailureWayOn } from "./rejected-key";
 import {
 	type SecretRequestActions,
 	SecretRequestCard,
@@ -222,11 +224,9 @@ export function SessionTimeline({
 	pushActions,
 	questionActions,
 	failoverActions,
+	onContinue,
+	wayOn,
 	memoryActions,
-	onRemoveQueued,
-	onEditQueued,
-	onSendQueued,
-	stopping = false,
 	helperLines,
 	senderName,
 	queuedSteering = [],
@@ -272,14 +272,6 @@ export function SessionTimeline({
 		readonly from: string;
 		readonly text: string;
 	}[];
-	/** The user pressed Stop and the turn has not settled yet: queued messages say so. */
-	stopping?: boolean;
-	/** Takes back a message still waiting behind the running turn. */
-	onRemoveQueued?: (messageId: string) => void;
-	/** Replaces a waiting message's text. */
-	onEditQueued?: (messageId: string, text: string) => void;
-	/** Delivers a waiting message after the current step, or now if the turn ended. */
-	onSendQueued?: (messageId: string, text?: string) => void;
 	/** Opens, undoes and checks the memory lines a turn recalled or saved. */
 	memoryActions?: MemoryMarkerActions;
 	/** Save or skip a secret the agent asked for; omitted where nobody can answer. */
@@ -290,6 +282,10 @@ export function SessionTimeline({
 	questionActions?: UserQuestionActions;
 	/** Continue on the fallback a paused turn offers; omitted where nobody can answer. */
 	failoverActions?: FailoverActions;
+	/** Goes on with a request that was cut off; omitted where nobody can send. */
+	onContinue?: () => void;
+	/** The last failure's own way on: its sentence and buttons (rejected-key.tsx). */
+	wayOn?: FailureWayOn | null;
 	recoveryControls?: (messageId: string) => ReactNode;
 	items: readonly SessionItem[];
 	turnStatus: SessionTurnStatus;
@@ -324,9 +320,6 @@ export function SessionTimeline({
 	);
 	const openFile = useStableCallback(onOpenFile);
 	const openCanvas = useStableCallback(onOpenCanvas);
-	const removeQueued = useStableCallback(onRemoveQueued);
-	const editQueued = useStableCallback(onEditQueued);
-	const sendQueued = useStableCallback(onSendQueued);
 	const readPasted = useStableCallback(readPastedText);
 	const stableMemoryActions = useStableActions(memoryActions);
 	const stableSecretActions = useStableActions(secretActions);
@@ -555,13 +548,26 @@ export function SessionTimeline({
 		addHelperFinish(task);
 	const lastItem = presented.at(-1);
 	const awaitingFirstActivity = !lastItem || startsTurn(lastItem);
-	if (showTurnWorking(presented, turnStatus))
+	const step = turnStatus === "running" ? liveStepOf(items) : null;
+	// A slow machine holds up whatever the agent asked for: say so, also under
+	// a command that is still waiting for it.
+	const waking = turnStatus === "running" && turnPhase === "waking";
+	if (step || waking || showTurnWorking(presented, turnStatus))
 		add({
 			key: "working",
 			kind: "working",
 			estimate: 30,
 			content: connection ? (
 				<p className="session-working">{LOCAL_CONNECTION_LABEL[connection]}</p>
+			) : waking ? (
+				<StartingTurn phase={turnPhase} />
+			) : step && !compactingContext(items) ? (
+				<LiveStepLine
+					step={step}
+					{...(awaitingFirstActivity
+						? { quiet: startingTurnLabel(turnPhase) }
+						: {})}
+				/>
 			) : awaitingFirstActivity && !compactingContext(items) ? (
 				<StartingTurn
 					key={lastItem?.id ?? "empty"}
@@ -576,21 +582,22 @@ export function SessionTimeline({
 				</p>
 			),
 		});
-	for (const item of queued)
+	const goesOn =
+		onContinue &&
+		turnStatus !== "running" &&
+		lastItem?.kind === "error" &&
+		lastItem.needs === "continue" &&
+		!queued.length
+			? { itemId: lastItem.id, run: onContinue }
+			: null;
+	// The messages people wrote wait on the message box (queued-tray.tsx).
+	for (const item of queued.filter((item) => !waitsInTray(item)))
 		add({
 			key: item.id,
 			kind: "userMessage",
 			queued: true,
 			estimate: 60,
-			content: (
-				<QueuedMessage
-					item={item}
-					stopping={stopping}
-					onRemove={removeQueued}
-					onEdit={editQueued}
-					onSend={sendQueued}
-				/>
-			),
+			content: <QueuedLine item={item} />,
 		});
 	for (const message of queuedSteering)
 		add({
@@ -656,32 +663,36 @@ export function SessionTimeline({
 			<SenderContext.Provider value={senderName ?? null}>
 				<AppChangeDecisions.Provider value={appDecisions}>
 					<AgentMentionContext.Provider value={mentions}>
-						<VirtualTranscript
-							entries={entries}
-							first={
-								olderItems
-									? {
-											kind: "older",
-											height: OLDER_ROW_HEIGHT,
-											content: olderItems.loading ? (
-												<LoaderCircle size={14} aria-label="Loading" />
-											) : null,
-										}
-									: undefined
-							}
-							followEnd={autoScroll}
-							followKey={
-								trailing
-									? "environment-setup"
-									: (queued.at(-1)?.id ?? sentMessageId(presented))
-							}
-							onNearStart={
-								olderItems && !olderItems.loading
-									? olderItems.onLoad
-									: undefined
-							}
-							onAtEnd={onReaderAtEnd}
-						/>
+						<GoesOn.Provider value={goesOn}>
+							<WayOn.Provider value={wayOn ?? null}>
+								<VirtualTranscript
+									entries={entries}
+									first={
+										olderItems
+											? {
+													kind: "older",
+													height: OLDER_ROW_HEIGHT,
+													content: olderItems.loading ? (
+														<LoaderCircle size={14} aria-label="Loading" />
+													) : null,
+												}
+											: undefined
+									}
+									followEnd={autoScroll}
+									followKey={
+										trailing
+											? "environment-setup"
+											: (queued.at(-1)?.id ?? sentMessageId(presented))
+									}
+									onNearStart={
+										olderItems && !olderItems.loading
+											? olderItems.onLoad
+											: undefined
+									}
+									onAtEnd={onReaderAtEnd}
+								/>
+							</WayOn.Provider>
+						</GoesOn.Provider>
 					</AgentMentionContext.Provider>
 				</AppChangeDecisions.Provider>
 			</SenderContext.Provider>
@@ -769,6 +780,44 @@ const MemoPushApprovalCard = memo(PushApprovalCard);
 const MemoModelSwitchCard = memo(ModelSwitchCard);
 
 /** A user message's recovery controls, drawn again when the controls change. */
+/** The cut-off request the chat can go on with: the newest item only. */
+const GoesOn = createContext<{ itemId: string; run: () => void } | null>(null);
+
+function ContinueButton({ itemId }: { itemId: string }) {
+	const goesOn = useContext(GoesOn);
+	if (goesOn?.itemId !== itemId) return null;
+	return (
+		<Button type="button" size="sm" variant="ghost" onClick={goesOn.run}>
+			Continue
+		</Button>
+	);
+}
+
+const WayOn = createContext<FailureWayOn | null>(null);
+
+function FailureRow({ item }: { item: ErrorSessionItem }) {
+	const offered = useContext(WayOn);
+	const wayOn = offered?.itemId === item.id ? offered : null;
+	return (
+		<div className="session-activity" data-kind="error" role="alert">
+			<p>
+				<ActivityIcon glyph="error" />
+				<span
+					className="session-activity-title"
+					title={visibleErrorDetail(item)}
+				>
+					{wayOn?.message ?? visibleErrorMessage(item)}
+				</span>
+				{item.needs === "claude-code-sign-in" ? (
+					<ClaudeSignedOutActions />
+				) : null}
+				<ContinueButton itemId={item.id} />
+			</p>
+			{wayOn?.actions}
+		</div>
+	);
+}
+
 const RecoveryControls = memo(function RecoveryControls({
 	messageId,
 	render,
@@ -1091,130 +1140,11 @@ function MessageAttachments({
 	);
 }
 
-const QueuedMessage = memo(function QueuedMessage({
-	item,
-	stopping = false,
-	onRemove,
-	onEdit,
-	onSend,
-}: {
-	item: UserMessageItem;
-	stopping?: boolean;
-	onRemove?: (messageId: string) => void;
-	onEdit?: (messageId: string, text: string) => void;
-	onSend?: (messageId: string, text?: string) => void;
-}) {
-	const [draft, setDraft] = useState<string | null>(null);
-	const editField = useRef<HTMLTextAreaElement>(null);
-	useAutoGrow(editField, draft ?? "");
-	const editing = draft !== null;
-	const shown = (draft ?? item.text).trim();
-	// The setup's request waiting its turn: one line, not its paragraph.
-	if (isSetupRequestMessage(item.text)) return <SetupRequestRow />;
-	return (
-		<div
-			className="session-message"
-			data-slot="message"
-			data-role="user"
-			data-queued="true"
-		>
-			<MessageAttachments attachments={item.attachments} />
-			{editing ? (
-				<textarea
-					ref={editField}
-					className="session-queued-edit"
-					aria-label="Edit queued message"
-					rows={Math.min(8, Math.max(2, draft.split("\n").length))}
-					value={draft}
-					onChange={(event) => setDraft(event.currentTarget.value)}
-				/>
-			) : (
-				<p>
-					<MentionText text={item.text} />
-				</p>
-			)}
-			<p className="session-queued-note" role="status">
-				<Clock3 size={14} strokeWidth={1.5} aria-hidden="true" />
-				<span>
-					{item.heldForSetup
-						? "Waiting for setup"
-						: stopping
-							? "Stopping…"
-							: item.released
-								? "Sending now (after any running tool)"
-								: "Queued in this chat"}
-				</span>
-				{/* A message in a computer's own queue: only what the app holding it takes. */}
-				{onEdit && (!item.onComputer || item.changeable) ? (
-					editing ? (
-						<>
-							<button
-								type="button"
-								className="session-queued-action"
-								onClick={() => {
-									if (!shown) return;
-									onEdit(item.id, shown);
-									setDraft(null);
-								}}
-							>
-								Save
-							</button>
-							<button
-								type="button"
-								className="session-queued-action"
-								onClick={() => setDraft(null)}
-							>
-								Cancel
-							</button>
-						</>
-					) : (
-						<button
-							type="button"
-							className="session-queued-action"
-							aria-label="Edit queued message"
-							onClick={() => setDraft(item.text)}
-						>
-							Edit
-						</button>
-					)
-				) : null}
-				{onSend &&
-				(!item.onComputer || item.changeable) &&
-				!item.heldForSetup &&
-				!item.released ? (
-					<button
-						type="button"
-						className="session-queued-action"
-						aria-label="Send queued message"
-						title={
-							item.released
-								? "Sending now, after any running tool"
-								: "Send now: the agent reads it right away, after any running tool"
-						}
-						disabled={!shown}
-						onClick={() => {
-							if (!shown) return;
-							onSend(item.id, editing ? shown : undefined);
-							setDraft(null);
-						}}
-					>
-						Send
-					</button>
-				) : null}
-				{onRemove && item.changeable !== false ? (
-					<button
-						type="button"
-						aria-label="Remove queued message"
-						title="Remove this message before it is delivered"
-						onClick={() => onRemove(item.id)}
-					>
-						<X size={14} strokeWidth={1.5} aria-hidden="true" />
-					</button>
-				) : null}
-			</p>
-		</div>
-	);
-});
+/** What waits that nobody wrote: an event, or the setup's request (one line, not its paragraph). */
+function QueuedLine({ item }: { item: UserMessageItem }) {
+	const event = chatEvent(item);
+	return event ? <ChatEventLine event={event} /> : <SetupRequestRow />;
+}
 
 const TimelineRowView = memo(function TimelineRowView({
 	row,
@@ -1386,6 +1316,9 @@ function SessionItemView({
 			}
 			// The setup's own request: one line and the build it ran after.
 			if (isSetupRequestMessage(item.text)) return <SetupRequestItem />;
+			// Nobody typed it: a command ended, a wake fired.
+			const event = chatEvent(item);
+			if (event) return <ChatEventLine event={event} />;
 			// A request or answer between agents: one folded line.
 			const exchange = parseAgentMessage(item.text);
 			if (exchange) return <AgentExchangeLine message={exchange} />;
@@ -1413,6 +1346,11 @@ function SessionItemView({
 					data-role="user"
 					data-sending={item.sending ? "true" : undefined}
 				>
+					{item.sentBy === "super-agent" ? (
+						<span className="session-message-sender">
+							{MESSAGE_SENDERS[item.sentBy]}
+						</span>
+					) : null}
 					<MessageAttachments attachments={item.attachments} />
 					<p>
 						<MentionText text={item.text} />
@@ -1607,7 +1545,6 @@ function SessionItemView({
 					data-status={item.status}
 					data-live={live ? "true" : undefined}
 					data-nested={nested ? "true" : undefined}
-					open
 				>
 					<summary>
 						<ActivityIcon glyph="edit" />
@@ -1847,22 +1784,7 @@ function SessionItemView({
 				</div>
 			);
 		case "error":
-			return (
-				<div className="session-activity" data-kind="error" role="alert">
-					<p>
-						<ActivityIcon glyph="error" />
-						<span
-							className="session-activity-title"
-							title={visibleErrorDetail(item)}
-						>
-							{visibleErrorMessage(item)}
-						</span>
-						{item.needs === "claude-code-sign-in" ? (
-							<ClaudeSignedOutActions />
-						) : null}
-					</p>
-				</div>
-			);
+			return <FailureRow item={item} />;
 		case "modelSwitch":
 			return (
 				<div
@@ -1882,6 +1804,7 @@ function SessionItemView({
 		case "notice":
 			// A wake-up turn's silent start, where its answer would run on from
 			// the previous one (groupTimelineRows): a quiet turn break.
+			if (item.event) return <ChatEventLine event={item.event} />;
 			if (item.wake)
 				return <hr className="session-turn-break" data-kind="wake" />;
 			if (item.stopped)

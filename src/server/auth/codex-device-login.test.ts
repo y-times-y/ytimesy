@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { noteConnectStep } from "../adapters/connect-steps";
 import { database } from "../adapters/database";
 import {
 	advanceCodexDeviceLogin,
@@ -7,6 +8,7 @@ import {
 } from "./codex-device-login";
 import { seal, unseal } from "./token-vault";
 
+vi.mock("../adapters/connect-steps", () => ({ noteConnectStep: vi.fn() }));
 vi.mock("../adapters/database", () => ({ database: vi.fn() }));
 vi.mock("./token-vault", () => ({ seal: vi.fn(), unseal: vi.fn() }));
 
@@ -15,6 +17,7 @@ type Row = {
 	encrypted_codex_auth: string | null;
 	encrypted_device_login: string | null;
 	plan_type?: string | null;
+	limited_until?: string | null;
 };
 let row: Row | undefined;
 const statements: string[] = [];
@@ -40,9 +43,13 @@ function query(sql: string, params: unknown[] = []) {
 			status: row?.status ?? "disconnected",
 			encrypted_codex_auth: row?.encrypted_codex_auth ?? null,
 			encrypted_device_login: params[1] as string,
+			limited_until: row?.limited_until ?? null,
 		};
 	} else if (sql.includes("status='connected'")) {
 		row = {
+			limited_until: sql.includes("limited_until=null")
+				? null
+				: (row?.limited_until ?? null),
 			status: "connected",
 			encrypted_codex_auth: params[1] as string,
 			encrypted_device_login: null,
@@ -59,6 +66,7 @@ function query(sql: string, params: unknown[] = []) {
 beforeEach(() => {
 	row = undefined;
 	statements.length = 0;
+	vi.mocked(noteConnectStep).mockClear();
 	// Like the real vault: a blob opens only with the binding it was sealed with.
 	const bound = (binding?: { purpose?: string; userId?: string | null }) =>
 		`${binding?.purpose ?? "none"}/${binding?.userId ?? "none"}`;
@@ -165,6 +173,12 @@ it("exchanges an approved code and stores the login where turns read it", async 
 	expect(await advanceCodexDeviceLogin("user")).toEqual({
 		status: "connected",
 	});
+	// Polled again while the page is open: still one start and one finish.
+	await advanceCodexDeviceLogin("user");
+	expect(vi.mocked(noteConnectStep).mock.calls).toEqual([
+		["user", "chatgpt", "started"],
+		["user", "chatgpt", "connected"],
+	]);
 	const exchange = fetch.mock.calls.find(([url]) =>
 		String(url).endsWith("/oauth/token"),
 	)?.[1] as RequestInit;
@@ -195,6 +209,35 @@ it("exchanges an approved code and stores the login where turns read it", async 
 	expect(await advanceCodexDeviceLogin("user")).toEqual({
 		status: "connected",
 	});
+});
+
+it("a new sign-in is not held back by the limit of the one before", async () => {
+	issuer({
+		"/api/accounts/deviceauth/usercode": userCode,
+		"/api/accounts/deviceauth/token": () =>
+			Response.json({
+				authorization_code: "code-1",
+				code_challenge: "challenge",
+				code_verifier: "verifier-1",
+			}),
+		"/oauth/token": () =>
+			Response.json({
+				id_token: idToken,
+				access_token: accessToken,
+				refresh_token: "refresh-1",
+			}),
+	});
+	row = {
+		status: "connected",
+		encrypted_codex_auth: "sealed:codex-auth/user:{}",
+		encrypted_device_login: null,
+		limited_until: "2099-01-01T00:00:00Z",
+	};
+	await startCodexDeviceLogin("user");
+	expect(await advanceCodexDeviceLogin("user")).toEqual({
+		status: "connected",
+	});
+	expect(row?.limited_until).toBeNull();
 });
 
 it("clears an expired code and asks the user to sign in again", async () => {

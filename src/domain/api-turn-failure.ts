@@ -14,6 +14,9 @@ import {
 	FOLDER_ACCESS_DETAIL,
 	FOLDER_ACCESS_ERROR,
 	FOLDER_ACCESS_MESSAGE,
+	FOLDER_STOPPED_DETAIL,
+	FOLDER_STOPPED_ERROR,
+	FOLDER_STOPPED_MESSAGE,
 } from "./folder-access";
 import { ModelConnectionFailure } from "./model-connection-failure";
 import {
@@ -22,6 +25,7 @@ import {
 } from "./project-secret";
 import { redactSecrets } from "./redact-secrets";
 import { VerificationPolicyFailure } from "./task-integration-checks";
+import { MODEL_ENDPOINT_REFUSED, TURN_ACCESS_ENDED } from "./turn-box-protocol";
 import {
 	Y_SQUARED_CLAUDE_RUNNER_REFUSAL,
 	Y_SQUARED_CLAUDE_RUNNER_UNREACHABLE,
@@ -594,7 +598,7 @@ export class SafeApiModelFailure extends Error {
 export class UnsupportedEdgeModelEndpoint extends Error {
 	constructor() {
 		super(
-			"Custom model endpoints are not supported by the Cloudflare executor. Select an official provider connection.",
+			"Cloud chats can't call this model endpoint's address. Change it in Settings > Agents, or pick another model.",
 		);
 		this.name = "UnsupportedEdgeModelEndpoint";
 	}
@@ -1019,6 +1023,10 @@ export function visibleErrorMessage(item: {
 	return item.message;
 }
 
+/** The person's own key was refused; the chat reads it to offer a way on (rejected-key.ts). */
+export const REFUSED_BY_PROVIDER_MESSAGE =
+	"Your API key was rejected. Replace it in Settings > Agents.";
+
 export function apiModelFailureMessage(error: unknown): string {
 	if (
 		error instanceof ClaudeRunnerRequired ||
@@ -1083,6 +1091,10 @@ export function apiModelFailureMessage(error: unknown): string {
 			error.statusCode === 400 ||
 			error.statusCode === 413 ||
 			error.statusCode === 422;
+		if (detail.includes(TURN_ACCESS_ENDED))
+			return "ytimesy lost its place in this turn. Your work is saved; retry to continue.";
+		if (error.statusCode === 403 && detail.includes(MODEL_ENDPOINT_REFUSED))
+			return new UnsupportedEdgeModelEndpoint().message;
 		if (error.statusCode === 403 && /18\+ age confirmation/i.test(detail))
 			return "OpenRouter requires a one-time 18+ age confirmation for this model. Open Meta in the model selector and choose Confirm 18+, complete it in OpenRouter, then retry. Your work is preserved. No fallback was used.";
 		if (error.statusCode === 400 && rejectsAssistantPrefill(detail))
@@ -1091,8 +1103,7 @@ export function apiModelFailureMessage(error: unknown): string {
 			return "Your API provider account is out of credit. Add credit with that provider, or pick another model. Your work is saved.";
 		if (code === "rate_limit_exceeded")
 			return "Your model provider is limiting requests right now. Wait a minute, then retry.";
-		if (code === "invalid_api_key")
-			return "Your API key was rejected. Replace it in Settings > Agents.";
+		if (code === "invalid_api_key") return REFUSED_BY_PROVIDER_MESSAGE;
 		if (
 			code === "model_not_found" ||
 			code === "invalid_model" ||
@@ -1122,7 +1133,7 @@ export function apiModelFailureMessage(error: unknown): string {
 			case 200:
 				return "The model's answer was cut off partway. Your work is saved; check it, then retry.";
 			case 401:
-				return "Your API key was rejected. Replace it in Settings > Agents.";
+				return REFUSED_BY_PROVIDER_MESSAGE;
 			case 402:
 				return "Your API provider account is out of credit. Add credit with that provider, or pick another model. Your work is saved.";
 			case 403:
@@ -1203,6 +1214,11 @@ export function visibleErrorDetail(item: {
 		item.message === FOLDER_ACCESS_MESSAGE
 	)
 		return FOLDER_ACCESS_DETAIL;
+	if (
+		cause.startsWith(FOLDER_STOPPED_ERROR) ||
+		item.message === FOLDER_STOPPED_MESSAGE
+	)
+		return FOLDER_STOPPED_DETAIL;
 	if (/^RangeError: Request payload too large/i.test(cause))
 		return "RangeError: the request body went over its size limit. Nothing was lost; your work is saved.";
 	const name = /^((?:[A-Z][A-Za-z0-9]{0,38})?(?:Error|Exception))\b/.exec(

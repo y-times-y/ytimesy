@@ -376,8 +376,15 @@ export function pushCommit(input: {
 	readonly lease?: string;
 }) {
 	const ref = `refs/heads/${input.branch}`;
-	// A remote name is pushed to by its URL, so no remote-tracking ref is written.
-	const remote = /^[\w.-]+$/.test(input.remote)
+	// A remote name is pushed to by its URL, so no remote-tracking ref is written
+	// by an older git; a newer one finds the remote by that URL and writes it.
+	const named = /^[\w.-]+$/.test(input.remote);
+	const tracking = `refs/remotes/${input.remote}/${input.branch}`;
+	const place = { cwd: input.cwd, env: input.env };
+	const tracked = () =>
+		tryGit(["rev-parse", "--quiet", "--verify", tracking], place);
+	const untracked = named && !tracked();
+	const remote = named
 		? git(["remote", "get-url", "--push", input.remote], {
 				cwd: input.cwd,
 				env: input.env,
@@ -393,6 +400,7 @@ export function pushCommit(input: {
 		],
 		{ cwd: input.cwd, env: input.env, timeout: PUSH_TIMEOUT_MS },
 	);
+	if (untracked && tracked()) tryGit(["update-ref", "-d", tracking], place);
 }
 
 /** The current branch name, or null when HEAD is detached. */

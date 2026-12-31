@@ -2,8 +2,8 @@
 .project-picker .add-project-panel-header {
 	display: flex;
 	align-items: center;
-	gap: 4px;
-	padding: 2px 4px 6px;
+	gap: 2px;
+	padding: var(--menu-pad) var(--menu-pad) 0;
 }
 .add-project-panel-header h2 {
 	margin: 0;
@@ -11,11 +11,15 @@
 	font-weight: 600;
 	color: var(--list-text-strong);
 }
+/* No way back (the first project): the title starts where the rows' icons do. */
+.add-project-panel-header h2:first-child {
+	padding: 6px var(--list-row-pad-x) 0;
+}
 .add-project-panel-back {
 	display: grid;
 	place-items: center;
-	width: 28px;
-	height: 28px;
+	width: 24px;
+	height: var(--list-row-height);
 	border: 0;
 	border-radius: var(--list-row-radius);
 	background: transparent;
@@ -26,12 +30,12 @@
 	background: var(--list-hover-bg);
 	color: var(--list-text-strong);
 }
-/* One action per row: the same height, icon column and left edge as the project rows. */
+/* One action per row: words only, the same height and left edge as the project rows. */
 .add-project-panel-actions {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
-	padding: 0;
+	padding: var(--menu-pad);
+	border-bottom: 1px solid var(--menu-divider);
 }
 .add-project-panel-actions :is(a, button) {
 	display: flex;
@@ -51,16 +55,13 @@
 	white-space: nowrap;
 	cursor: pointer;
 }
+/* The folder button has an icon where it stands alone (open-folder.tsx). */
 .add-project-panel-actions :is(a, button) svg {
-	flex-shrink: 0;
-	color: var(--list-icon-color);
+	display: none;
 }
 .add-project-panel-actions :is(a, button):hover {
 	background: var(--list-hover-bg);
 	color: var(--list-text-strong);
-}
-.add-project-panel-actions :is(a, button):hover svg {
-	color: var(--list-icon-color-active);
 }
 .add-project-panel-actions :is(a, button):disabled {
 	opacity: 0.5;
@@ -69,5 +70,4 @@
 .add-project-panel-list {
 	min-height: 0;
 	max-height: 220px;
-	padding: 0;
 }

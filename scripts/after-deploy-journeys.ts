@@ -20,6 +20,7 @@ import {
 	missingReply,
 	type PathId,
 	type PathOutcome,
+	problemAfterMessage,
 	replyHolds,
 } from "./after-deploy-plan";
 
@@ -44,6 +45,25 @@ export function modelKey(label: string) {
 		.replace(/^.*\//, "")
 		.replace(/[\s_-]+/g, "")
 		.trim();
+}
+
+/**
+ * The first list that has a wanted model: the one already shown, else each
+ * provider's in turn. `seen` is every model read, for the failure's message.
+ */
+export async function findInProviders(
+	shown: readonly string[],
+	providers: number,
+	open: (index: number) => Promise<readonly string[]>,
+	wanted: (labels: readonly string[]) => boolean,
+) {
+	let offered = shown;
+	const seen = new Set(shown);
+	for (let index = 0; index < providers && !wanted(offered); index++) {
+		offered = await open(index);
+		for (const label of offered) seen.add(label);
+	}
+	return { offered, seen: [...seen] };
 }
 
 /** The first preferred model the picker offers (and not `except`), as the picker labels it. */
@@ -171,6 +191,10 @@ async function dismissBanner(page: Page) {
 			.catch(() => {});
 }
 
+/** The subscriptions in the model menu's rail (ChatGPT, Claude, ...). */
+const PROVIDERS =
+	'nav[aria-label="Model providers"] button.model-provider-subscription';
+
 async function pickModel(
 	page: Page,
 	preferred: readonly string[],
@@ -180,23 +204,38 @@ async function pickModel(
 	await trigger.waitFor({ state: "visible", timeout: 20_000 });
 	await trigger.click();
 	const options = page.locator("[data-model-option]");
-	await options
-		.first()
-		.waitFor({ state: "visible", timeout: 15_000 })
-		.catch(() => fail("the model picker listed no models"));
-	const offered = await options.evaluateAll((all) =>
-		all.map(
-			(e) =>
-				((e as HTMLElement).title || e.textContent || "")
-					.split(" · ")[0]
-					?.trim() ?? "",
-		),
+	const listed = async () => {
+		await options
+			.first()
+			.waitFor({ state: "visible", timeout: 15_000 })
+			.catch(() => fail("the model picker listed no models"));
+		return options.evaluateAll((all) =>
+			all.map(
+				(e) =>
+					((e as HTMLElement).title || e.textContent || "")
+						.split(" · ")[0]
+						?.trim() ?? "",
+			),
+		);
+	};
+	// The menu lists one provider at a time and opens on the one used last, so
+	// a model missing from the first list may be in the next.
+	const providers = page.locator(PROVIDERS);
+	const { offered, seen } = await findInProviders(
+		await listed(),
+		await providers.count(),
+		async (index) => {
+			await providers.nth(index).click();
+			await page.waitForTimeout(300);
+			return listed();
+		},
+		(labels) => chooseModel(labels, preferred, except) !== null,
 	);
 	const label = chooseModel(offered, preferred, except);
 	if (!label) {
 		await page.keyboard.press("Escape");
 		return fail(
-			`none of ${preferred.join(", ")} is offered (the picker lists ${offered.join(", ") || "nothing"}); is the test account's ChatGPT subscription connected?`,
+			`none of ${preferred.join(", ")} is offered (the picker lists ${seen.join(", ") || "nothing"}); is the test account's ChatGPT subscription connected?`,
 		);
 	}
 	const index = offered.indexOf(label);
@@ -211,12 +250,8 @@ async function pickModel(
 	return label;
 }
 
-/** Error notices and model-unavailable cards on the page now (new ones after a send are the turn's). */
-async function problemCount(page: Page) {
-	return page
-		.locator("[data-kind=error], section[aria-label='Model unavailable']")
-		.count();
-}
+/** Error notices and model-unavailable cards. */
+const PROBLEMS = "[data-kind=error], section[aria-label='Model unavailable']";
 
 async function send(page: Page, text: string) {
 	const composer = page.locator(COMPOSER).first();
@@ -231,26 +266,16 @@ async function send(page: Page, text: string) {
 }
 
 /** Waits for a finished reply that contains `word`; fails early on the chat's error notice. */
-async function waitForReply(
-	page: Page,
-	word: string,
-	timeoutMs: number,
-	problemsBefore: number,
-) {
+async function waitForReply(page: Page, word: string, timeoutMs: number) {
 	const end = Date.now() + timeoutMs;
 	let lastReply: string | null = null;
 	while (Date.now() < end) {
 		const state = await page.evaluate(
-			([before]) => {
+			([problems]) => {
 				const replies = [
 					...document.querySelectorAll("[data-role=assistant]"),
 				] as HTMLElement[];
 				const asked = [...document.querySelectorAll("[data-role=user]")].at(-1);
-				const problems = [
-					...document.querySelectorAll(
-						"[data-kind=error], section[aria-label='Model unavailable']",
-					),
-				].map((e) => (e as HTMLElement).innerText.trim().slice(0, 200));
 				return {
 					finished: replies
 						.filter((r) => !r.dataset.streaming)
@@ -264,14 +289,23 @@ async function waitForReply(
 									Node.DOCUMENT_POSITION_FOLLOWING,
 						)
 						.map((r) => r.innerText),
-					problem: problems.length > before ? (problems.at(-1) ?? null) : null,
+					// Messages and errors, in the order the chat shows them.
+					rows: (
+						[
+							...document.querySelectorAll(`[data-role=user], ${problems}`),
+						] as HTMLElement[]
+					).map((e) => ({
+						kind: e.dataset.role === "user" ? "user" : "problem",
+						text: e.innerText.trim().slice(0, 200),
+					})) as { kind: "user" | "problem"; text: string }[],
 				};
 			},
-			[problemsBefore] as const,
+			[PROBLEMS] as const,
 		);
 		if (state.finished.some((reply) => replyHolds(reply, word))) return;
 		lastReply = state.answers.at(-1) ?? lastReply;
-		if (state.problem) fail(`the chat showed an error: ${state.problem}`);
+		const problem = problemAfterMessage(state.rows, word);
+		if (problem) fail(`the chat showed an error: ${problem}`);
 		await page.waitForTimeout(1000);
 	}
 	fail(missingReply(word, lastReply, timeoutMs));
@@ -510,23 +544,21 @@ export async function runJourneys(
 				firstModel = await pickModel(activePage, FIRST_MODELS);
 				log(`  model: ${firstModel}`);
 				turns++;
-				const before = await problemCount(activePage);
 				await send(
 					activePage,
 					`Reply with exactly the word ${word.first} and nothing else.`,
 				);
-				await waitForReply(activePage, word.first, replyTimeout, before);
+				await waitForReply(activePage, word.first, replyTimeout);
 			},
 			"switch-model": async () => {
 				secondModel = await pickModel(activePage, SECOND_MODELS, firstModel);
 				log(`  model: ${secondModel}`);
 				turns++;
-				const before = await problemCount(activePage);
 				await send(
 					activePage,
 					`Reply with exactly the word ${word.second} and nothing else.`,
 				);
-				await waitForReply(activePage, word.second, replyTimeout, before);
+				await waitForReply(activePage, word.second, replyTimeout);
 				if (await activePage.locator("[data-kind=modelSwitch]").count())
 					fail(
 						`the turn moved to another model: ${(await activePage.locator("[data-kind=modelSwitch]").last().innerText()).slice(0, 200)}`,
@@ -607,12 +639,11 @@ export async function runJourneys(
 					.waitFor({ state: "visible", timeout: 20_000 })
 					.catch(() => fail("the Super agent has no composer"));
 				turns++;
-				const before = await problemCount(activePage);
 				await send(
 					activePage,
 					`Reply with exactly the word ${word.superAgent} and nothing else. Do not use any tool.`,
 				);
-				await waitForReply(activePage, word.superAgent, replyTimeout, before);
+				await waitForReply(activePage, word.superAgent, replyTimeout);
 			},
 			"reload-keeps-state": async () => {
 				await activePage.goto(

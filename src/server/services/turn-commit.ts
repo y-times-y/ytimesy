@@ -31,6 +31,7 @@ import {
 	ChatPublicationSkipped,
 	PartlyPublished,
 	publishCompletedSessionTurn,
+	pushedBranchHasWork,
 	type TurnGitRuntime,
 	type TurnPublication,
 	turnPublicationExcluded,
@@ -221,13 +222,18 @@ async function commitChatTurn(
 	// branch itself) still gets one, so the agent never has to ask for one.
 	// A chat that already shows a pull request is left alone: no GitHub read.
 	const openMissing = !pending.size;
-	if (
-		openMissing &&
-		(!current.workingBranch ||
+	if (openMissing) {
+		const primary = committed.find(
+			({ repo }) => repo.fullName === project.fullName,
+		);
+		if (
+			!current.workingBranch ||
+			!primary ||
 			items.some(hasOpenedPullRequest) ||
-			!committed.some(({ repo }) => repo.fullName === project.fullName))
-	)
-		return notice;
+			!(await pushedBranchHasWork(host, session.providerRef, primary.directory))
+		)
+			return notice;
+	}
 	const facts = handoffFactsFromItems(items);
 	return {
 		...notice,

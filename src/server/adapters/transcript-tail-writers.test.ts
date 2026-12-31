@@ -107,7 +107,7 @@ const rowIds = async () =>
 		)
 	).rows.map((row) => row.item_id);
 
-it("the stale-turn sweep keeps the turn's rows, appends its error once and folds them into the array", async () => {
+it("the stale-turn sweep keeps the turn's rows, and appends its error once", async () => {
 	await chatWithLiveTail();
 	await db.query(
 		`insert into api_turn(id,session_id,user_id,state,heartbeat_at,executor,lease_id,items)
@@ -120,12 +120,11 @@ it("the stale-turn sweep keeps the turn's rows, appends its error once and folds
 	expect(await expireApiTurnLeases()).toBe(1);
 	const after = await state();
 	const expected = ["u1", "a1", "u2", "a2", "a3", `${turnId}:lost`];
-	expect(ids(after.items)).toEqual(expected);
 	expect(ids(after.eff)).toEqual(expected);
 	expect(await rowIds()).toEqual(expected);
 });
 
-it("a failed (abandoned) turn folds the rows too", async () => {
+it("a failed (abandoned) turn keeps its rows too", async () => {
 	await chatWithLiveTail();
 	await db.query(
 		`insert into api_turn(id,session_id,user_id,state,heartbeat_at,executor,lease_id,items)
@@ -135,7 +134,7 @@ it("a failed (abandoned) turn folds the rows too", async () => {
 	const { abandonApiTurn } = await import("./api-turns");
 	await abandonApiTurn(turnId, lease);
 	const after = await state();
-	expect(ids(after.items)).toEqual([
+	expect(ids(after.eff)).toEqual([
 		"u1",
 		"a1",
 		"u2",
@@ -143,7 +142,7 @@ it("a failed (abandoned) turn folds the rows too", async () => {
 		"a3",
 		`${turnId}:lost`,
 	]);
-	expect(ids(after.eff)).toEqual(ids(after.items));
+	expect(await rowIds()).toEqual(ids(after.eff));
 });
 
 it("replacing a settled card keeps the turn's rows items", async () => {

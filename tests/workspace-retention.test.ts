@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import { type Freestyle, FreestyleApiError } from "freestyle";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { snapshotSupportsRetention } from "../src/domain/workspace-retention";
@@ -14,6 +13,13 @@ import {
 	settleRetainedWorkspaces,
 	touchWorkspaceRetention,
 } from "../src/server/adapters/freestyle/workspace-retention";
+import {
+	defaultChatProject,
+	MIGRATED_DATABASE_TIMEOUT,
+	migratedDatabase,
+	seedProject,
+	seedUsers,
+} from "./support/migrated-database";
 
 let db: PGlite;
 const query = async (sql: string, params: unknown[] = []) => {
@@ -38,22 +44,10 @@ vi.mock("../src/server/adapters/projects", () => ({
 const session = "00000000-0000-4000-8000-000000000001";
 const resources = { cpu: 2, memory: 4096, storage: 16384 };
 beforeAll(async () => {
-	db = new PGlite();
-	await db.exec(`create role anon; create role authenticated; create table auth_user(id text primary key); insert into auth_user values('alice');
-	create table agent_session(id uuid primary key,user_id text,project_id text,provider_ref text,turn_status text,task_placement text,agent_role text);
-	create table api_turn(session_id uuid,state text); create table workspace(id text,user_id text); create table environment_build(id text,workspace_id text);`);
-	for (const file of [
-		"20261003020000_infrastructure_usage",
-		"20261003021000_infrastructure_vm_identity",
-		"20261003022000_workspace_retention",
-		"20261003024000_infrastructure_zero_runtime",
-		"20261013060000_infrastructure_vm_lease",
-		"20261020130000_infrastructure_usage_windows",
-		"20261026120000_infrastructure_usage_total",
-		"20261110120000_infrastructure_usage_window_start",
-	])
-		await db.exec(readFileSync(`supabase/migrations/${file}.sql`, "utf8"));
-});
+	db = await migratedDatabase();
+	await seedUsers(db, "alice");
+	await defaultChatProject(db, await seedProject(db, "alice"));
+}, MIGRATED_DATABASE_TIMEOUT);
 beforeEach(async () => {
 	vi.stubEnv("YTIMESY_WORKSPACE_RETENTION", "true");
 	vi.stubEnv("YTIMESY_INFRASTRUCTURE_ADMISSION", "true");
@@ -62,10 +56,10 @@ beforeEach(async () => {
 	vi.stubEnv("YTIMESY_FLEET_MONTHLY_MICRO_USD", "500000000");
 	vi.stubEnv("YTIMESY_FLEET_LIFETIME_MICRO_USD", "7000000000");
 	await db.exec(
-		"truncate infrastructure_usage_window,workspace_retention,infrastructure_vm_lease,infrastructure_vm_admission,infrastructure_usage_reservation,agent_session,api_turn;",
+		"truncate infrastructure_usage_window,workspace_retention,infrastructure_vm_lease,infrastructure_vm_admission,infrastructure_usage_reservation,agent_session,api_turn cascade;",
 	);
 	await query(
-		"insert into agent_session values($1,'alice','project','source','completed','fresh')",
+		"insert into agent_session(id,user_id,harness,provider_ref,turn_status,task_placement) values($1,'alice','api','source','completed','fresh')",
 		[session],
 	);
 	await query(
@@ -299,7 +293,10 @@ it.each([{ public: true }, { mismatch: true }, { recent: true }])(
 	},
 );
 it("blocks queued shared-child work before touching the provider", async () => {
-	await query("insert into api_turn values($1,'queued')", [session]);
+	await query(
+		"insert into api_turn(id,session_id,user_id,model_id,connection_revision,state) values(gen_random_uuid(),$1,'alice','fixture','fixture','queued')",
+		[session],
+	);
 	const { client, source } = provider();
 	await expect(recycleWorkspace(client, session)).rejects.toThrow("idle");
 	expect(source.update).not.toHaveBeenCalled();

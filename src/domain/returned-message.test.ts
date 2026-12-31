@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
 	createReturnedMessages,
 	draftWithReturned,
@@ -13,6 +13,29 @@ function setup() {
 	});
 	return { saved, returned };
 }
+
+it("a page that goes away while a message waits leaves it as the chat's draft", () => {
+	const saved = new Map([["a", "typed since"]]);
+	let leave = () => {};
+	const forgot = vi.fn();
+	const returned = createReturnedMessages({
+		load: (key) => saved.get(key) ?? "",
+		save: (key, text) => void saved.set(key, text),
+		onLeave: (leaving) => {
+			leave = leaving;
+			return forgot;
+		},
+	});
+	const settled = returned.keepWhileWaiting("a", "waiting");
+	expect(saved.get("a")).toBe("typed since");
+	leave();
+	leave();
+	expect(saved.get("a")).toBe("waiting\n\ntyped since");
+	// The page was not gone after all, and the message went.
+	settled();
+	expect(saved.get("a")).toBe("typed since");
+	expect(forgot).toHaveBeenCalled();
+});
 
 it("puts an unsent message before what was typed since", () => {
 	expect(draftWithReturned("", "unsent")).toBe("unsent");

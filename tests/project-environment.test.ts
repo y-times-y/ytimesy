@@ -195,6 +195,11 @@ it("does not touch a VM for an unchanged environment and records preflight failu
 		requestId: "00000000-0000-4000-8000-000000000009",
 	});
 	await runAlarm(object);
-	expect(build.failEnvironmentPreflight).toHaveBeenCalledWith(workspaceId);
+	// The reason goes along; failEnvironmentPreflight shows it only to the
+	// synthetic test account.
+	expect(build.failEnvironmentPreflight).toHaveBeenCalledWith(
+		workspaceId,
+		"private",
+	);
 	expect(build.claimEnvironmentBuild).not.toHaveBeenCalled();
 });

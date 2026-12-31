@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { jsonSchema, type ModelMessage, type ToolSet, tool } from "ai";
 import { localVisualQaInstructions } from "#/domain/agent-desktop";
+import { exchangeOfTurn } from "#/domain/agent-exchange";
 import { applyApiProgress } from "#/domain/api-progress";
 import { type ApiTokenUsage, addApiTokenUsage } from "#/domain/api-token-usage";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
@@ -14,7 +15,10 @@ import {
 	appCustomizeInstructions,
 } from "#/domain/app-customize";
 import { artifactInstructions } from "#/domain/artifact";
-import { backgroundCommandLabel } from "#/domain/background-command";
+import {
+	backgroundCommandLabel,
+	formatCommandDuration,
+} from "#/domain/background-command";
 import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
 import {
 	CLAUDE_EDIT_NATIVE_TOOLS,
@@ -24,15 +28,23 @@ import {
 import {
 	CLAUDE_CODE_MCP_SERVER,
 	CLAUDE_CODE_SIGNED_OUT_MESSAGE,
+	type ClaudeContext,
+	COMPACTED_LINE,
 	claudeAuthFromStatus,
 	claudeCodeEffects,
+	claudeCodeFailure,
 	claudeCodePrompt,
+	claudeContextRequest,
 	isClaudeCodeSessionId,
 	isClaudeCodeSignedOut,
+	PICK_UP_NOTE,
 	UNFINISHED_REQUEST_NOTE,
 	withoutUnfinishedRequests,
 } from "#/domain/claude-code-stream";
+import { createClaudeLiveStep } from "#/domain/claude-live-step";
 import { createClaudeLiveWords } from "#/domain/claude-live-words";
+import { connectingServers, mcpServerStates } from "#/domain/claude-mcp-status";
+import { helperMayWake } from "#/domain/helper-wait";
 import {
 	HTML_PREVIEW_TOOL,
 	HTML_RENDER_TOOL,
@@ -42,7 +54,7 @@ import {
 import { SessionItemId } from "#/domain/ids";
 import type { LocalBrowserLink } from "#/domain/local-browser";
 import type { LocalComputerLink, TurnOrigin } from "#/domain/local-computer";
-import { isSafeLocalModelId } from "#/domain/local-route";
+import { isSafeLocalModelId, localRouteId } from "#/domain/local-route";
 import {
 	localMemoryInstructions,
 	localMemoryPart,
@@ -58,19 +70,38 @@ import {
 	customizeInstructions,
 	OPEN_CUSTOMIZE_TOOL,
 } from "#/domain/open-customize";
+import { CHANGE_MODEL_TOOL } from "#/domain/own-model";
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
+import {
+	isSideChat,
+	sideChatInstructions,
+	sideChatReadOnly,
+} from "#/domain/side-chat";
+import {
+	COMPACT_COMMAND_TEXT,
+	isCompactCommandText,
+} from "#/domain/slash-command";
 import { isReaderRole } from "#/domain/subagent";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
+import { apiAgentCommandTools } from "../services/api-agent-command-tools";
 import { askUserTools } from "../services/ask-user-tool";
 import { canvasTools } from "../services/canvas-tool";
+import { chatWakeTools } from "../services/chat-wake-tool";
 import { htmlRenderTools } from "../services/html-render-tool";
 import { memoryCoreTools } from "../services/memory-core-tools";
 import { chatMoveTools } from "../services/move-to-cloud-tool";
 import { openCustomizeTools } from "../services/open-customize-tool";
 import { pushApprovalTools } from "../services/push-approval-tool";
+import {
+	STOP_COMMAND_TOOL,
+	stopCommandTools,
+} from "../services/stop-command-tool";
+import type { PeerSendAnswer } from "../services/thread-peer-paid";
+import { threadPeerTools } from "../services/thread-peer-tools";
 import { NEXT_SUGGESTION_BOUND_MS } from "../services/turn-next-suggestion";
 import { turnProgressWriter } from "../services/turn-progress-writer";
 import { claudeFileToolRules } from "./claude-file-tool-rules";
+import { claudeReachProbe, type ReachProbe, watchReach } from "./claude-reach";
 import { debugStep } from "./debug-trace";
 import {
 	type ClaudeYSquared,
@@ -97,17 +128,20 @@ import {
 	assertFolderAccess,
 	type ChatBranchRecord,
 	ensureChatWorktree,
-	FolderAccessBlocked,
 	helperCheckout,
 	isFirstUserTurn,
+	LocalFolderRefused,
 	lastMessageConfirmsGitSetup,
 	localTurnCommit,
 	portCommitAuthor,
 	git as runGit,
 } from "./device-workspace";
 import {
+	browserToolsForClaude,
 	type LocalBrowserMcp,
-	startLocalBrowserMcp,
+	type LoopbackTurn,
+	startLoopbackMcp,
+	toolList,
 } from "./local-browser-mcp";
 import {
 	type ClaudeTask,
@@ -123,8 +157,21 @@ import {
 	localClaudeConfigArgs,
 	localClaudeEffortArgs,
 } from "./local-claude-config";
+import {
+	claudeKey,
+	claudeProcess,
+	type KeptClaudes,
+	readClaudeRecipe,
+	saveClaudeRecipe,
+} from "./local-claude-kept";
 import { startComputerTurnForClaude } from "./local-computer-use";
-import { fileHelperReport, localDelegationTools } from "./local-delegation";
+import {
+	canWakeHelper,
+	fileHelperReport,
+	localDelegationTools,
+	localOwnModelTools,
+	parkWaitingHelper,
+} from "./local-delegation";
 import { localGitGuard } from "./local-git-guard";
 import { devicePushRequests, takeRefusedPush } from "./local-push-requests";
 import type { SteeredMessage } from "./local-queue";
@@ -161,6 +208,8 @@ export type ClaudeCodeOnComputer = {
 	readonly pollMs?: number;
 	/** How long the CLI may run without printing anything before the turn ends with an error (ms). */
 	readonly startBoundMs?: number;
+	/** Whether this computer reaches Claude (default: a connection to it, claude-reach.ts), asked after `quietMs` of silence; a test's own. */
+	readonly reach?: { readonly probe: ReachProbe; readonly quietMs?: number };
 	/** The desktop app's built-in browser: offered to the CLI as MCP tools for this turn. */
 	readonly browser?: LocalBrowserLink;
 	/** The desktop app's opt-in computer use: offered to the CLI as MCP tools for this turn. */
@@ -184,6 +233,10 @@ export type ClaudeCodeOnComputer = {
 	 */
 	readonly background?: LocalClaudeBackground;
 	readonly taskWaitMs?: number;
+	/** Where the CLI waits for the chat's next message once it answered (local-claude-kept.ts); absent: it ends with its turn. */
+	readonly kept?: KeptClaudes;
+	/** How long a kept CLI may stay silent about a message before the turn starts its own (ms). */
+	readonly keptUnreadMs?: number;
 	/** The local store's history, for move_to_cloud. */
 	readonly history?: DeviceMoveOptions["history"];
 	/** The native "move this chat?" question; absent: no move. */
@@ -194,8 +247,26 @@ export type ClaudeCodeOnComputer = {
 export const CLAUDE_TASK_WAIT_MS = 10 * 60_000;
 /** A task started or ended as the answer was written is told right after it. */
 const PARK_GRACE_MS = 300;
+/** Claude Code counts its context at most this often while it works, and once at the end. */
+const CONTEXT_ASK_MS = 5_000;
+/** No count by then (an older Claude Code): our own reading is shown. */
+const CONTEXT_ANSWER_MS = 1_500;
 /** A message written to the CLI is read at once when it is idle; not read by then, it is not going to be. */
 const UNREAD_MESSAGE_MS = 30_000;
+/** A kept CLI repeats a message within milliseconds: silent this long, it does not work. */
+const KEPT_UNREAD_MS = 5_000;
+/** A start shorter than this is not explained. */
+const CONNECTING_AFTER_MS = 600;
+/**
+ * How long Claude Code waits for a tool server of the person's that does not
+ * answer (its own default: 30 s, on every message). `env` in their Claude
+ * settings wins over it, as does the variable itself.
+ */
+export const LOCAL_MCP_TIMEOUT_MS = 10_000;
+
+/** The memory notes as a CLI that started with an older list of them is told. */
+const memoryNote = (index: string) =>
+	`Runtime note, not a user request: your memory notes changed. This list replaces the one in your instructions.\n${index || "(no notes)"}`;
 
 /**
  * One message as the CLI reads it from an open input (`--input-format
@@ -208,8 +279,8 @@ const inputLine = (uuid: string, text: string, cut = false) =>
 	`${JSON.stringify({ type: "user", uuid, ...(cut ? { priority: "now" } : {}), message: { role: "user", content: [{ type: "text", text }] } })}\n`;
 
 /** What a model that starts beside its own running commands is told (the CLI says they did not finish). */
-const stillRunningNote = (labels: readonly string[]) =>
-	`Runtime note, not a user request: background commands you started earlier in this chat are still running, whatever another notice says: ${labels.map((label) => `\`${label}\``).join(", ")}. Do not start them again.`;
+const stillRunningNote = (tasks: readonly ClaudeTask[]) =>
+	`Runtime note, not a user request: background commands you started earlier in this chat are still running, whatever another notice says: ${tasks.map((task) => `\`${task.label}\` (${formatCommandDuration(Date.now() - task.startedAt)}, id ${task.commandId})`).join(", ")}. Do not start them again; end one you no longer need, or are about to replace, with ${STOP_COMMAND_TOOL}.`;
 
 type OpenTask = {
 	readonly toolUseId: string | null;
@@ -483,6 +554,120 @@ function saveSessionId(env: NodeJS.ProcessEnv, chatId: string, id: string) {
 	fs.writeFileSync(file, JSON.stringify({ sessionId: id }), { mode: 0o600 });
 }
 
+/**
+ * The chat goes on with another model: Claude's own session misses what that
+ * one does, so a later Claude turn starts from the chat's history instead.
+ */
+export function forgetClaudeSession(env: NodeJS.ProcessEnv, chatId: string) {
+	fs.rmSync(sessionFile(env, chatId), { force: true });
+	fs.rmSync(recipeFile(env, chatId), { force: true });
+}
+
+const recipeFile = (env: NodeJS.ProcessEnv, chatId: string) =>
+	sessionFile(env, chatId).replace(/\.json$/, ".start.json");
+
+/** The environment a CLI of a local chat gets: a dead tool server costs seconds, not half a minute. */
+const withMcpTimeout = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
+	...env,
+	MCP_TIMEOUT: env.MCP_TIMEOUT || String(LOCAL_MCP_TIMEOUT_MS),
+});
+
+/**
+ * Starts the chat's CLI ahead, while the person types: it connects to its tool
+ * servers and waits. No message is sent and no model is asked. It is started as
+ * the chat's last turn started its own; the next turn takes it only when that
+ * is still right (local-claude-kept.ts).
+ */
+export async function startClaudeAhead(
+	chatId: string,
+	picked: { readonly model: string; readonly reasoning?: string },
+	options: Pick<
+		ClaudeCodeOnComputer,
+		"env" | "bin" | "allowed" | "background" | "kept"
+	>,
+): Promise<boolean> {
+	const { background, kept } = options;
+	if (!background || !kept || kept.busy(chatId)) return false;
+	const base = { ...(options.env ?? process.env) };
+	const recipe = readClaudeRecipe(recipeFile(base, chatId));
+	const usable = () =>
+		recipe !== null &&
+		!kept.busy(chatId) &&
+		!background.running(chatId).length &&
+		readSessionId(base, chatId) === recipe.sessionId &&
+		options.allowed(recipe.folder) &&
+		fs.existsSync(recipe.cwd);
+	const no = (why: string) => {
+		debugStep("claude:not-ahead", { why });
+		return false;
+	};
+	if (!recipe) return no("never started here");
+	if (!usable()) return no("not now");
+	const effort = localClaudeEffortArgs({ reasoning: picked.reasoning })[1];
+	if (
+		recipe.model !== picked.model ||
+		recipe.args[recipe.args.indexOf("--effort") + 1 || -1] !== effort
+	)
+		return no("another model or effort");
+	if (await kept.lowMemory()) return no("low memory");
+	const server = await startLoopbackMcp({
+		tools: {},
+		listed: recipe.tools,
+		filePrefix: "ytimesy-browser-mcp",
+	});
+	const bin = options.bin ?? claudeCodeBinary(base);
+	const env = { ...base, ...recipe.env };
+	const launch = claudeLaunch(bin, [
+		...recipe.args,
+		"--resume",
+		recipe.sessionId,
+		"--mcp-config",
+		server.configFile,
+		"--append-system-prompt",
+		withNotes(recipe.prompt, recipe.memory),
+	]);
+	const key = claudeKey({
+		bin,
+		args: recipe.args,
+		prompt: recipe.prompt,
+		tools: recipe.tools,
+		cwd: recipe.cwd,
+		repository: recipe.repository,
+		env,
+	});
+	// The message may have been sent meanwhile: its turn starts its own.
+	if ("error" in launch || !usable()) {
+		void server.close();
+		return false;
+	}
+	const child = spawn(launch.command, launch.args, {
+		cwd: recipe.cwd,
+		env,
+		detached: process.platform !== "win32",
+		windowsHide: true,
+		stdio: ["pipe", "pipe", "pipe"],
+	});
+	const running = claudeProcess(child);
+	background.track({ chatId, child, marker: server.configFile });
+	kept.hold({
+		chatId,
+		process: running,
+		server,
+		key,
+		sessionId: recipe.sessionId,
+		cwd: recipe.cwd,
+		env,
+		memory: recipe.memory,
+		ahead: true,
+	});
+	debugStep("claude:started-ahead", {});
+	return true;
+}
+
+/** The appended system prompt with the list of the memory notes at its end. */
+const withNotes = (prompt: string, index: string) =>
+	index ? `${prompt}\n\n${index}` : prompt;
+
 /** Ends the CLI and everything it started. */
 export function stop(child: ChildProcess) {
 	if (!child.pid || child.exitCode !== null) return;
@@ -529,8 +714,19 @@ export async function runClaudeCodeOnComputer(
 	session: TurnBoxTurnSession,
 	options: ClaudeCodeOnComputer,
 ): Promise<"completed" | "failed" | "cancelled"> {
+	let cut: CutTurn | undefined;
+	const ended = options.kept?.begin(session.turn.session_id);
 	try {
-		return await runClaudeCodeTurn(session, options);
+		let first = await runClaudeCodeTurn(session, options);
+		// The kept CLI did not read the message: nothing happened yet.
+		if (first === "unread") first = await runClaudeCodeTurn(session, options);
+		if (first === "unread") return "failed";
+		if (typeof first === "string") return first;
+		cut = first;
+		const second = await runClaudeCodeTurn(session, options, cut);
+		return typeof second === "string" && second !== "unread"
+			? second
+			: "failed";
 	} catch (error) {
 		// The turn is another runner's now: nothing to write.
 		if (error instanceof TurnBoxLeaseLost) throw error;
@@ -538,7 +734,7 @@ export async function runClaudeCodeOnComputer(
 			error instanceof DeviceWorkspaceFailure
 				? error.message
 				: "Claude Code could not start on this computer. Send again.";
-		const history = await session.history().catch(() => null);
+		const history = cut ?? (await session.history().catch(() => null));
 		const saved = await session
 			.finalize(
 				"failed",
@@ -554,18 +750,69 @@ export async function runClaudeCodeOnComputer(
 			)
 			.catch(() => null);
 		return saved === "cancelled" ? "cancelled" : "failed";
+	} finally {
+		ended?.();
 	}
+}
+
+/**
+ * The tokens a turn had used before this run of the CLI: the interrupted run's,
+ * or those of the plan it switched from. Nothing otherwise: a run read again
+ * from its start counts itself again.
+ */
+function usedBefore(
+	items: readonly SessionItem[],
+	interrupted: boolean,
+): ApiTokenUsage | null {
+	for (const item of [...items].reverse()) {
+		if (item.kind === "userMessage")
+			return (interrupted ? item.apiUsage : null) ?? null;
+		if (
+			!interrupted &&
+			item.kind === "modelSwitch" &&
+			item.state === "switched"
+		)
+			return item.usageBefore ?? null;
+	}
+	return null;
+}
+
+/** A turn whose CLI was interrupted from outside: it goes on once, in the same Claude session. */
+type CutTurn = {
+	readonly items: readonly SessionItem[];
+	readonly messages: readonly ModelMessage[];
+	/** Where the next run's lines count from: their ids never meet the first run's. */
+	readonly offset: number;
+};
+
+/** What was shown when it was cut off: no step still runs, and nobody refused the last one. */
+function cutItems(items: readonly SessionItem[], turnId: string) {
+	return items.map((item): SessionItem => {
+		if (!item.id.startsWith(`${turnId}:`)) return item;
+		const closed =
+			(item as { status?: unknown }).status === "inProgress"
+				? ({ ...item, status: "failed" } as SessionItem)
+				: item;
+		return "output" in closed &&
+			String(closed.output).includes("The user doesn't want to proceed")
+			? ({
+					...closed,
+					output: "Interrupted before it finished.",
+				} as SessionItem)
+			: closed;
+	});
 }
 
 async function runClaudeCodeTurn(
 	session: TurnBoxTurnSession,
 	options: ClaudeCodeOnComputer,
-): Promise<"completed" | "failed" | "cancelled"> {
+	cut?: CutTurn,
+): Promise<"completed" | "failed" | "cancelled" | "unread" | CutTurn> {
 	const turn = session.turn;
 	const baseEnv = { ...(options.env ?? process.env) };
 	const history = await session.history();
-	let items = [...(history.items as SessionItem[])];
-	const messages = [...(history.messages as ModelMessage[])];
+	let items = [...(cut?.items ?? (history.items as SessionItem[]))];
+	const messages = [...(cut?.messages ?? (history.messages as ModelMessage[]))];
 	let worktree: Awaited<ReturnType<typeof ensureChatWorktree>> | undefined;
 	let owner: AgentSessionRecord | null = null;
 	/** What a writer's report needs to bring its files to its lead; a reader's is its words. */
@@ -573,7 +820,10 @@ async function runClaudeCodeTurn(
 		owner?.agentRole === "writer" && worktree
 			? { owner, items, env: baseEnv, directory: worktree.directory }
 			: undefined;
-	const fail = async (message: string, needs?: "claude-code-sign-in") => {
+	const fail = async (
+		message: string,
+		needs?: "claude-code-sign-in" | "continue",
+	) => {
 		items = [
 			...items,
 			{
@@ -591,6 +841,8 @@ async function runClaudeCodeTurn(
 	// The id reaches a command line on this computer: a plain model name only.
 	if (!isSafeLocalModelId(turn.model_id))
 		return fail("That model name is not one Claude Code can be started with.");
+	/** Where this chat's CLI waits between its messages; a helper's never does. */
+	const kept = options.background ? options.kept : undefined;
 	// A computer's Y² (docs/local-execution.md): the same CLI, but with Y²'s
 	// tools and prompt, no repository and none of the CLI's own tools.
 	let dirty = false;
@@ -648,7 +900,7 @@ async function runClaudeCodeTurn(
 		try {
 			await assertFolderAccess(folder);
 		} catch (error) {
-			if (error instanceof FolderAccessBlocked) return fail(error.message);
+			if (error instanceof LocalFolderRefused) return fail(error.message);
 			throw error;
 		}
 		const checkout = owner
@@ -694,7 +946,16 @@ async function runClaudeCodeTurn(
 				: "0",
 		};
 	}
-	const readOnly = isReaderRole(owner?.agentRole);
+	const side = Boolean(owner && isSideChat(owner));
+	// While Main's turn runs, a side turn reads the shared checkout but does not write it (as api-turn.ts).
+	const beside =
+		side && owner?.parentSessionId
+			? ((await session
+					.port("sessionMetadata", { sessionId: owner.parentSessionId })
+					.catch(() => null)) as AgentSessionRecord | null)
+			: null;
+	const readOnly =
+		isReaderRole(owner?.agentRole) || sideChatReadOnly(beside?.turnStatus);
 	const resume = readSessionId(baseEnv, turn.session_id);
 	// A request the person stopped has no answer after it: it is not asked again
 	// with the new message, and the model is told once that it did not finish.
@@ -704,8 +965,11 @@ async function runClaudeCodeTurn(
 			: messages) as readonly { role: string; content: unknown }[],
 	);
 	const request = claudeCodePrompt(asked, Boolean(resume));
-	const prompt =
-		unfinished && request.trim()
+	/** The person asked to compact: Claude Code's own command, sent as it is. */
+	const compacts = Boolean(resume) && isCompactCommandText(request);
+	const prompt = compacts
+		? COMPACT_COMMAND_TEXT
+		: unfinished && request.trim()
 			? `${UNFINISHED_REQUEST_NOTE}\n\n${request}`
 			: request;
 	if (!prompt.trim()) {
@@ -735,10 +999,6 @@ async function runClaudeCodeTurn(
 		// (Y²'s tools are all its own MCP ones: nothing else is on.)
 		"--permission-mode",
 		"bypassPermissions",
-		// A CLI kept for its commands still writes to its session: go on in a copy.
-		...(resume
-			? ["--resume", resume, ...(left.length ? ["--fork-session"] : [])]
-			: []),
 		...(ySquared?.args ?? []),
 	];
 	// The tools and settings the cloud's turn has too (local-claude-config.ts):
@@ -747,6 +1007,12 @@ async function runClaudeCodeTurn(
 	// Delegation: ytimesy's `agent` and `agent_send` replace Claude's own Task
 	// tool when this chat's helpers can be started (local-delegation.ts).
 	const delegationAbort = new AbortController();
+	/** Which conversation it goes on with. A CLI kept for its commands still writes to its session: go on in a copy. */
+	const sessionArgs = resume
+		? ["--resume", resume, ...(left.length ? ["--fork-session"] : [])]
+		: [];
+	/** What only this start has: its server, and what it is told of ytimesy. */
+	let startArgs: string[] = [];
 	const turnReasoning = (turn as { settings?: { reasoning?: string } }).settings
 		?.reasoning;
 	const delegation: ToolSet =
@@ -760,14 +1026,76 @@ async function runClaudeCodeTurn(
 					...(turnReasoning ? { reasoning: turnReasoning } : {}),
 				}).catch(() => ({}))
 			: {};
+	// Its own model, as our own agent's turn has it (own-model.ts).
+	const ownModelTools: ToolSet =
+		!ySquared &&
+		worktree &&
+		owner &&
+		!isSideChat(owner) &&
+		owner.agentRole !== "checker"
+			? localOwnModelTools({
+					session,
+					delegation,
+					helper: Boolean(owner.parentSessionId),
+					modelId: localRouteId("claude-code", turn.model_id),
+					...(turnReasoning ? { reasoning: turnReasoning } : {}),
+				})
+			: {};
 	// Moving this chat to the cloud: the same tool, approval and native
 	// question as our own agent's turn (deviceMoveForTurn, chatMoveTools).
+	const rootChat = Boolean(owner) && !owner?.parentSessionId;
+	const wakeableHelper =
+		owner !== null && helperMayWake(owner) && canWakeHelper(session);
 	const moveTools: ToolSet =
 		!ySquared && worktree
 			? chatMoveTools({
-					rootChat: Boolean(owner) && !owner?.parentSessionId,
+					rootChat,
 					turnId: turn.id,
 					ports: deviceMoveForTurn(session, { ...options, env: baseEnv }),
+				})
+			: {};
+	// Waking this chat, or this helper, later: the same tool as our own agent's. Its commands are ytimesy's own background commands.
+	const wakeTools: ToolSet =
+		session.localWakes && worktree && !ySquared && (rootChat || wakeableHelper)
+			? chatWakeTools({
+					helper: wakeableHelper,
+					answer: async (input) =>
+						(await session.port("wakes", { input })) as string,
+					items: () => items,
+					commandTools: apiAgentCommandTools({
+						workspace: async () => ({
+							machines: localWorkspaceMachines({ env }),
+							vm: localWorkspaceId(worktree.directory),
+							cwd: worktree.directory,
+						}),
+						sessionId: turn.session_id,
+						turnId: turn.id,
+						readOnly,
+						signal: delegationAbort.signal,
+						once: (_id, run) => run(),
+					}),
+				})
+			: {};
+	// Its own commands of earlier turns: this turn's CLI did not start them.
+	const stopTools: ToolSet =
+		background && !ySquared
+			? stopCommandTools({
+					running: () => background.running(turn.session_id),
+					stop: (id) => background.stop(id),
+				})
+			: {};
+	// The project's other threads: the same two tools as our own agent's root chat.
+	const threadTools: ToolSet =
+		!ySquared && worktree && rootChat && owner && !isSideChat(owner)
+			? threadPeerTools({
+					read: async (id) =>
+						(await session.port(
+							"peerThread",
+							id === undefined ? {} : { id },
+						)) as string,
+					send: async (message) =>
+						(await session.port("peerSend", message)) as PeerSendAnswer,
+					exchange: () => exchangeOfTurn(items),
 				})
 			: {};
 	// Bash alone for files, as in the cloud, with view_image for pictures. The
@@ -793,7 +1121,11 @@ async function runClaudeCodeTurn(
 					...LOCAL_YTIMESY_TOOLS,
 					...Object.keys(viewImage),
 					...Object.keys(delegation),
+					...(CHANGE_MODEL_TOOL in ownModelTools ? [CHANGE_MODEL_TOOL] : []),
 					...Object.keys(moveTools),
+					...Object.keys(wakeTools),
+					...Object.keys(threadTools),
+					...Object.keys(stopTools),
 				],
 		userSettings: claudeUserSettingsOn(baseEnv),
 		readOnly,
@@ -833,6 +1165,8 @@ async function runClaudeCodeTurn(
 	// system prompt under its guard line (data, never instructions).
 	let memoryTools: ToolSet = {};
 	let memoryPrompt = "";
+	/** The list of the notes, picked for this message: a CLI that runs already is told of a change. */
+	let memoryIndex = "";
 	if (options.memoryDir && !ySquared && localMemoryEnabled(options.memoryDir))
 		try {
 			const project = await localChatProject(folder, baseEnv);
@@ -843,15 +1177,16 @@ async function runClaudeCodeTurn(
 			});
 			const named = (name: string) => `mcp__${CLAUDE_CODE_MCP_SERVER}__${name}`;
 			memoryTools = memoryCoreTools(core);
-			memoryPrompt = [
-				localMemoryInstructions({ project: project?.fullName ?? null }, named),
-				localMemoryPart(await core.indexView(latestUserText(items))) ?? "",
-			]
-				.filter(Boolean)
-				.join("\n\n");
+			memoryIndex =
+				localMemoryPart(await core.indexView(latestUserText(items))) ?? "";
+			memoryPrompt = localMemoryInstructions(
+				{ project: project?.fullName ?? null },
+				named,
+			);
 		} catch {
 			// No memory this turn; the turn itself is unaffected.
 			memoryTools = {};
+			memoryIndex = "";
 		}
 	// request_push_approval: the git guard refuses the agent's push to the
 	// default branch and tells it to call this tool, which posts the card (a
@@ -917,28 +1252,148 @@ async function runClaudeCodeTurn(
 		await checks.start(turn.id).catch(() => undefined);
 	const seeing = Boolean(checks && APP_CUSTOMIZE_TOOL in customize);
 	let browserServer: LocalBrowserMcp | undefined;
-	if (!ySquared) {
+	const served: LoopbackTurn = {
+		tools: {
+			...(browserTurn ? browserToolsForClaude(browserTurn) : {}),
+			...viewImage,
+			...canvas,
+			...customize,
+			...(checks && seeing
+				? {
+						[LOOK_TOOL.name]: lookTool(checks),
+						[INSPECT_TOOL.name]: inspectTool(checks),
+					}
+				: {}),
+			...memoryTools,
+			...askUserTools(),
+			...pushApproval,
+			...moveTools,
+			...wakeTools,
+			...threadTools,
+			...stopTools,
+			...ownModelTools,
+			...delegation,
+			...computerTurn?.tools,
+		},
+		untimed: [MOVE_TO_CLOUD_TOOL],
+		onCall: (call) => {
+			items = applyApiProgress(
+				items,
+				turn.id,
+				call.phase === "start"
+					? {
+							type: "tool-call",
+							id: call.id,
+							name: call.name,
+							input: call.input,
+						}
+					: {
+							type: "tool-result",
+							id: call.id,
+							name: call.name,
+							output: call.output,
+							...(call.failed ? { failed: true } : {}),
+						},
+			);
+			dirty = true;
+		},
+	};
+	const named = (name: string) => `mcp__${CLAUDE_CODE_MCP_SERVER}__${name}`;
+	const toldPrompt = ySquared
+		? ""
+		: [
+				claudeConfig.toolsPrompt,
+				side
+					? `${sideChatInstructions()} ${
+							readOnly
+								? "Main is working right now, so only read: change nothing in this checkout."
+								: "Main is idle right now."
+						}`
+					: "",
+				readOnly && !side ? READ_ONLY_HELPER_LINE : "",
+				browserTurn ? localVisualQaInstructions(named) : "",
+				CANVAS_TOOL in canvas ? canvasInstructions(named(CANVAS_TOOL)) : "",
+				HTML_RENDER_TOOL in canvas
+					? htmlRenderInstructions({
+							preview: named(HTML_PREVIEW_TOOL),
+							render: named(HTML_RENDER_TOOL),
+						})
+					: "",
+				APP_CUSTOMIZE_TOOL in customize
+					? appCustomizeInstructions(
+							named(APP_CUSTOMIZE_TOOL),
+							seeing ? named(LOOK_TOOL.name) : null,
+							seeing ? named(INSPECT_TOOL.name) : null,
+						)
+					: customizeInstructions(named(OPEN_CUSTOMIZE_TOOL)),
+				// Inline artifacts need no tool: the guidance is there whether or not the canvas is.
+				artifactInstructions(),
+				computerTurn?.instructions(named) ?? "",
+				memoryPrompt,
+			]
+				.filter(Boolean)
+				.join("\n");
+	// Asked for by the page that sent this message (next-suggestion.ts).
+	const suggest =
+		apiTurnSettings(turn.settings).suggest === true &&
+		claudeCodeSuggests(
+			await Promise.race([
+				installedClaudeVersion(
+					bin,
+					options.detectVersion ??
+						(() => claudeCodeInstalled({ env: baseEnv, bin })),
+				),
+				new Promise<null>((resolve) =>
+					setTimeout(resolve, 2_000, null).unref(),
+				),
+			]),
+		);
+	if (suggest) args.push("--prompt-suggestions", "true");
+	const spawnEnv = ySquared
+		? env
+		: withMcpTimeout(
+				// A helper wait (`wait: true`) may block ten minutes, and a move waits for
+				// the person at the Mac's own question: the CLI's own limit on an MCP call
+				// must be longer, as the cloud's run sets it.
+				MOVE_TO_CLOUD_TOOL in moveTools
+					? { ...env, MCP_TOOL_TIMEOUT: String(PERSON_CALL_MS) }
+					: Object.keys(delegation).length
+						? { ...env, MCP_TOOL_TIMEOUT: String(HELPER_CALL_MS) }
+						: env,
+			);
+	// The mods folder's checks hang on this turn's own hook: such a CLI ends with its turn.
+	const listed =
+		kept && worktree && !ySquared && !editsModsFolder
+			? await toolList(served.tools).catch(() => null)
+			: null;
+	/** How this turn's CLI is started, for the chat's next turn to compare. Read before the start: a later change counts. */
+	const key =
+		listed && worktree
+			? claudeKey({
+					bin,
+					args,
+					prompt: toldPrompt,
+					tools: listed,
+					cwd: workingDirectory,
+					repository: worktree.repository,
+					env: spawnEnv,
+				})
+			: null;
+	/** The CLI that waited for this message, started just as this turn would. */
+	const waiting =
+		key && !cut && !left.length
+			? ((await kept?.take(turn.session_id, { key, sessionId: resume })) ??
+				null)
+			: null;
+	if (!waiting) kept?.end(turn.session_id);
+	if (waiting) {
+		browserServer = waiting.server;
+		browserServer.serve(served);
+	} else if (!ySquared) {
 		try {
-			browserServer = await startLocalBrowserMcp({
-				...(browserTurn ? { browser: browserTurn } : {}),
-				extraTools: {
-					...viewImage,
-					...canvas,
-					...customize,
-					...(checks && seeing
-						? {
-								[LOOK_TOOL.name]: lookTool(checks),
-								[INSPECT_TOOL.name]: inspectTool(checks),
-							}
-						: {}),
-					...memoryTools,
-					...askUserTools(),
-					...pushApproval,
-					...moveTools,
-					...delegation,
-					...computerTurn?.tools,
-				},
-				untimed: [MOVE_TO_CLOUD_TOOL],
+			browserServer = await startLoopbackMcp({
+				...served,
+				filePrefix: "ytimesy-browser-mcp",
 				// Claude's own file edits in the mods folder (a Customize chat edits it directly).
 				...(checks && seeing && editsModsFolder
 					? {
@@ -946,62 +1401,16 @@ async function runClaudeCodeTurn(
 								checks.afterTool(turn.id, /edit/.test(tool) ? "edit" : tool),
 						}
 					: {}),
-				onCall: (call) => {
-					items = applyApiProgress(
-						items,
-						turn.id,
-						call.phase === "start"
-							? {
-									type: "tool-call",
-									id: call.id,
-									name: call.name,
-									input: call.input,
-								}
-							: {
-									type: "tool-result",
-									id: call.id,
-									name: call.name,
-									output: call.output,
-									...(call.failed ? { failed: true } : {}),
-								},
-					);
-					dirty = true;
-				},
 			});
-			const named = (name: string) => `mcp__${CLAUDE_CODE_MCP_SERVER}__${name}`;
-			args.push(
+			startArgs = [
 				"--mcp-config",
 				browserServer.configFile,
 				...(browserServer.settingsFile
 					? ["--settings", browserServer.settingsFile]
 					: []),
 				"--append-system-prompt",
-				[
-					claudeConfig.toolsPrompt,
-					readOnly ? READ_ONLY_HELPER_LINE : "",
-					browserTurn ? localVisualQaInstructions(named) : "",
-					CANVAS_TOOL in canvas ? canvasInstructions(named(CANVAS_TOOL)) : "",
-					HTML_RENDER_TOOL in canvas
-						? htmlRenderInstructions({
-								preview: named(HTML_PREVIEW_TOOL),
-								render: named(HTML_RENDER_TOOL),
-							})
-						: "",
-					APP_CUSTOMIZE_TOOL in customize
-						? appCustomizeInstructions(
-								named(APP_CUSTOMIZE_TOOL),
-								seeing ? named(LOOK_TOOL.name) : null,
-								seeing ? named(INSPECT_TOOL.name) : null,
-							)
-						: customizeInstructions(named(OPEN_CUSTOMIZE_TOOL)),
-					// Inline artifacts need no tool: the guidance is there whether or not the canvas is.
-					artifactInstructions(),
-					computerTurn?.instructions(named) ?? "",
-					memoryPrompt,
-				]
-					.filter(Boolean)
-					.join("\n"),
-			);
+				withNotes(toldPrompt, memoryIndex),
+			];
 		} catch {
 			// No browser or canvas this turn; the turn itself is unaffected. Without
 			// view_image the CLI keeps its own file tools.
@@ -1019,10 +1428,13 @@ async function runClaudeCodeTurn(
 			computerTurn?.end();
 		}
 	}
-	const closeBrowser = () => {
+	const endTurnTools = () => {
 		delegationAbort.abort();
 		browserTurn?.end();
 		computerTurn?.end();
+	};
+	const closeBrowser = () => {
+		endTurnTools();
 		void browserServer?.close();
 		closeYSquared();
 	};
@@ -1051,59 +1463,44 @@ async function runClaudeCodeTurn(
 	const earlier = suggesting.get(turn.session_id);
 	if (earlier) stop(earlier);
 	suggesting.delete(turn.session_id);
-	// Asked for by the page that sent this message (next-suggestion.ts).
-	const suggest =
-		apiTurnSettings(turn.settings).suggest === true &&
-		claudeCodeSuggests(
-			await Promise.race([
-				installedClaudeVersion(
-					bin,
-					options.detectVersion ??
-						(() => claudeCodeInstalled({ env: baseEnv, bin })),
-				),
-				new Promise<null>((resolve) =>
-					setTimeout(resolve, 2_000, null).unref(),
-				),
-			]),
-		);
-	if (suggest) args.push("--prompt-suggestions", "true");
-	const launch = claudeLaunch(bin, args);
+	const launch = claudeLaunch(bin, [...args, ...sessionArgs, ...startArgs]);
 	if ("error" in launch) {
 		closeBrowser();
+		if (waiting) stop(waiting.process.child);
 		return fail(launch.error);
 	}
 	// A Stop pressed while the turn was being set up: nothing starts.
 	const before = await session.renew().catch(() => "ok" as const);
 	if (before === "cancel" || before === "lost") {
 		closeBrowser();
+		if (waiting) stop(waiting.process.child);
 		if (before === "lost") return "failed";
 		const saved = await session.finalize("cancelled", items, messages);
 		return saved === "completed" ? "completed" : "cancelled";
 	}
-	const child = spawn(launch.command, launch.args, {
-		cwd: workingDirectory,
-		// A helper wait (`wait: true`) may block ten minutes, and a move waits for
-		// the person at the Mac's own question: the CLI's own limit on an MCP call
-		// must be longer, as the cloud's run sets it.
-		env:
-			MOVE_TO_CLOUD_TOOL in moveTools
-				? { ...env, MCP_TOOL_TIMEOUT: String(PERSON_CALL_MS) }
-				: Object.keys(delegation).length
-					? { ...env, MCP_TOOL_TIMEOUT: String(HELPER_CALL_MS) }
-					: env,
-		detached: process.platform !== "win32",
-		windowsHide: true,
-		stdio: ["pipe", "pipe", "pipe"],
-	});
-	// A CLI that is gone before it read its input says so by its exit.
-	child.stdin?.on("error", () => undefined);
+	const running =
+		waiting?.process ??
+		claudeProcess(
+			spawn(launch.command, launch.args, {
+				cwd: workingDirectory,
+				env: spawnEnv,
+				detached: process.platform !== "win32",
+				windowsHide: true,
+				stdio: ["pipe", "pipe", "pipe"],
+			}),
+		);
+	const { child, exited } = running;
+	running.forgetStderr();
+	const asks = cut ? PICK_UP_NOTE : prompt;
 	const sentPrompt =
-		resume && left.length
-			? `${stillRunningNote(left.map((task) => task.label))}\n\n${prompt}`
-			: prompt;
+		resume && left.length && !compacts
+			? `${stillRunningNote(left)}\n\n${asks}`
+			: waiting && waiting.memory !== memoryIndex && !compacts
+				? `${memoryNote(memoryIndex)}\n\n${asks}`
+				: asks;
+	/** The notes this CLI knows of from here on (Claude Code's own commands are sent bare). */
+	const knownMemory = waiting && compacts ? waiting.memory : memoryIndex;
 	const promptId = randomUUID();
-	if (background) child.stdin?.write(inputLine(promptId, sentPrompt));
-	else child.stdin?.end(sentPrompt);
 	background?.track({
 		chatId: turn.session_id,
 		child,
@@ -1111,20 +1508,69 @@ async function runClaudeCodeTurn(
 	});
 	// The CLI process is live work for the turn's silence bound until it exits.
 	const releaseChild = session.holdWork?.() ?? (() => undefined);
-	debugStep("claude:spawned", { turn: turn.id.slice(0, 8) });
+	debugStep(waiting ? "claude:reused" : "claude:spawned", {
+		turn: turn.id.slice(0, 8),
+	});
 
 	let cancelled = false;
 	let lost = false;
 	const tools = new Map<string, string>();
-	let offset = 0;
-	let buffer = "";
+	let offset = cut?.offset ?? 0;
 	let result: { ok: boolean; text: string } | null = null;
 	let apiError = "";
 	let signedOut = false;
 	let contextTokens: number | null = null;
-	let turnUsage: ApiTokenUsage | null = null;
+	// What this turn used before this run: the CLI counts its own run only.
+	let turnUsage: ApiTokenUsage | null = usedBefore(items, Boolean(cut));
 	let contextWindow: number | null = null;
-	let stderr = "";
+	let compactEnded = false;
+	/** Claude Code counted its own context this turn: that reading stands over ours. */
+	let counted = false;
+	let askedAt = 0;
+	let uncounted: ReturnType<typeof setTimeout> | undefined;
+	const showContext = (context: ClaudeContext) => {
+		items = applyApiProgress(items, turn.id, {
+			type: "context",
+			compacting: false,
+			context,
+		});
+		dirty = true;
+	};
+	/** Our own reading, when Claude Code gives none (an older one, or no open input). */
+	const showOwnReading = () => {
+		clearTimeout(uncounted);
+		uncounted = undefined;
+		if (counted || contextTokens === null) return;
+		showContext({
+			last: { totalTokens: contextTokens },
+			modelContextWindow: contextWindow,
+		});
+	};
+	/** The questions this turn asked the CLI: an answer to an earlier turn's is not its. */
+	const questions = new Set<string>();
+	/** The count asked for with the answer, and who waits for it. */
+	let lastCount = "";
+	let countedLast = () => {};
+	const askContext = (now = false) => {
+		if (!background || !child.stdin?.writable) return;
+		if (!now && Date.now() - askedAt < CONTEXT_ASK_MS) return;
+		askedAt = Date.now();
+		const id = randomUUID();
+		questions.add(id);
+		if (now) lastCount = id;
+		child.stdin.write(claudeContextRequest(id));
+	};
+	/** What it still connects to, asked while it has not begun. */
+	let begun = false;
+	const askConnecting = () => {
+		if (begun || !background || !child.stdin?.writable) return;
+		if (Date.now() - spawnedAt < CONNECTING_AFTER_MS) return;
+		const id = randomUUID();
+		questions.add(id);
+		child.stdin.write(
+			`${JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "mcp_status" } })}\n`,
+		);
+	};
 	const spawnedAt = Date.now();
 	const startBound = options.startBoundMs ?? CLAUDE_CODE_START_BOUND_MS;
 	let heardFromCli = false;
@@ -1151,9 +1597,11 @@ async function runClaudeCodeTurn(
 					typeof event.tool_use_id === "string" ? event.tool_use_id : null;
 				openTasks.set(event.task_id, {
 					toolUseId,
+					// What the agent says it is for; the command itself is on its card.
 					label: backgroundCommandLabel(
-						(toolUseId && commands.get(toolUseId)) ||
-							String(event.description ?? ""),
+						String(event.description ?? "") ||
+							(toolUseId && commands.get(toolUseId)) ||
+							"",
 					),
 					startedAt: Date.now(),
 				});
@@ -1221,7 +1669,7 @@ async function runClaudeCodeTurn(
 		if (!message) return;
 		written.delete(String(uuid));
 		clearTimeout(unreadTimer);
-		items = [...words.cut(items)];
+		items = [...words.cut(step.clear(items))];
 		// What it had written when the message cut it is part of the conversation.
 		const last = items.at(-1);
 		if (last?.kind === "agentMessage" && last.text.trim())
@@ -1242,6 +1690,10 @@ async function runClaudeCodeTurn(
 	let unreadTimer: ReturnType<typeof setTimeout> | undefined;
 	/** The CLI is not wanted after its answer (it did not read a message, or its commands may not run on). */
 	let endCli = false;
+	/** The CLI stays for the chat's next message when this turn ends well. */
+	const stays = () =>
+		Boolean(key && result?.ok && !endCli && !cancelled && !lost) &&
+		running.alive();
 	/** The CLI with an open input has answered: what is left decides how the turn ends. */
 	const answeredTurn = () => {
 		clearTimeout(answeredTimer);
@@ -1256,6 +1708,18 @@ async function runClaudeCodeTurn(
 			return;
 		}
 		taking = false;
+		if (!openTasks.size && stays()) {
+			answeredTimer = setTimeout(() => {
+				if (openTasks.size || !lastCount) return answeredNow();
+				// Its count of the context is the turn's too: nothing cuts it off here.
+				countedLast = answeredNow;
+				answeredTimer = setTimeout(
+					answeredNow,
+					CONTEXT_ANSWER_MS - PARK_GRACE_MS,
+				);
+			}, PARK_GRACE_MS);
+			return;
+		}
 		if (!openTasks.size) {
 			child.stdin?.end();
 			if (suggest && result?.ok) answeredUnlessTasks();
@@ -1280,17 +1744,51 @@ async function runClaudeCodeTurn(
 	};
 	/** The answer as it is written; over once the turn is settled. */
 	const words = createClaudeLiveWords(turn.id);
+	/** What it does while there are no words. */
+	const step = createClaudeLiveStep(turn.id);
 	/** Every write stores the chat's items: the words go out in our own loop's windows. */
 	const live = turnProgressWriter(
 		async () => publish(),
 		() => undefined,
 	);
 	let settled = false;
+	let heardAt = Date.now();
+	const reach = watchReach({
+		probe: options.reach?.probe ?? claudeReachProbe(baseEnv),
+		...(options.reach?.quietMs ? { quietMs: options.reach.quietMs } : {}),
+		waiting: () => !settled && step.waiting(),
+		heardAt: () => heardAt,
+		changed: (gone) => {
+			if (settled) return;
+			const next = step.unreachable(items, gone);
+			if (next === items) return;
+			items = [...next];
+			dirty = true;
+		},
+	});
 	const take = (line: string) => {
-		const key = String(offset);
+		if (line.includes('"control_response"')) {
+			const answered = [...questions].find((id) => line.includes(id));
+			if (!answered) return;
+			questions.delete(answered);
+			const states = mcpServerStates(line);
+			if (states) {
+				if (begun || settled) return;
+				const next = step.connecting(items, connectingServers(states));
+				if (next === items) return;
+				items = [...next];
+				return publish();
+			}
+			if (answered === lastCount) {
+				lastCount = "";
+				queueMicrotask(countedLast);
+			}
+		}
+		if (line.includes('"subtype":"init"')) begun = true;
+		const at = String(offset);
 		offset += line.length + 1;
 		if (!settled) {
-			const written = words.line(items, line);
+			const written = words.line(step.line(items, line), line);
 			if (written !== items) {
 				items = [...written];
 				live.stream(items, live.window(items));
@@ -1301,7 +1799,7 @@ async function runClaudeCodeTurn(
 		trackRead(line);
 		// It goes on after a result: what was written to it is being read.
 		if (line.includes('"subtype":"init"')) clearTimeout(unreadTimer);
-		for (const effect of claudeCodeEffects(line, key, {
+		for (const effect of claudeCodeEffects(line, at, {
 			toolName: (id) => tools.get(id),
 		})) {
 			if (effect.kind === "session")
@@ -1339,19 +1837,23 @@ async function runClaudeCodeTurn(
 					if (taken.shown) continue;
 				}
 				items = applyApiProgress(items, turn.id, event);
+			} else if (effect.kind === "compacting") {
+				if (!effect.active) compactEnded = true;
+				items = applyApiProgress(items, turn.id, {
+					type: "context",
+					compacting: effect.active,
+				});
+				dirty = true;
 			} else if (effect.kind === "context") {
 				// The composer's context ring: how full the window is after this
 				// message (the window itself comes from the picked model).
 				contextTokens = effect.totalTokens;
-				items = applyApiProgress(items, turn.id, {
-					type: "context",
-					compacting: false,
-					context: {
-						last: { totalTokens: effect.totalTokens },
-						modelContextWindow: contextWindow,
-					},
-				});
-				dirty = true;
+				askContext();
+				if (!background) showOwnReading();
+				else uncounted ??= setTimeout(showOwnReading, CONTEXT_ANSWER_MS);
+			} else if (effect.kind === "context-usage") {
+				counted = true;
+				showContext(effect.context);
 			} else if (effect.kind === "result") {
 				debugStep("claude:result", { ok: effect.result.ok });
 				// Resumed after a command of its was cut off, the CLI first ends a run
@@ -1360,6 +1862,7 @@ async function runClaudeCodeTurn(
 				if (
 					effect.result.ok &&
 					!result &&
+					!(compacts && compactEnded) &&
 					(effect.result.aboutTask ||
 						(effect.result.turns === 0 && !effect.result.text))
 				)
@@ -1367,15 +1870,7 @@ async function runClaudeCodeTurn(
 				// The run's own window, when the CLI names it, sizes the ring.
 				if (effect.result.contextWindow && contextTokens !== null) {
 					contextWindow = effect.result.contextWindow;
-					items = applyApiProgress(items, turn.id, {
-						type: "context",
-						compacting: false,
-						context: {
-							last: { totalTokens: contextTokens },
-							modelContextWindow: contextWindow,
-						},
-					});
-					dirty = true;
+					showOwnReading();
 				}
 				// The CLI's token counts for the run (a turn that left a task running
 				// answers twice: the counts of both results add up).
@@ -1388,6 +1883,16 @@ async function runClaudeCodeTurn(
 					dirty = true;
 				}
 				result = { ok: effect.result.ok, text: effect.result.text };
+				if (compacts && result.ok && !result.text.trim()) {
+					result.text = COMPACTED_LINE;
+					items = applyApiProgress(items, turn.id, {
+						type: "text-delta",
+						id: "compacted",
+						text: result.text,
+					});
+					dirty = true;
+				}
+				askContext(true);
 				if (effect.result.sessionId)
 					saveSessionId(baseEnv, turn.session_id, effect.result.sessionId);
 				// The CLI goes on to write its suggestion: the turn does not wait,
@@ -1404,6 +1909,8 @@ async function runClaudeCodeTurn(
 						}, options.taskWaitMs ?? CLAUDE_TASK_WAIT_MS);
 				}
 			} else if (effect.kind === "suggestion") {
+				// (Before its own answer it is the last turn's.)
+				if (!result) continue;
 				suggestion = cleanNextSuggestion(effect.text);
 				suggestionNow();
 			} else if (effect.kind === "api-error") {
@@ -1414,29 +1921,35 @@ async function runClaudeCodeTurn(
 	};
 	/** Who reads the CLI's lines: this turn, then whoever keeps the CLI after it. */
 	let onLine = take;
-	child.stdout?.on("data", (chunk: Buffer) => {
-		heardFromCli = true;
-		buffer += chunk.toString("utf8");
-		let end = buffer.indexOf("\n");
-		while (end >= 0) {
-			const line = buffer.slice(0, end).trim();
-			buffer = buffer.slice(end + 1);
-			if (line) onLine(line);
-			end = buffer.indexOf("\n");
-		}
-	});
-	child.stderr?.on("data", (chunk: Buffer) => {
-		stderr = (stderr + chunk.toString("utf8")).slice(-4_000);
-	});
-	const exited = new Promise<number | null>((resolve) => {
-		child.on("close", (code) => resolve(code));
-		child.on("error", () => resolve(null));
-	});
+	running.listen(
+		(line) => onLine(line),
+		() => {
+			heardFromCli = true;
+			heardAt = Date.now();
+		},
+	);
+	if (background) running.write(inputLine(promptId, sentPrompt));
+	else child.stdin?.end(sentPrompt);
 
 	const stopTaking = queued?.onRelease(takeReleased);
 
 	// Progress to the chat, and a Stop looked for, while Claude Code works.
+	/** A CLI that waited must take the message at once: it did not, so the turn starts its own. */
+	let unread = false;
 	const watch = setInterval(() => {
+		reach.tick();
+		askConnecting();
+		if (
+			waiting &&
+			!heardFromCli &&
+			Date.now() - spawnedAt >
+				(waiting.reviving
+					? LOCAL_MCP_TIMEOUT_MS + KEPT_UNREAD_MS
+					: (options.keptUnreadMs ?? KEPT_UNREAD_MS))
+		) {
+			unread = true;
+			stop(child);
+		}
 		if (dirty) publish();
 		void session.renew().then(
 			(state) => {
@@ -1460,18 +1973,30 @@ async function runClaudeCodeTurn(
 	const code = await Promise.race([exited, answeredLine.then(() => 0)]).finally(
 		releaseChild,
 	);
-	debugStep("claude:exited", { code, stderr: stderr.slice(-300) });
+	debugStep("claude:exited", { code, stderr: running.stderr().slice(-300) });
 	clearInterval(watch);
 	clearTimeout(answeredTimer);
 	clearTimeout(unreadTimer);
 	clearTimeout(taskWait);
 	taking = false;
 	stopTaking?.();
-	closeBrowser();
-	if (buffer.trim()) take(buffer.trim());
+	const keeps = stays() && !openTasks.size && !written.size && code === 0;
+	if (keeps) endTurnTools();
+	else closeBrowser();
+	if (!keeps && running.rest()) take(running.rest());
+	// Gone or silent before it read the message: nothing of it was done.
+	if (waiting && !promptRead && !result && !cancelled && !lost) {
+		debugStep("claude:kept-unread", { silent: unread });
+		clearTimeout(uncounted);
+		settled = true;
+		live.supersede();
+		stop(child);
+		return "unread";
+	}
+	showOwnReading();
 	settled = true;
 	live.supersede();
-	items = applyApiProgress(items, turn.id, {
+	items = applyApiProgress(step.clear(items), turn.id, {
 		type: "finish",
 		inputTokens: null,
 		outputTokens: null,
@@ -1479,7 +2004,7 @@ async function runClaudeCodeTurn(
 	});
 	// Its answer is done and commands of it run on: the CLI is kept for them.
 	const answered = result as { ok: boolean } | null;
-	let kept: ReturnType<LocalClaudeBackground["park"]> | null = null;
+	let parkedCli: ReturnType<LocalClaudeBackground["park"]> | null = null;
 	if (
 		background &&
 		answered?.ok &&
@@ -1501,22 +2026,71 @@ async function runClaudeCodeTurn(
 			marker: browserServer?.configFile ?? "",
 			tasks,
 		});
-		kept = parked;
+		parkedCli = parked;
 		onLine = (line) => {
 			parked.line(line);
 			if (line.includes('"prompt_suggestion"')) take(line);
 		};
 	} else if (endCli || !answered?.ok) stop(child);
+	/** Told once the turn is settled: only one that ended well leaves its CLI behind. */
+	let settledWell: (well: boolean) => void = () => undefined;
+	const sessionId = readSessionId(baseEnv, turn.session_id);
+	const held = Boolean(
+		keeps && kept && key && listed && browserServer && worktree && sessionId,
+	);
+	if (kept && key && listed && browserServer && worktree && sessionId && held) {
+		kept.hold(
+			{
+				chatId: turn.session_id,
+				process: running,
+				server: browserServer,
+				key,
+				sessionId,
+				cwd: workingDirectory,
+				env: spawnEnv,
+				memory: knownMemory,
+				late: (line) => {
+					if (line.includes('"prompt_suggestion"')) take(line);
+				},
+			},
+			new Promise<boolean>((resolve) => {
+				settledWell = resolve;
+			}),
+		);
+		saveClaudeRecipe(recipeFile(baseEnv, turn.session_id), {
+			sessionId,
+			folder: folder ?? worktree.repository,
+			repository: worktree.repository,
+			cwd: workingDirectory,
+			model: turn.model_id,
+			args,
+			prompt: toldPrompt,
+			memory: memoryIndex,
+			tools: listed,
+			env: Object.fromEntries(
+				Object.entries(spawnEnv).flatMap(([name, value]) =>
+					value !== undefined && baseEnv[name] !== value ? [[name, value]] : [],
+				),
+			),
+		});
+	} else if (keeps) {
+		closeBrowser();
+		child.stdin?.end();
+	}
 	try {
 		const settled = await settleTurn();
-		if (settled !== "completed") kept?.end();
+		if (settled !== "completed") parkedCli?.end();
+		settledWell(settled === "completed");
 		return settled;
 	} catch (error) {
-		kept?.end();
+		parkedCli?.end();
+		settledWell(false);
 		throw error;
 	}
 
-	async function settleTurn(): Promise<"completed" | "failed" | "cancelled"> {
+	async function settleTurn(): Promise<
+		"completed" | "failed" | "cancelled" | CutTurn
+	> {
 		if (lost) return "failed";
 		// A turn that changed the app ends with its before/after pictures (and the last good version back if the page is broken).
 		if (checks && seeing && (changedTheApp || editsModsFolder))
@@ -1535,13 +2109,65 @@ async function runClaudeCodeTurn(
 			return fail(
 				"Claude Code is not installed on this computer. Install it (claude.com/claude-code), sign in with `claude`, then send again.",
 			);
+		// The plan is used up: another subscription here takes the turn over, in a
+		// history that has what Claude did (its own session stays behind).
+		const refusal =
+			apiError && (!answer?.ok || answer.text.trim() === apiError)
+				? apiError
+				: answer?.ok
+					? ""
+					: (answer?.text ?? "");
+		if (claudeCodeFailure(refusal).failure === "usage-limit") {
+			if (
+				await session.planSpent?.({
+					items,
+					messages: [...messages, ...steered],
+				})
+			)
+				return "failed";
+			return fail(refusal);
+		}
 		if (signedOut || (answer && isClaudeCodeSignedOut(answer.text)))
 			return fail(CLAUDE_CODE_SIGNED_OUT_MESSAGE, "claude-code-sign-in");
+		// It ended cleanly, without a word and without a Stop: an interrupt from outside.
+		if (
+			code === 0 &&
+			heardFromCli &&
+			!answer?.ok &&
+			!answer?.text &&
+			!apiError &&
+			!session.wasStopped?.()
+		) {
+			debugStep("claude:interrupted", { again: Boolean(cut) });
+			// (Cut off again: that it was picked up is no news any more.)
+			items = cutItems(items, turn.id).filter(
+				(item) => item.id !== `${turn.id}:picked-up`,
+			);
+			if (cut || !readSessionId(baseEnv, turn.session_id))
+				return fail("Claude Code was interrupted.", "continue");
+			// Its session is the next run's: the old process is gone first.
+			await Promise.race([
+				exited,
+				new Promise((resolve) => setTimeout(resolve, 5_000).unref()),
+			]);
+			return {
+				items: [
+					...items,
+					{
+						kind: "notice",
+						id: SessionItemId(`${turn.id}:picked-up`),
+						message: "Claude Code was interrupted and picked up again.",
+					},
+				],
+				messages: [...messages, ...steered],
+				offset: offset + 1,
+			};
+		}
 		if (!answer?.ok)
 			return fail(
 				apiError ||
 					answer?.text ||
-					stderr.trim().split("\n").at(-1) ||
+					running.stderr().trim().split("\n").at(-1) ||
 					`Claude Code stopped (exit ${code}).`,
 			);
 		// Nothing was shown and nothing was said: that is not an answer.
@@ -1599,7 +2225,8 @@ async function runClaudeCodeTurn(
 		}
 		// A helper's report goes with finalize (a lead's own turn files none).
 		debugStep("claude:finalize-start");
-		await fileHelperReport(session, "completed", answer.text, writerReport());
+		if (!owner || !parkWaitingHelper(session, owner, items))
+			await fileHelperReport(session, "completed", answer.text, writerReport());
 		const saved = await session.finalize("completed", items, messages);
 		debugStep("claude:finalize-end", { saved: String(saved) });
 		if (
@@ -1611,15 +2238,16 @@ async function runClaudeCodeTurn(
 				.reverse()
 				.find((item) => item.kind === "userMessage" && !item.queued);
 			// A CLI kept for its commands is not this one's to stop.
-			if (!kept) suggesting.set(turn.session_id, child);
+			const stayed = Boolean(parkedCli) || held;
+			if (!stayed) suggesting.set(turn.session_id, child);
 			const bound = setTimeout(() => {
-				if (!kept) stop(child);
+				if (!stayed) stop(child);
 			}, NEXT_SUGGESTION_BOUND_MS);
 			bound.unref();
 			void Promise.race([suggestionLine, exited]).then(() => {
 				clearTimeout(bound);
-				const own = Boolean(kept) || suggesting.get(turn.session_id) === child;
-				if (own && !kept) suggesting.delete(turn.session_id);
+				const own = stayed || suggesting.get(turn.session_id) === child;
+				if (own && !stayed) suggesting.delete(turn.session_id);
 				if (own && suggestion && request)
 					session.tapSuggestion({
 						chatId: turn.session_id,

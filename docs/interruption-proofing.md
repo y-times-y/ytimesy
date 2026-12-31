@@ -13,7 +13,8 @@ Monitoring: `docs/interruption-monitoring.md`.
 | 1 | Coordinator renew/acquire/release timeout, 5xx | red "could not confirm ownership" | yes, 15 min backoff (step) | policy tests, box-runner outage test; api-turn full-step test NOT written (hung under fake timers) |
 | 2 | Chat still busy at start (`TURN_NOT_STARTED`) | "did not start… send again" | yes, resumed; after 15 min calm text, message saved | api-turn test "later step … resumed" |
 | 3 | Lease lost / heartbeat unavailable abort | "Run stopped. lease was lost" | yes unless the DB says another owner (then silently dropped by reread) | policy tests |
-| 4 | Box dies, lost heartbeat | none (requeue) then "worker disconnected" after 3 takeovers | yes, now 10 takeovers | PGlite scenario 2, 6 |
+| 4 | Box dies, lost heartbeat | none (requeue) then "worker disconnected" after 3 takeovers | yes: one more box, then the chat's object (`BOX_DROPS_BEFORE_OBJECT`) | PGlite scenario 2, 6, 6b |
+| 4a | Boxes let go of one turn again and again (2026-12-29: 11 claims in 11 minutes, each dropped within two seconds) | "working", then "worker disconnected" | yes: the second drop hands it to the chat's object in the same sweep, about two minutes; a failed first load is tried three times, and the box logs `A box let go of a turn it did not finish.` with the turn and the cause | PGlite scenario 6b, `box-runner.test.ts` "loading a claimed turn" |
 | 5 | DO reset / deploy / cut connection / edge 5xx | none (existing) | yes | existing api-turn tests |
 | 6 | Queued message between claim and turn | lost/duplicated | yes; bug fixed: restore no longer re-inserts a delivered message | PGlite scenarios 1, 1b, 7 |
 | 7 | Send races a turn start / Y² wake | error (fixed 04002d1b) | yes, queued | PGlite scenario 4 |

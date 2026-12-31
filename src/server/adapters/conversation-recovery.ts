@@ -48,6 +48,18 @@ export type ConversationPoint = {
 const transcriptFingerprint = (items: unknown) =>
 	createHash("sha256").update(JSON.stringify(items)).digest("hex");
 
+/**
+ * Whether the chat still stands where it was restored. Lines written after
+ * the restore with no turn (its model was changed) do not move it on: read as
+ * a new transcript, they gave the model back what the restore had undone.
+ */
+function standsAtRestore(fingerprint: string, items: unknown): boolean {
+	if (fingerprint === transcriptFingerprint(items)) return true;
+	return Array.isArray(items) && items.at(-1)?.kind === "notice"
+		? standsAtRestore(fingerprint, items.slice(0, -1))
+		: false;
+}
+
 /** Called inside turn admission's session lock, before the new prompt can execute. */
 export async function recordConversationPoint(
 	client: Pick<PoolClient, "query">,
@@ -83,8 +95,8 @@ export async function recordConversationPoint(
 	const head = active.rows[0]?.head;
 	if (
 		head &&
-		head.fingerprint === transcriptFingerprint(active.rows[0].items) &&
-		head.fingerprint !== transcriptFingerprint(input.items.slice(0, index))
+		standsAtRestore(head.fingerprint, active.rows[0].items) &&
+		!standsAtRestore(head.fingerprint, input.items.slice(0, index))
 	)
 		throw new Error(
 			"The conversation was restored before this prompt was admitted. Reload the chat and retry.",
@@ -392,7 +404,7 @@ export async function recoveredConversation(userId: string, sessionId: string) {
 	const row = rows[0];
 	if (
 		typeof row?.fingerprint !== "string" ||
-		row.fingerprint !== transcriptFingerprint(row.items)
+		!standsAtRestore(row.fingerprint, row.items)
 	)
 		return null;
 	const { rows: heads } = await database().query(

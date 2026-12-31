@@ -1,3 +1,5 @@
+import type { OpenCommands } from "./background-command";
+import { localRouteId, parseLocalRevision } from "./local-route";
 import type { SessionDeltaChange, SessionReadToken } from "./session-delta";
 import type { SessionItem, SessionTurnStatus } from "./session-item";
 import type { SuperAgent } from "./super-agents";
@@ -40,7 +42,9 @@ export function localChatListedModel(
 	meta:
 		| {
 				readonly fields?: Record<string, unknown> | undefined;
-				readonly route?: { readonly modelId?: string } | undefined;
+				readonly route?:
+					| { readonly modelId?: string; readonly revision?: string }
+					| undefined;
 				readonly model?: string | undefined;
 		  }
 		| null
@@ -48,7 +52,12 @@ export function localChatListedModel(
 ): string | undefined {
 	const listed = meta?.fields?.listedModelId;
 	if (typeof listed === "string" && listed.trim()) return listed.trim();
-	if (meta?.route?.modelId?.trim()) return meta.route.modelId.trim();
+	const ran = meta?.route?.modelId?.trim();
+	if (ran) {
+		// Kept as the bare model and the login it ran on: a send names both.
+		const login = parseLocalRevision(meta?.route?.revision)?.provider;
+		return login ? localRouteId(login, ran) : ran;
+	}
 	return meta?.model?.trim() || undefined;
 }
 
@@ -157,8 +166,10 @@ export type LocalHelperListEntry = {
 	readonly rootId: string;
 	readonly role: string;
 	readonly title: string;
-	/** The task state the agent panel shows: working, idle, done, failed. */
+	/** The task state the agent panel shows: working, waiting, idle, done, failed. */
 	readonly taskState: string;
+	/** What a waiting one is to be woken for ("Waiting for the CI run"). */
+	readonly waitingFor?: string;
 	/** The route it runs on (`local/<provider>/<model>`) and its reasoning level; an older app sends neither. */
 	readonly modelId?: string;
 	readonly reasoning?: string;
@@ -215,6 +226,8 @@ export type LocalChatPage =
 			readonly fields: LocalViewFields | null;
 			readonly folder?: string;
 			readonly branch?: string;
+			/** What runs in the chat (absent from an older app). */
+			readonly openCommands?: OpenCommands;
 	  };
 
 export type LocalChatSince =
@@ -227,6 +240,7 @@ export type LocalChatSince =
 			readonly change: SessionDeltaChange | null | undefined;
 			readonly fields: LocalViewFields | null;
 			readonly branch?: string;
+			readonly openCommands?: OpenCommands;
 	  };
 
 /** The hits of a text search over the chats this computer holds. */

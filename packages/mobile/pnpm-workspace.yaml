@@ -1,6 +1,8 @@
 packages: []
-# React Native's native build and Metro expect a flat node_modules.
+
 nodeLinker: hoisted
-# The list forgot a scroll that ended just as older rows arrived, and went blank.
+
 patchedDependencies:
-  "@shopify/flash-list@2.3.3": patches/@shopify__flash-list@2.3.3.patch
+  '@shopify/flash-list@2.3.3': patches/@shopify__flash-list@2.3.3.patch
+  # The sidebar opens by a flick or a quarter of the way: it wanted half its width.
+  react-native-gesture-handler@3.3.0: patches/react-native-gesture-handler@3.3.0.patch

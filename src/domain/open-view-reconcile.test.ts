@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { SessionItemId } from "./ids";
 import {
 	computerSaysTurnEnded,
+	nextMessageStarts,
 	type OpenChatView,
 	reconcileOpenView,
 } from "./open-view-reconcile";
@@ -465,6 +466,25 @@ for (const turnStatus of ["idle", "completed", "failed"] as const)
 		expect(shown.turnStatus).toBe("completed");
 	});
 
+	it("a message sent now is not offered again by a read from before the press; others keep their Send", () => {
+		const released = new Set(["pressed"]);
+		const before = view(
+			"running",
+			user("long"),
+			user("pressed", true),
+			user("next", true),
+		);
+		const marks = (shown: View) =>
+			shown.items.map((item) =>
+				item.kind === "userMessage" ? Boolean(item.released) : null,
+			);
+		const shown = take(before, before, { released });
+		expect(ids(shown)).toEqual(["long", "pressed", "next"]);
+		expect(marks(shown)).toEqual([false, true, false]);
+		const read = view("running", user("long"), user("pressed"));
+		expect(marks(take(shown, read, { released }))).toEqual([false, false]);
+	});
+
 	it("a removed message a turn took first shows as sent", () => {
 		const shown = take(
 			view("running", user("long")),
@@ -497,3 +517,60 @@ for (const turnStatus of ["idle", "completed", "failed"] as const)
 		).toBe(shown);
 	});
 }
+
+// A message sent as the answer before it finished (2026-12-30): the live update
+// that ended that answer held the message too, so the chat looked idle for up
+// to 11 s: no "Working on it", no Stop.
+it("a finished answer does not end the turn of the message sent behind it", () => {
+	const user = (id: string, queued?: true): SessionItem => ({
+		kind: "userMessage",
+		id: SessionItemId(id),
+		text: id,
+		...(queued ? { queued } : {}),
+	});
+	const answer = (id: string): SessionItem => ({
+		kind: "agentMessage",
+		id: SessionItemId(id),
+		text: id,
+	});
+	const before = [user("u1"), answer("a1")];
+	const base = {
+		shown: "running" as const,
+		said: "completed" as const,
+		stopRequested: false,
+		sends: [],
+		now: 1_000,
+	};
+	// Waiting as the page shows it, already taken by a turn in the update.
+	expect(
+		nextMessageStarts({
+			...base,
+			current: [...before, user("u2", true)],
+			next: [...before, user("u2")],
+		}),
+	).toBe(true);
+	// Sent a moment ago on this page, never marked waiting.
+	expect(
+		nextMessageStarts({
+			...base,
+			current: [...before, user("u2")],
+			next: [...before, user("u2")],
+			sends: [{ id: "u2", text: "u2", sentAt: 900 }],
+		}),
+	).toBe(true);
+	const waiting = {
+		...base,
+		current: [...before, user("u2", true)],
+		next: [...before, user("u2", true)],
+	};
+	expect(nextMessageStarts(waiting)).toBe(true);
+	// Stopped, failed, answered, or a turn that ended without words: it is over.
+	expect(nextMessageStarts({ ...waiting, stopRequested: true })).toBe(false);
+	expect(nextMessageStarts({ ...waiting, said: "failed" })).toBe(false);
+	expect(
+		nextMessageStarts({ ...waiting, next: [...waiting.next, answer("a2")] }),
+	).toBe(false);
+	expect(
+		nextMessageStarts({ ...base, current: [user("u1")], next: [user("u1")] }),
+	).toBe(false);
+});

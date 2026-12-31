@@ -373,6 +373,16 @@ it("keeps boxes on the Worker unless an origin URL is given", () => {
 	).toBe("https://origin.ytimesy.com");
 });
 
+it("boxes named here wait for work on the AWS origin, and one setting sends them back", () => {
+	expect(productionRuntimeSettings({}).YTIMESY_CLAIM_ORIGIN_URLS).toBe(
+		"https://origin.ytimesy.com",
+	);
+	expect(
+		productionRuntimeSettings({ YTIMESY_CLAIM_ORIGIN_URLS: "off" })
+			.YTIMESY_CLAIM_ORIGIN_URLS,
+	).toBe("off");
+});
+
 it("sizes EC2 placement for packed hosts: many workspaces per host and a daily cap that covers a fleet", () => {
 	const settings = productionRuntimeSettings({});
 	expect(settings.YTIMESY_EC2_SLOTS_PER_HOST).toBe("40");

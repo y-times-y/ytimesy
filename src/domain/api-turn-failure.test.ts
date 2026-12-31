@@ -19,6 +19,7 @@ import {
 	TURN_NOT_STARTED,
 	TURN_NOT_STARTED_MESSAGE,
 	turnFailureCause,
+	UnsupportedEdgeModelEndpoint,
 	visibleErrorDetail,
 	visibleErrorMessage,
 	Y_SQUARED_NO_WORKSPACE,
@@ -33,11 +34,15 @@ import {
 	FOLDER_ACCESS_DETAIL,
 	FOLDER_ACCESS_ERROR,
 	FOLDER_ACCESS_MESSAGE,
+	FOLDER_STOPPED_DETAIL,
+	FOLDER_STOPPED_MESSAGE,
+	FOLDER_UNOPENED_MESSAGE,
 } from "./folder-access";
 import {
 	PROJECT_SECRETS_PREPARATION_FAILED,
 	ProjectSecretsPreparationFailure,
 } from "./project-secret";
+import { MODEL_ENDPOINT_REFUSED, TURN_ACCESS_ENDED } from "./turn-box-protocol";
 
 it("words a lost runner process without recommending a blind retry", () => {
 	const error = new ClaudeCodeRunInterrupted();
@@ -223,6 +228,19 @@ it("shows a blocked folder as a short line with its way out in the tooltip", () 
 	expect(FOLDER_ACCESS_MESSAGE.length).toBeLessThan(140);
 });
 
+it("a folder that stopped opening has its own tooltip, and one that failed names no permission", () => {
+	expect(visibleErrorDetail({ message: FOLDER_STOPPED_MESSAGE })).toBe(
+		FOLDER_STOPPED_DETAIL,
+	);
+	expect(
+		visibleErrorDetail({ message: FOLDER_UNOPENED_MESSAGE }),
+	).toBeUndefined();
+	for (const line of [FOLDER_STOPPED_MESSAGE, FOLDER_UNOPENED_MESSAGE]) {
+		expect(line.length).toBeLessThan(140);
+		expect(line).not.toMatch(/System Settings/);
+	}
+});
+
 function providerFailure(statusCode: number, data?: unknown) {
 	return new APICallError({
 		message: "Secret request: sk-fixture-do-not-show",
@@ -269,6 +287,37 @@ it.each([
 		expect(message).not.toContain("sk-fixture-do-not-show");
 	},
 );
+
+it.each([401, 403])(
+	"never blames the key for our own ended turn (%i)",
+	(statusCode) => {
+		const ended = new APICallError({
+			message: TURN_ACCESS_ENDED,
+			url: "https://edge.ytimesy.com/box/v1/model/chat/completions",
+			requestBodyValues: {},
+			statusCode,
+			responseBody: `{"error":{"type":"permission_error","message":"${TURN_ACCESS_ENDED}"}}`,
+		});
+		const message = apiTurnFailureMessage("model", ended);
+		expect(message).toContain("retry");
+		expect(message).not.toMatch(/API key/);
+	},
+);
+
+it("says the endpoint's address is the problem, not that the person's key is wrong", () => {
+	// As the box got it from the edge (turn 6c6568cb, 2026-12-29).
+	const refused = new APICallError({
+		message: MODEL_ENDPOINT_REFUSED,
+		url: "https://edge.ytimesy.com/box/v1/model/chat/completions",
+		requestBodyValues: {},
+		statusCode: 403,
+		responseBody: `{"error":{"type":"permission_error","message":"${MODEL_ENDPOINT_REFUSED}"}}`,
+	});
+	const message = apiTurnFailureMessage("model", refused);
+	expect(message).toBe(new UnsupportedEdgeModelEndpoint().message);
+	expect(message).toContain("address");
+	expect(message).not.toMatch(/API key|Cloudflare/);
+});
 
 it("uses structured provider codes when HTTP 400 is too broad", () => {
 	const error = providerFailure(400, {

@@ -620,6 +620,17 @@ are separate work: verify each new instance’s identity, enroll it under a uniq
 revocable box ID, and protect credential delivery and storage. The heartbeat
 does not provide those guarantees.
 
+## The fleet sizes itself (2026-12-30)
+
+`infra/turn-box/scaling.py --apply` lets the group move between 2 and 6 boxes;
+`--remove` fixes its size again. Each box logs its load once a minute
+(`turn_box.load`), a metric filter averages it as `BusyPercent`, and two alarms
+act on it: 60% for a minute adds a box (85% adds two), 20% or less for 30
+minutes removes one. A box being removed reads that from its own metadata
+(`box-leaving.ts`), takes no new turns, and is held for up to an hour by the
+`finish-turns` lifecycle hook while its turns end. While a box starts, turns
+that find no room run in their chat's Durable Object, as before.
+
 ## The fleet on AWS (2026-11-21)
 
 `infra/turn-box/fleet.py` keeps an Auto Scaling group `ytimesy-turn-box`

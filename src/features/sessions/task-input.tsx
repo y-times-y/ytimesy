@@ -29,7 +29,7 @@ export function TaskInput({
 	onSubmit,
 	disabled,
 	busy,
-	placeholder = "What would you like to work on?",
+	placeholder = "Describe a task",
 	label = "Task description",
 	onKeyDown,
 	onCaretChange,

@@ -42,13 +42,15 @@ export async function ownerOf(turn: Pick<ApiTurn, "user_id" | "session_id">) {
 
 type Settled = "completed" | "failed" | "cancelled";
 
+const SLOW_STEP_MS = 3_000;
+
 /**
  * After a box's turn settled (the edge's `finalize`): the push and pull
- * request of changes the edge committed, then, for a completed turn, the
- * cloud project report, held helper reports and the chat's next queued
- * message, and last the turn-end pause of the chat's machine (here, not
- * through the box's pause route: that one needs the turn's lease, gone once
- * it settled). Every step is best effort, as it is at the end of `runApiTurn`
+ * request of changes the edge committed, a helper's report, held helper
+ * reports and the chat's next queued message; for a completed turn also the
+ * memory save, the cloud project report and last the turn-end pause of the
+ * chat's machine (here, not through the box's pause route: that one needs
+ * the turn's lease, gone once it settled). Every step is best effort, as it is at the end of `runApiTurn`
  * (each one there swallows its own failure).
  */
 export async function afterBoxTurnSettled(
@@ -65,6 +67,7 @@ export async function afterBoxTurnSettled(
 		const owner = await ownerOf(turn);
 		if (!owner) return;
 		const run = async (label: string, step: () => Promise<unknown>) => {
+			const started = Date.now();
 			try {
 				await step();
 			} catch (error) {
@@ -73,6 +76,14 @@ export async function afterBoxTurnSettled(
 					message: error instanceof Error ? error.message.slice(0, 200) : "?",
 				});
 			}
+			// The next queued message waits for these: 13 to 116 s seen (2026-12-29).
+			const ms = Date.now() - started;
+			if (ms >= SLOW_STEP_MS)
+				console.info("A box turn's post-settle step was slow.", {
+					label,
+					ms,
+					turnId: turn.id,
+				});
 		};
 		// The memory clone's token: released (scrubbed from the chat's VM and
 		// revoked) however the turn ended; the box's own release came after
@@ -120,11 +131,11 @@ export async function afterBoxTurnSettled(
 				},
 			});
 		});
-		if (input.state !== "completed") return;
+		const completed = input.state === "completed";
 		// The memory save hook (runApiTurn's memory.afterTurn): after finalize
 		// the box's own port calls are no longer lease-checked, so it is here.
 		await run("memory", async () => {
-			if (owner.parentSessionId) return;
+			if (!completed || owner.parentSessionId) return;
 			const { harnessVariantForUser } = await import("./dev-eval-users");
 			const variant = await harnessVariantForUser(turn.user_id);
 			const { memoryPort } = await import("./turn-box-memory-port");
@@ -138,9 +149,10 @@ export async function afterBoxTurnSettled(
 				{ machines: deps.machines },
 			);
 		});
-		await run("report", () =>
-			recordCloudProjectReport(owner, turn.id, input.items),
-		);
+		if (completed)
+			await run("report", () =>
+				recordCloudProjectReport(owner, turn.id, input.items),
+			);
 		await run("held", async () => {
 			if (owner.parentSessionId) return;
 			if (await releaseHeldAgentTaskEvents(owner.id))
@@ -164,7 +176,7 @@ export async function afterBoxTurnSettled(
 		await run("pause", async () => {
 			// A helper's own machine (a fork) has its short idle pause; one it
 			// shares is its parent's, whose turn is running.
-			if (owner.parentSessionId || !owner.providerRef) return;
+			if (!completed || owner.parentSessionId || !owner.providerRef) return;
 			const { pauseVmAtWorkEnd } = await import("../services/thinking-pause");
 			await pauseVmAtWorkEnd({
 				vm: WorkspaceId(owner.providerRef),

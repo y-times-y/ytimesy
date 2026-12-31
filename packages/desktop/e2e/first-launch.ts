@@ -5,8 +5,10 @@
  * frame address is kept. The same sampler runs on the web's page, so the
  * check is proven able to see the website's front page.
  */
+
 import type { Page } from "playwright-core";
 import type { Cdp } from "../../../scripts/ademark/lib";
+import { LANDING_HEADLINE } from "../../../src/features/landing/landing-facts";
 
 /** Stable parts of the website's front page (src/features/landing/landing-page.tsx) and of nothing else. */
 export const LANDING_MARKERS = {
@@ -16,8 +18,6 @@ export const LANDING_MARKERS = {
 	"landing header": ".landing-header",
 	"download link": 'a[href="/download"]',
 } as const;
-/** The front page's headline, found in the page's text. */
-export const LANDING_HEADLINE = "AI Software Engineer in the Cloud";
 /** The sign-in card: its email and password fields. */
 export const SIGN_IN_CARD = `Boolean(document.querySelector('input[type="email"]') && document.querySelector('input[type="password"]'))`;
 /** Addresses a first launch never shows. */

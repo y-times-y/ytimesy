@@ -1,5 +1,6 @@
 import { UnsupportedEdgeModelEndpoint } from "../../domain/api-turn-failure";
 import { DIRECT_MODEL_ENDPOINTS } from "../../domain/browse-models";
+import { customEndpointProblem } from "../../domain/custom-model-endpoint";
 import { permittedLoadModelOrigin } from "../../domain/load-model-origin";
 import {
 	MODEL_PROVIDERS,
@@ -14,7 +15,10 @@ const officialEndpoints = new Set([
 	),
 ]);
 
-/** Native fetch for fixed provider endpoints; custom DNS/socket enforcement remains Node-only. */
+/**
+ * Native fetch for the providers' endpoints and a person's own. Private
+ * addresses behind a public name: Cloudflare refuses them (custom-model-endpoint.ts).
+ */
 export function edgeModelEndpointTransport(
 	baseUrl: string,
 	transport: typeof globalThis.fetch = globalThis.fetch.bind(globalThis),
@@ -27,7 +31,11 @@ export function edgeModelEndpointTransport(
 	const loadOrigin = userId
 		? permittedLoadModelOrigin(userId, endpoint, loadModelOrigin)
 		: undefined;
-	if (!officialEndpoints.has(endpoint) && !loadOrigin)
+	if (
+		!officialEndpoints.has(endpoint) &&
+		!loadOrigin &&
+		customEndpointProblem(endpoint)
+	)
 		throw new UnsupportedEdgeModelEndpoint();
 	const allowed = new URL(endpoint);
 	const apiPath = allowed.pathname.replace(/\/+$/, "");

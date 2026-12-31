@@ -441,7 +441,7 @@ export function xaiSubscriptionFetch(
  * Stores a completed sign-in as the user's one SuperGrok connection. A
  * reconnect keeps the connection's id (fallback order, picker choices) and
  * gets a new revision, as replacing an API key does; its plan usage reading
- * is dropped, since the sign-in may be another account.
+ * and limit are dropped, since the sign-in may be another account.
  */
 export async function saveXaiSubscription(
 	client: { query: ReturnType<typeof database>["query"] },
@@ -462,7 +462,7 @@ export async function saveXaiSubscription(
 		 values($1,$2,'compatible',$3,$4,$5,$6::jsonb,$7,'xai-subscription','ready')
 		 on conflict (id) do update set sealed_credential=excluded.sealed_credential,
 		 models=excluded.models,revision=excluded.revision,status='ready',
-		 plan_usage=null,plan_usage_at=null,updated_at=now()`,
+		 plan_usage=null,plan_usage_at=null,limited_until=null,updated_at=now()`,
 		[
 			id,
 			userId,

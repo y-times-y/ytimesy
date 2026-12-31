@@ -75,6 +75,7 @@ import {
 	CONTEXT_SUMMARY_INSTRUCTIONS,
 	compactApiHistory,
 	contextMeasurement,
+	contextParts,
 	contextTokenPressure,
 	estimateContextTokens,
 	type FallbackContextPolicy,
@@ -89,7 +90,9 @@ import {
 } from "./api-agent-context";
 import { BackgroundHistoryCompaction } from "./background-history-compaction";
 import { composedAgentTools } from "./composed-agent-tools";
+import { withRetryNotice } from "./model-retry-notice";
 import type { NextSuggestionPrefix } from "./next-message-suggestion";
+import { endsTurn } from "./paid-model-ask";
 import { stableHistoryKeyOrder } from "./stable-history-key-order";
 import { timed } from "./step-timing";
 import { withWebSearchNotes } from "./web-search-notes";
@@ -134,6 +137,8 @@ export type ModelAgentInput = {
 	instructionVariant?: InstructionVariant;
 	/** A successful call to one of these ends the turn, e.g. a plan waiting for approval. */
 	endTurnTools?: readonly string[];
+	/** Tools whose result ends the turn only when it says so (`endsTurn`, paid-model-ask.ts). */
+	endTurnWhenSaid?: readonly string[];
 	signal: AbortSignal;
 	/** A tool call of the run started executing (after it, aborting the run could cut a write). */
 	onToolStart?: (call?: {
@@ -492,12 +497,18 @@ function interruptedStream(error: unknown) {
  * real answer "final_answer". A step that stops on commentary without a tool
  * call has not finished the user's request.
  */
+type ToolOutputs = readonly {
+	readonly toolName: string;
+	readonly output: unknown;
+}[];
+
 /** The last step ran an end-of-turn tool successfully. */
 export function endedByTool(
 	messages: readonly ModelMessage[],
 	names: readonly string[] | undefined,
+	whenSaid: readonly string[] | undefined = undefined,
 ) {
-	if (!names?.length) return false;
+	if (!names?.length && !whenSaid?.length) return false;
 	// Tool results follow the last assistant message; notices may follow them.
 	for (let index = messages.length - 1; index >= 0; index--) {
 		const message = messages[index];
@@ -507,8 +518,11 @@ export function endedByTool(
 			message.content.some(
 				(part) =>
 					part.type === "tool-result" &&
-					names.includes(part.toolName) &&
-					!part.output.type.startsWith("error"),
+					!part.output.type.startsWith("error") &&
+					(names?.includes(part.toolName) ||
+						(whenSaid?.includes(part.toolName) &&
+							part.output.type === "json" &&
+							endsTurn(part.output.value))),
 			)
 		)
 			return true;
@@ -639,6 +653,9 @@ function harnessRuntimeError(error: unknown, stage: HarnessRuntimeStage) {
 		return error;
 	return new HarnessRuntimeFailure(stage, error);
 }
+
+/** How often the SDK repeats a model request that failed before any output. */
+const MODEL_REQUEST_RETRIES = 4;
 
 export type ModelAgentRuntime = {
 	model: LanguageModel;
@@ -794,18 +811,20 @@ async function executeModelSteps(
 			schema: await asSchema(definition.inputSchema).jsonSchema,
 		})),
 	);
+	const fixedTokens = () =>
+		estimateContextTokens({
+			instructions: input.instructions,
+			tools: toolSchemas.filter(
+				({ name }) => !input.toolOrder || input.toolOrder().includes(name),
+			),
+		});
 	const contextBudget = (_messages: ModelMessage[]) =>
 		modelContextBudget({
 			contextWindow: runtime.contextWindow,
 			maxOutputTokens: runtime.maxOutputTokens,
 			autoCompactTokenLimit: runtime.autoCompactTokenLimit,
 			workingContextTokens: runtime.workingContextTokens,
-			fixedTokens: estimateContextTokens({
-				instructions: input.instructions,
-				tools: toolSchemas.filter(
-					({ name }) => !input.toolOrder || input.toolOrder().includes(name),
-				),
-			}),
+			fixedTokens: fixedTokens(),
 		});
 	const accumulated = { usage: null as ApiTokenUsage | null };
 	/** The history before the last step, when that step was an output-limit cut. */
@@ -943,7 +962,11 @@ async function executeModelSteps(
 				recordInputs: false,
 				recordOutputs: false,
 			},
-			model,
+			model: withRetryNotice(model, {
+				maxRetries: MODEL_REQUEST_RETRIES,
+				signal: runSignal,
+				onEvent: input.onEvent,
+			}),
 			messages: input.messages,
 			...requestSettings(input.instructions),
 			tools,
@@ -1276,13 +1299,25 @@ async function executeModelSteps(
 			}),
 			// SDK retries only retryable request-start failures (with backoff, like
 			// native Codex's request retries). Never replay a stream after output/tool execution.
-			maxRetries: 4,
+			maxRetries: MODEL_REQUEST_RETRIES,
 			streamRetries: 0,
 			maxOutputTokens: runtime.maxOutputTokens,
 			stopWhen: [
 				isStepCount(input.maxSteps ?? modelStepLimit()),
 				...(input.endTurnTools?.length
 					? [hasToolCall(...input.endTurnTools)]
+					: []),
+				...(input.endTurnWhenSaid?.length
+					? [
+							({ steps }: { steps: readonly { toolResults: ToolOutputs }[] }) =>
+								steps
+									.at(-1)
+									?.toolResults.some(
+										(result) =>
+											input.endTurnWhenSaid?.includes(result.toolName) &&
+											endsTurn(result.output),
+									) ?? false,
+						]
 					: []),
 			],
 			// Provider errors can echo request credentials; publish only the sanitized error below.
@@ -1441,14 +1476,25 @@ async function executeModelSteps(
 					step.usage.inputTokens !== undefined &&
 					step.usage.outputTokens !== undefined
 				) {
+					const totalTokens = step.usage.inputTokens + step.usage.outputTokens;
 					await input.onEvent({
 						type: "context",
 						compacting: false,
 						context: {
-							last: {
-								totalTokens: step.usage.inputTokens + step.usage.outputTokens,
-							},
+							last: { totalTokens },
 							modelContextWindow: runtime.contextWindow ?? null,
+							compactAtTokens: contextBudget(history).compactAtTokens,
+							// Tool results came after this reading and are not in it.
+							parts: contextParts(
+								[
+									...history,
+									...step.response.messages.filter(
+										(message) => message.role !== "tool",
+									),
+								],
+								fixedTokens(),
+								totalTokens,
+							),
 						},
 					});
 				}
@@ -1635,7 +1681,11 @@ async function executeModelSteps(
 		}
 		await consumeBackground(true);
 		const usage = accumulated.usage ?? apiTokenUsage(await result.totalUsage);
-		const ended = endedByTool(history, input.endTurnTools);
+		const ended = endedByTool(
+			history,
+			input.endTurnTools,
+			input.endTurnWhenSaid,
+		);
 		const reason = ended ? "stop" : await result.finishReason;
 		if (
 			!ended &&

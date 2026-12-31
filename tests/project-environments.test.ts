@@ -1,5 +1,4 @@
-import { readFile } from "node:fs/promises";
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { environmentRecipe } from "../src/domain/project-environment";
 import { projectGroupSelection } from "../src/domain/projects";
@@ -9,6 +8,12 @@ import {
 	saveProject,
 	saveProjectGroup,
 } from "../src/server/adapters/projects";
+import { applyAllMigrations } from "./support/apply-migrations";
+import {
+	MIGRATED_DATABASE_TIMEOUT,
+	migratedDatabase,
+	seedUsers,
+} from "./support/migrated-database";
 
 let db: PGlite;
 vi.mock("../src/server/adapters/database", () => ({
@@ -17,31 +22,16 @@ vi.mock("../src/server/adapters/database", () => ({
 	}),
 }));
 
+const PROJECT_ENVIRONMENTS = "20260927210000";
 beforeAll(async () => {
-	db = new PGlite();
-	await db.exec("create role anon; create role authenticated;");
-	for (const file of [
-		"20260913010000_enable_automatic_rls.sql",
-		"20260913193000_identity_and_projects.sql",
-		"20260913221500_workspaces_jobs_agent_accounts.sql",
-	])
-		await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
-	await db.exec(
-		`insert into auth_user(id,name,email,"emailVerified") values ('alice','Alice','alice@test.invalid',true),('bob','Bob','bob@test.invalid',true)`,
-	);
+	db = await migratedDatabase({ before: PROJECT_ENVIRONMENTS });
+	await seedUsers(db, "alice", "bob");
 	// Insert through the preceding schema to test the actual upgrade/backfill.
 	await db.exec(
 		"insert into project(id,user_id,repository_id,installation_id,full_name,branch) values('11111111-1111-4111-8111-111111111111','alice',1,1,'org/web','main')",
 	);
-	await db.exec(
-		await readFile(
-			"supabase/migrations/20260927210000_project_environments.sql",
-			"utf8",
-		),
-	);
-	// 20261029200000_archive.sql's project half (this schema has no chats).
-	await db.exec("alter table project add column archived_at timestamptz");
-});
+	await applyAllMigrations(db, { from: PROJECT_ENVIRONMENTS });
+}, MIGRATED_DATABASE_TIMEOUT);
 afterAll(() => db.close());
 
 it("backfills existing single-repository projects and keeps branch updates synchronized", async () => {

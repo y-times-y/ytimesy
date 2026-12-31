@@ -1,0 +1,6 @@
+stress run 12, 4 threads, 2000 rounds
+a reader holding snapshot 41 asked for key k7
+expected the value written at sequence 38
+got the value written at sequence 44
+the store had just dropped versions older than 40
+the run stopped at the first wrong answer

@@ -59,6 +59,7 @@ import { Route as ApiLocalImportTranscriptRouteImport } from './routes/api/local
 import { Route as ApiPhoneNotificationsRouteImport } from './routes/api/phone/notifications'
 import { Route as ApiProjectsPublishRouteImport } from './routes/api/projects/publish'
 import { Route as ApiVmEdgeAuthorizeRouteImport } from './routes/api/vm-edge/authorize'
+import { Route as ApiWakeTokenRouteImport } from './routes/api/wake/$token'
 import { Route as ApiWorkspacesRetryRouteImport } from './routes/api/workspaces.retry'
 import { Route as ApiMcpOauthCallbackRouteImport } from './routes/api/mcp/oauth/callback'
 import { Route as ApiMcpOauthClientMetadataRouteImport } from './routes/api/mcp/oauth/client-metadata'
@@ -319,6 +320,11 @@ const ApiVmEdgeAuthorizeRoute = ApiVmEdgeAuthorizeRouteImport.update({
   path: '/api/vm-edge/authorize',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiWakeTokenRoute = ApiWakeTokenRouteImport.update({
+  id: '/api/wake/$token',
+  path: '/api/wake/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiWorkspacesRetryRoute = ApiWorkspacesRetryRouteImport.update({
   id: '/retry',
   path: '/retry',
@@ -405,6 +411,7 @@ export interface FileRoutesByFullPath {
   '/api/phone/notifications': typeof ApiPhoneNotificationsRoute
   '/api/projects/publish': typeof ApiProjectsPublishRoute
   '/api/vm-edge/authorize': typeof ApiVmEdgeAuthorizeRoute
+  '/api/wake/$token': typeof ApiWakeTokenRoute
   '/api/workspaces/retry': typeof ApiWorkspacesRetryRoute
   '/api/mcp/oauth/callback': typeof ApiMcpOauthCallbackRoute
   '/api/mcp/oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
@@ -463,6 +470,7 @@ export interface FileRoutesByTo {
   '/api/phone/notifications': typeof ApiPhoneNotificationsRoute
   '/api/projects/publish': typeof ApiProjectsPublishRoute
   '/api/vm-edge/authorize': typeof ApiVmEdgeAuthorizeRoute
+  '/api/wake/$token': typeof ApiWakeTokenRoute
   '/api/workspaces/retry': typeof ApiWorkspacesRetryRoute
   '/api/mcp/oauth/callback': typeof ApiMcpOauthCallbackRoute
   '/api/mcp/oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
@@ -522,6 +530,7 @@ export interface FileRoutesById {
   '/api/phone/notifications': typeof ApiPhoneNotificationsRoute
   '/api/projects/publish': typeof ApiProjectsPublishRoute
   '/api/vm-edge/authorize': typeof ApiVmEdgeAuthorizeRoute
+  '/api/wake/$token': typeof ApiWakeTokenRoute
   '/api/workspaces/retry': typeof ApiWorkspacesRetryRoute
   '/api/mcp/oauth/callback': typeof ApiMcpOauthCallbackRoute
   '/api/mcp/oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
@@ -582,6 +591,7 @@ export interface FileRouteTypes {
     | '/api/phone/notifications'
     | '/api/projects/publish'
     | '/api/vm-edge/authorize'
+    | '/api/wake/$token'
     | '/api/workspaces/retry'
     | '/api/mcp/oauth/callback'
     | '/api/mcp/oauth/client-metadata'
@@ -640,6 +650,7 @@ export interface FileRouteTypes {
     | '/api/phone/notifications'
     | '/api/projects/publish'
     | '/api/vm-edge/authorize'
+    | '/api/wake/$token'
     | '/api/workspaces/retry'
     | '/api/mcp/oauth/callback'
     | '/api/mcp/oauth/client-metadata'
@@ -698,6 +709,7 @@ export interface FileRouteTypes {
     | '/api/phone/notifications'
     | '/api/projects/publish'
     | '/api/vm-edge/authorize'
+    | '/api/wake/$token'
     | '/api/workspaces/retry'
     | '/api/mcp/oauth/callback'
     | '/api/mcp/oauth/client-metadata'
@@ -756,6 +768,7 @@ export interface RootRouteChildren {
   ApiLocalImportTranscriptRoute: typeof ApiLocalImportTranscriptRoute
   ApiPhoneNotificationsRoute: typeof ApiPhoneNotificationsRoute
   ApiVmEdgeAuthorizeRoute: typeof ApiVmEdgeAuthorizeRoute
+  ApiWakeTokenRoute: typeof ApiWakeTokenRoute
   ApiMcpOauthCallbackRoute: typeof ApiMcpOauthCallbackRoute
   ApiMcpOauthClientMetadataRoute: typeof ApiMcpOauthClientMetadataRoute
   ProjectsProjectIdEvidenceEvidenceIdRoute: typeof ProjectsProjectIdEvidenceEvidenceIdRoute
@@ -1114,6 +1127,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiVmEdgeAuthorizeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/wake/$token': {
+      id: '/api/wake/$token'
+      path: '/api/wake/$token'
+      fullPath: '/api/wake/$token'
+      preLoaderRoute: typeof ApiWakeTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/workspaces/retry': {
       id: '/api/workspaces/retry'
       path: '/retry'
@@ -1236,6 +1256,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiLocalImportTranscriptRoute: ApiLocalImportTranscriptRoute,
   ApiPhoneNotificationsRoute: ApiPhoneNotificationsRoute,
   ApiVmEdgeAuthorizeRoute: ApiVmEdgeAuthorizeRoute,
+  ApiWakeTokenRoute: ApiWakeTokenRoute,
   ApiMcpOauthCallbackRoute: ApiMcpOauthCallbackRoute,
   ApiMcpOauthClientMetadataRoute: ApiMcpOauthClientMetadataRoute,
   ProjectsProjectIdEvidenceEvidenceIdRoute:

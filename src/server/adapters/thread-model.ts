@@ -1,23 +1,13 @@
 import type { AgentProviderId } from "#/domain/agent-provider";
 import { SessionItemId } from "#/domain/ids";
 import { jsonbText } from "#/domain/jsonb";
+import { OWN_MODEL_CONTINUATION_PREFIX } from "#/domain/own-model";
 import type { SessionItem } from "#/domain/session-item";
 import { wakeConversationProgress } from "./conversation-progress-wake";
 import { database } from "./database";
 import { forgetPeerInboxObservation } from "./peer-inbox-observation";
-import { sessionItemsSql } from "./session-items-sql";
-
-/**
- * The `set` of the chat's items for the model-change line: appended to the
- * effective chat only while the chat is idle and lacks the line; otherwise the
- * row's column stays as it is.
- */
-function lineItemsSql() {
-	const effective = sessionItemsSql("s");
-	return `items=case when t.turn_status <> 'running'
-		       and not coalesce(${effective},'[]'::jsonb) @> jsonb_build_array(jsonb_build_object('id',$7::text))
-		       then coalesce(${effective},'[]'::jsonb)||$5::jsonb else s.items end`;
-}
+import { inboxId } from "./queued-user-messages";
+import { APPENDED_SET, LOCKED_FOR_APPEND } from "./session-items-sql";
 
 export type ThreadModelChange = {
 	readonly userId: string;
@@ -34,6 +24,12 @@ export type ThreadModelChange = {
 	readonly changeId: string;
 	/** Refuse a change if the turn started before the row lock. */
 	readonly requireIdle?: boolean;
+	readonly alternateContext?: boolean;
+	/**
+	 * Only messages waiting on this model move along: one the person queued on
+	 * another model was their pick. Absent: every waiting message moves.
+	 */
+	readonly movesOnly?: string;
 };
 
 /** A selection is pending until a new turn records its own settings. */
@@ -45,12 +41,14 @@ export async function threadModelSettings(
 	variant?: string;
 	speed?: "fast" | "ultrafast";
 	fast?: boolean;
+	alternateContext?: boolean;
 } | null> {
 	const result = await database().query<{
 		settings: {
 			variant?: string;
 			speed?: "fast" | "ultrafast";
 			fast?: boolean;
+			alternateContext?: boolean;
 		};
 	}>(
 		`select s.model_selection->'settings' as settings from agent_session s
@@ -84,6 +82,7 @@ export async function setThreadModel(
 				? { fast: true }
 				: { speed: change.speed }
 			: {}),
+		...(change.alternateContext ? { alternateContext: true } : {}),
 	};
 	const result = await database().query<{
 		found: number;
@@ -91,20 +90,27 @@ export async function setThreadModel(
 		running: boolean;
 	}>(
 		`/* setThreadModel */ with target as (
-		   select id, turn_status from agent_session
+		   select s.id, s.turn_status, ${LOCKED_FOR_APPEND} from agent_session s
 		   where id=$1 and user_id=$2 and project_id=$3 and parent_session_id is null
 		     and agent_role is null and chat_role is distinct from 'y2'
 		   for update),
+		 locked as (select * from target),
+		 -- The line, only while the chat is idle and lacks it.
+		 written as (
+		   select t.id, agent_session_write_turn_rows(t.id,$7::text,$5::jsonb,t.rev) as base from target t
+		   where t.turn_status <> 'running' and not exists(
+		     select 1 from agent_session_item i where i.session_id=t.id and i.item_id=$7::text)),
 		 changed as (
 		   update agent_session s set listed_model_id=$4, updated_at=now(),
 		     model_selection=jsonb_build_object('modelId',$4::text,'settings',$6::jsonb - 'harnessId' - 'modelId',
 		       'turnCount',(select count(*) from api_turn where session_id=s.id)),
-		     ${lineItemsSql()}
-		   from target t where s.id=t.id and (not $8::boolean or t.turn_status <> 'running') returning t.id, t.turn_status as before),
+		     ${APPENDED_SET}
+		   from target t join locked on locked.id=t.id left join written on written.id=t.id where s.id=t.id and (not $8::boolean or t.turn_status <> 'running') returning t.id, t.turn_status as before),
 		 waiting as (
 		   update agent_peer_inbox q
 		   set queued_send=(q.queued_send - 'variant' - 'speed' - 'fast' - 'alternateContext')||$6::jsonb
 		   where q.recipient_id in (select id from changed) and not q.accepted and q.queued_send is not null
+		     and ($9::text is null or q.queued_send->>'modelId'=$9)
 		   returning q.id)
 		 select (select count(*) from target)::int as found,
 		        (select bool_or(before <> 'running') from changed) as line,
@@ -118,6 +124,7 @@ export async function setThreadModel(
 			jsonbText(queued),
 			line.id,
 			change.requireIdle ?? false,
+			change.movesOnly ?? null,
 		],
 	);
 	const row = result.rows[0];
@@ -126,4 +133,61 @@ export async function setThreadModel(
 	forgetPeerInboxObservation(change.sessionId);
 	await wakeConversationProgress().catch(() => undefined);
 	return { found: true, lineWritten: row.line === true };
+}
+
+/**
+ * A helper's own change (own-model.ts): what its next round runs on, as if it
+ * had been started that way (helperReasoning reads the level from the budget).
+ * A checker's model is the harness's choice, so its row never matches.
+ */
+export async function setHelperModel(change: {
+	readonly userId: string;
+	readonly helperId: string;
+	readonly fromModelId: string;
+	readonly modelId: string;
+	readonly harness: AgentProviderId;
+	readonly reasoning?: string;
+}): Promise<boolean> {
+	const result = await database().query<{ found: number }>(
+		`/* setHelperModel */ with changed as (
+		   update agent_session set listed_model_id=$3, updated_at=now(),
+		     agent_budget=case when $5::text is null then agent_budget - 'reasoning'
+		       else coalesce(agent_budget,'{}'::jsonb)||jsonb_build_object('reasoning',$5::text) end
+		   where id=$1 and user_id=$2 and parent_session_id is not null
+		     and agent_role in ('writer','researcher','reviewer')
+		     and coalesce(agent_budget->>'sideChat','') <> 'true'
+		   returning id),
+		 waiting as (
+		   update agent_peer_inbox q
+		   set queued_send=q.queued_send||jsonb_build_object('modelId',$3::text,'harnessId',$4::text)
+		   where q.recipient_id in (select id from changed) and not q.accepted
+		     and q.queued_send->>'modelId'=$6
+		   returning q.id)
+		 select (select count(*) from changed)::int as found`,
+		[
+			change.helperId,
+			change.userId,
+			change.modelId,
+			change.harness,
+			change.reasoning ?? null,
+			change.fromModelId,
+		],
+	);
+	if (!result.rows[0]?.found) return false;
+	forgetPeerInboxObservation(change.helperId);
+	return true;
+}
+
+/** The person stopped the chat: the turn its agent queued for itself is not wanted any more. */
+export async function dropOwnModelContinuation(
+	userId: string,
+	sessionId: string,
+): Promise<void> {
+	await database().query(
+		`/* dropOwnModelContinuation */ delete from agent_peer_inbox q using agent_session s
+		 where q.recipient_id=s.id and s.id=$1 and s.user_id=$2 and not q.accepted
+		   and starts_with(q.id,$3)`,
+		[sessionId, userId, inboxId(OWN_MODEL_CONTINUATION_PREFIX)],
+	);
+	forgetPeerInboxObservation(sessionId);
 }

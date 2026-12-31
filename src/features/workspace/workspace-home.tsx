@@ -145,8 +145,11 @@ import { customizePrefillFromSearch } from "#/domain/open-customize";
 import {
 	computerSaysTurnEnded,
 	computerTurnStands,
+	NEXT_MESSAGE_STARTS_MS,
+	nextMessageStarts,
 	reconcileOpenView,
 } from "#/domain/open-view-reconcile";
+import { persistentSend } from "#/domain/persistent-send";
 import {
 	projectSetupChat,
 	setupComposerPlaceholder,
@@ -162,6 +165,7 @@ import {
 import {
 	type Project,
 	projectDisplayName,
+	type RepositoryChoice,
 	repositoriesForProject,
 	selectedProjectIdAfterDelete,
 } from "#/domain/projects";
@@ -189,6 +193,7 @@ import {
 	type SessionTurnStatus,
 	sendsAccepted,
 	sendsAfterView,
+	sendsWaiting,
 	sendWasQueued,
 	sessionItemsQueuedWithUser,
 	sessionTitleFromItems,
@@ -266,8 +271,14 @@ import {
 	withoutDistantPages,
 } from "#/domain/transcript-page";
 import { sessionStoppedByUser } from "#/domain/turn-end";
+import { turnPhaseOf } from "#/domain/turn-phase";
 import { displayTurnStatus } from "#/domain/turn-saving";
 import type { HubStateMessage } from "#/domain/user-hub";
+import {
+	machineLongAsleep,
+	WAKE_ON_OPEN_AFTER_MS,
+	wakesOnOpen,
+} from "#/domain/wake-on-open";
 import { replyStartedAfter } from "#/domain/web-vitals";
 import { connectedRepositories, waitingCount } from "#/domain/work-items";
 import {
@@ -321,6 +332,7 @@ import {
 import { applySuperAgentChange } from "#/features/super-agents/super-agent-editor";
 import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
+import { browserReturns } from "../app/browser-returns";
 import {
 	readSavedChoices,
 	showSidebarOpen,
@@ -354,8 +366,12 @@ import { ModPart } from "../mods/mod-parts";
 import { modThreadsOf, useModPaletteItems } from "../mods/mod-small-slots";
 import { modThreads } from "../mods/mod-surface-services";
 import { noteFirstAnswer } from "../onboarding/first-answer";
-import { FirstHello } from "../onboarding/first-hello";
-import { requestJson, retryTransientRead } from "../projects/api";
+import { FirstHello, FirstProjectNote } from "../onboarding/first-hello";
+import {
+	connectionLost,
+	requestJson,
+	retryTransientRead,
+} from "../projects/api";
 import {
 	environmentProgressQuery,
 	HeldForSetupMessage,
@@ -438,10 +454,12 @@ import {
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
 	archiveLocalChat,
+	COMPUTER_CHAT_NOTED,
 	changeQueuedOnComputer,
 	chatMovedToCloud,
 	computerChatDeviceId,
 	computerTurn,
+	endReadyOnComputer,
 	isLiveComputer,
 	liveChatBusy,
 	needsLiveRead,
@@ -462,6 +480,7 @@ import {
 } from "../sessions/session-source";
 import { rememberView } from "../sessions/session-view-cache";
 import { useStableCallback } from "../sessions/stable-callbacks";
+import { useChatWaits } from "../sessions/use-chat-waits";
 import { ChatHeaderTitle } from "./chat-header-title";
 import {
 	getWorkspaceDesktop,
@@ -503,6 +522,7 @@ import {
 } from "./pull-request-detail-query";
 import type { PullRequestChat } from "./pull-request-marks";
 import { referenceClick } from "./reference-click";
+import { referenceRepository } from "./reference-repository";
 import { chatRemoval, projectRemoval } from "./sidebar-removals";
 import { readCloudConsentFn } from "./training-consent.fn";
 import { UsageWarningBanner } from "./usage-warning-banner";
@@ -588,6 +608,8 @@ type PendingSend = {
 	 * in the chat (persisted) and sends it once the environment is ready.
 	 */
 	readonly heldForSetup?: boolean;
+	/** The message waits for the connection: the composer keeps its text safe. */
+	readonly onWaiting?: () => void;
 	/** Tells the composer whether the message went out; if not it restores the draft. */
 	readonly settle: (result: ComposerSendResult) => void;
 };
@@ -651,6 +673,9 @@ const MACHINE_RESUME_INTERVAL_MS = 60_000;
 /** When the Memory page and workspace tools load in the background. */
 const PAGE_SETTLED_PREFETCH_MS = 2_500;
 
+/** How often the page asks a store just opened, but busy, for its chats (250 ms apart). */
+const STORE_LIST_TRIES = 40;
+
 /** How long after a failed read of older turns the next one may start. */
 const OLDER_RETRY_MS = 3_000;
 
@@ -705,6 +730,9 @@ function withSendFields(
 		sendBlockers: from.sendBlockers,
 	};
 }
+
+/** How long after a taken Send now a read of the chat may still be from before it. */
+const PRESS_SETTLES_MS = 10_000;
 
 export function WorkspaceHome({
 	initialPage,
@@ -835,6 +863,7 @@ export function WorkspaceHome({
 				),
 				side.background,
 			);
+		seed(chatSideKeys.wakes(sessionId, false), side.wakes);
 		seed(
 			chatSideKeys.recoveryPoints(
 				projectId,
@@ -1223,6 +1252,8 @@ export function WorkspaceHome({
 		customSplit,
 	]);
 	const [busyChatIds, setBusyChatIds] = useState<string[]>([]);
+	/** Messages sent from this page, by chat: a quick answer can end before any draw shows it busy. */
+	const sendsByChat = useRef(new Map<string, number>());
 	const chatHarness = useChatHarness<PublicCodexSession>({
 		first: () => ({
 			chatId: openAtLoad?.id ?? null,
@@ -1264,6 +1295,8 @@ export function WorkspaceHome({
 		return () => clearTimeout(timer);
 	}, []);
 	const [settingsSection, setSettingsSection] = useState<SettingsSection>();
+	/** The API key a chat's refused message asked to replace. */
+	const [replaceKeyId, setReplaceKeyId] = useState<string>();
 	/** A deep link's Customize request (`?settings=mods&customize=…`). */
 	const [customizePrefill, setCustomizePrefill] = useState<{
 		readonly text: string;
@@ -1448,6 +1481,8 @@ export function WorkspaceHome({
 	const sendsRef = useRef<SendRecord[]>([]);
 	/** Waiting messages removed on this page: a read already under way must not bring one back. */
 	const removedQueued = useRef(new Set<string>());
+	/** Waiting messages the person pressed Send on here (open-view-reconcile.ts, `released`). */
+	const releasedQueued = useRef(new Set<string>());
 	const sendConfirmer = useRef(
 		createSendConfirmer({
 			reread: () => refetchOpenSession.current(),
@@ -1704,6 +1739,7 @@ export function WorkspaceHome({
 					received: next,
 					sends: sendsRef.current,
 					removed: removedQueued.current,
+					released: releasedQueued.current,
 					computerTurnRuns: computerTurn(current.agentSessionId) === "running",
 					progressFresh:
 						next.turnStatus === "running" &&
@@ -2397,6 +2433,7 @@ export function WorkspaceHome({
 			? backgroundRunsOfHeldChat({
 					chatId: activeSessionId,
 					items: session.items,
+					open: session.openCommands,
 					server: backgroundCommands.data ?? {},
 					now: Date.now(),
 				})
@@ -2430,6 +2467,17 @@ export function WorkspaceHome({
 		)
 			setWakeWatch({ sessionId: activeSessionId, since: Date.now() });
 	}, [activeSessionId, helpersWorking, backgroundRunning]);
+	const chatWaits = useChatWaits({
+		sessionId: activeSessionId,
+		heldHere: backgroundHeldHere,
+		turnStatus: session.turnStatus,
+		runs: backgroundRuns,
+		helpers: agentTasks.data ?? [],
+		// The turn it starts is not in the page yet: listen for it.
+		onChange: () =>
+			activeSessionId &&
+			setWakeWatch({ sessionId: activeSessionId, since: Date.now() }),
+	});
 	useEffect(() => {
 		if (!wakeWatch) return;
 		const timer = window.setTimeout(() => setWakeWatch(null), WAKE_WATCH_MS);
@@ -2994,6 +3042,23 @@ export function WorkspaceHome({
 		refetchOnWindowFocus: true,
 	});
 	refetchOpenSession.current = () => void sessionRead.refetch();
+	// The open chat turns out to be on a computer: the empty view the server gave
+	// is not the chat. It is opening until the computer answers.
+	useEffect(() => {
+		const noted = (event: Event) => {
+			const { chatId } = (event as CustomEvent<{ chatId: string }>).detail;
+			if (
+				chatId !== selectedSessionIdRef.current ||
+				composerDraftRef.current ||
+				currentSessionRef.current.items.length > 0
+			)
+				return;
+			setLoadingChatId(chatId);
+			refetchOpenSession.current();
+		};
+		window.addEventListener(COMPUTER_CHAT_NOTED, noted);
+		return () => window.removeEventListener(COMPUTER_CHAT_NOTED, noted);
+	}, []);
 	// The blank-chat check (docs/diagnostics.md): a chat is selected and, for
 	// three seconds, its view is not on the page (no transcript and no
 	// composer, or a view that is not this chat's). Reported once per chat
@@ -3030,20 +3095,38 @@ export function WorkspaceHome({
 	// it (its content stays here): read it from the app's own store now.
 	// The app says its store is open a moment after the page starts: the first
 	// read of the open chat went to the server (empty for such a chat), so it is
-	// read again once the store answers.
+	// read again once the store answers. So is a chat clicked before then; a read
+	// of it still under way went to the server too, and its answer is dropped.
 	const localStoreOpen = useLocalFirstActive();
-	// biome-ignore lint/correctness/useExhaustiveDependencies: for the chat the page loaded open, when the store opens.
 	useEffect(() => {
-		if (!openAtLoad || !localStoreOpen) return;
+		if (!localStoreOpen) return;
 		let live = true;
-		void readLocalChatEntries().then((entries) => {
-			if (live && localChatHeldWhole(entries, openAtLoad.id))
-				refetchOpenSession.current();
-		});
+		let retry = 0;
+		const look = async (tries: number) => {
+			const entries = await readLocalChatEntries().catch(() => null);
+			// The store is open but busy: it cannot say yet which chats it holds.
+			if (live && !entries && tries < STORE_LIST_TRIES)
+				retry = window.setTimeout(() => void look(tries + 1), 250);
+			const chatId = selectedSessionIdRef.current;
+			if (
+				!live ||
+				!chatId ||
+				composerDraftRef.current ||
+				!localChatHeldWhole(entries, chatId)
+			)
+				return;
+			if (currentSessionRef.current.items.length === 0)
+				setLoadingChatId(chatId);
+			viewReads.current.delete(chatId);
+			sessionDeltaReader.outdated(chatId);
+			refetchOpenSession.current();
+		};
+		void look(0);
 		return () => {
 			live = false;
+			window.clearTimeout(retry);
 		};
-	}, [localStoreOpen]);
+	}, [localStoreOpen, sessionDeltaReader]);
 	useEffect(() => {
 		if (sessionRead.isFetched) setFirstChatRead(true);
 	}, [sessionRead.isFetched]);
@@ -3481,15 +3564,38 @@ export function WorkspaceHome({
 					? pendingLivePreviews(incoming.items, previews)
 					: [];
 			const stillPreviewed = previews;
+			const ended = liveProgress.current;
+			const nextStarts = (current: PublicCodexSession) =>
+				nextMessageStarts({
+					shown: current.turnStatus,
+					said: progress.turnStatus,
+					current: current.items,
+					next: shown(current).items,
+					sends: sendsRef.current,
+					stopRequested: stopRequestedFor.current === activeSessionId,
+				});
+			// A next turn nobody hears of in time never started: the chat is idle.
+			if (nextStarts(currentSessionRef.current))
+				window.setTimeout(() => {
+					if (epoch !== sessionEpoch.current || liveProgress.current !== ended)
+						return;
+					setSession((current) =>
+						current.turnStatus === "running"
+							? { ...current, turnStatus: progress.turnStatus }
+							: current,
+					);
+				}, NEXT_MESSAGE_STARTS_MS);
 			setSession((current) => {
 				const next = shown(current);
 				if (!progressMatchesTurn(current.items, next.items)) return current;
-				const stands = computerTurnStands({
-					computerTurnRuns: computerTurn(activeSessionId) === "running",
-					shown: current.turnStatus,
-					said: progress.turnStatus,
-					stopRequested: stopRequestedFor.current === activeSessionId,
-				});
+				const stands =
+					nextStarts(current) ||
+					computerTurnStands({
+						computerTurnRuns: computerTurn(activeSessionId) === "running",
+						shown: current.turnStatus,
+						said: progress.turnStatus,
+						stopRequested: stopRequestedFor.current === activeSessionId,
+					});
 				const updated = {
 					...current,
 					items: itemsWithProgress(
@@ -3498,7 +3604,7 @@ export function WorkspaceHome({
 					),
 					hasOlderItems: next.hasOlderItems,
 					turnStatus: stands ? current.turnStatus : progress.turnStatus,
-					turnPhase: progress.phase,
+					turnPhase: turnPhaseOf(progress),
 					usage: progress.usage ?? current.usage,
 				};
 				// A long run read at its end holds its latest pages, not every item since it opened.
@@ -3699,6 +3805,7 @@ export function WorkspaceHome({
 			updatedAt: chat.updatedAt,
 			open: chat.id === activeSessionId,
 			sending: busyChatIds.includes(chat.id),
+			sends: sendsByChat.current.get(chat.id) ?? 0,
 		})),
 		openChat,
 	);
@@ -4073,10 +4180,43 @@ export function WorkspaceHome({
 		const asked = resumedMachines.current.get(sessionId) ?? 0;
 		if (Date.now() - asked < MACHINE_RESUME_INTERVAL_MS) return;
 		resumedMachines.current.set(sessionId, Date.now());
-		void resumeMachine({ data: { projectId, sessionId } }).catch(
+		const readFiles = machineLongAsleep(
+			sidebarChats.find((chat) => chat.id === sessionId)?.updatedAt,
+			Date.now(),
+		);
+		void resumeMachine({ data: { projectId, sessionId, readFiles } }).catch(
 			() => undefined,
 		);
 	}
+
+	// Opening a chat left for long wakes its machine: a wake that slow is not
+	// hidden by the time it takes to type (wake-on-open.ts).
+	const openRow = sidebarChats.find((chat) => chat.id === activeSessionId);
+	const wakeOnOpen =
+		openRow !== undefined &&
+		wakesOnOpen({
+			updatedAt: openRow.updatedAt,
+			now: Date.now(),
+			running: openRow.turnStatus === "running",
+			onComputer:
+				isLocalProjectId(activeProjectId) ||
+				chatIsOnComputer({
+					held: localEntries?.find((entry) => entry.id === openRow.id),
+					namedComputer: computerChatDeviceId(openRow.id),
+					rowPlace: openRow.executionPlace,
+				}),
+			superAgent: openRow.role === "y2",
+		});
+	const wakeChatMachineRef = useRef(wakeChatMachine);
+	wakeChatMachineRef.current = wakeChatMachine;
+	useEffect(() => {
+		if (!wakeOnOpen || !activeProjectId || !activeSessionId) return;
+		const timer = window.setTimeout(() => {
+			if (document.visibilityState === "visible")
+				wakeChatMachineRef.current(activeProjectId, activeSessionId);
+		}, WAKE_ON_OPEN_AFTER_MS);
+		return () => window.clearTimeout(timer);
+	}, [wakeOnOpen, activeProjectId, activeSessionId]);
 
 	const intendViewRef = useRef(intendView);
 	intendViewRef.current = intendView;
@@ -4321,6 +4461,8 @@ export function WorkspaceHome({
 			openAddProject();
 			return;
 		}
+		// On a phone the sidebar covers the chat it opens.
+		if (compact) setProjectsOpen(false);
 		if (projectId) setSelectedProjectId(projectId);
 		const newChatHarnessId = harnessId;
 		setComposerDraft(false);
@@ -4444,6 +4586,7 @@ export function WorkspaceHome({
 	}
 
 	function deleteChat(chatId: string) {
+		endReadyOnComputer(chatId);
 		// A chat of a project of this computer has no server record to archive:
 		// this computer's store archives it (it was a silent no-op).
 		const owner =
@@ -4638,6 +4781,8 @@ export function WorkspaceHome({
 		linkedChat.current = null;
 		startInteraction("chat_switch");
 		closeFullPages();
+		// On a phone the sidebar covers the chat it opens.
+		if (compact) setProjectsOpen(false);
 		setComposerDraft(false);
 		setProjectPickerOpen(false);
 		selectedSessionIdRef.current = id;
@@ -4988,40 +5133,57 @@ export function WorkspaceHome({
 			: "unsentElsewhere";
 	}
 
+	/** The chat as the server holds it once it has this message, else null. */
+	async function viewHoldingSend(
+		pending: PendingSend,
+		sessionId: string | null | undefined,
+	) {
+		if (!pending.scope.projectId) return null;
+		// A new chat's first send has no chat id yet: the server finds the
+		// chat that queued this message id, if any.
+		const view = await getCodexSession({
+			data: {
+				projectId: pending.scope.projectId,
+				harnessId: pending.scope.harnessId,
+				...(sessionId ? { sessionId } : { userMessageId: pending.messageId }),
+			},
+		});
+		return view?.connection && sendWasQueued(view.items, pending.messageId)
+			? view
+			: null;
+	}
+
 	/**
 	 * A send that errored may still have landed (the reply was lost, or reading
 	 * the chat back failed after the message was stored). Ask the server before
 	 * taking the message back; if it holds the message, keep following the turn.
 	 */
 	async function sendLanded(pending: PendingSend, view: PublicCodexSession) {
-		const sessionId = pending.scope.sessionId ?? view.agentSessionId;
-		if (!pending.scope.projectId) return false;
 		try {
-			// A new chat's first send has no chat id yet: the server finds the
-			// chat that queued this message id, if any.
 			const landed = await withinTimeout(
-				getCodexSession({
-					data: {
-						projectId: pending.scope.projectId,
-						harnessId: pending.scope.harnessId,
-						...(sessionId
-							? { sessionId }
-							: { userMessageId: pending.messageId }),
-					},
-				}),
+				viewHoldingSend(
+					pending,
+					pending.scope.sessionId ?? view.agentSessionId,
+				),
 				SEND_TIMEOUT_MS,
 				SEND_TIMEOUT_MESSAGE,
 			);
-			if (
-				!landed?.connection ||
-				!sendWasQueued(landed.items, pending.messageId)
-			)
-				return false;
+			if (!landed) return false;
 			applySessionView(pending.epoch, landed);
 			return true;
 		} catch {
 			return false;
 		}
+	}
+
+	/** The message waits for the connection (shown as "Sending…"), or no longer does. */
+	function markSendWaiting(pending: PendingSend, waiting: boolean) {
+		sendsRef.current = sendsWaiting(
+			sendsRef.current,
+			pending.messageId,
+			waiting,
+			Date.now(),
+		);
 	}
 
 	/** The transcript with the sent message at its end (once, by message id). */
@@ -5068,11 +5230,18 @@ export function WorkspaceHome({
 	/** The line a chat's sends wait in: a chat started on a computer keeps the one it was drawn under. */
 	const sendLine = (chatId: string | undefined) =>
 		chatId && (drawnAs.current.get(chatId) ?? chatId);
+	/** A new chat's first message, until the chat has its id: Stop finds it here. */
+	const newChatLine = (epoch: number) => `new:${epoch}`;
 	async function deliverSend(pending: PendingSend, view: PublicCodexSession) {
 		noteUiAction("send");
 		if (pendingSendRef.current === pending) pendingSendRef.current = null;
 		const { epoch, scope, chatId } = pending;
 		setBusyChatIds((ids) => withBusyChat(ids, chatId));
+		if (chatId)
+			sendsByChat.current.set(
+				chatId,
+				(sendsByChat.current.get(chatId) ?? 0) + 1,
+			);
 		let requested = false;
 		try {
 			const resolvedModel =
@@ -5170,8 +5339,8 @@ export function WorkspaceHome({
 				setSelectedSessionId(sendChatId);
 			};
 			const next = await sendsInOrder.current.send(
-				sendLine(chatId),
-				async () => {
+				sendLine(chatId) ?? newChatLine(epoch),
+				async (line) => {
 					await startOnComputer();
 					return sendOnThisComputerOrServer({
 						chatId: sendChatId,
@@ -5199,57 +5368,69 @@ export function WorkspaceHome({
 											"This chat could not be started on that computer. Nothing was sent.",
 										),
 									)
-								: withinTimeout(
-										sendTask({
-											data: {
-												...scope,
-												// The chat's own project, as this computer holds it.
-												...(held?.projectId
-													? { projectId: held.projectId }
-													: {}),
-												sessionId:
-													scope.sessionId ?? view.agentSessionId ?? undefined,
-												text: pending.text,
-												modelId: resolvedModel,
-												userMessageId: pending.messageId,
-												...(pending.variant
-													? { variant: pending.variant }
-													: {}),
-												...(pending.speed
-													? {
-															speed: pending.speed,
-															fast: pending.speed === "fast",
-														}
-													: {}),
-												...(pending.alternateContext !== undefined
-													? { alternateContext: pending.alternateContext }
-													: {}),
-												...(pending.approvesPlan ? { approvesPlan: true } : {}),
-												...(pending.continueOn
-													? { continueOn: pending.continueOn }
-													: {}),
-												...(pending.attachments?.length
-													? { attachments: [...pending.attachments] }
-													: {}),
-												...(pending.baseBranch
-													? { baseBranch: pending.baseBranch }
-													: {}),
-												...(pending.localPlace
-													? {
-															localPlace: {
-																deviceId: pending.localPlace.deviceId,
-																folder: pending.localPlace.folder,
-															},
-														}
-													: {}),
-												...(pending.environmentSetup
-													? { environmentSetup: true }
-													: {}),
-											},
-										}),
-										SEND_TIMEOUT_MS,
-										SEND_TIMEOUT_MESSAGE,
-									),
+								: persistentSend({
+										attempt: (signal) =>
+											sendTask({
+												signal,
+												data: {
+													...scope,
+													// The chat's own project, as this computer holds it.
+													...(held?.projectId
+														? { projectId: held.projectId }
+														: {}),
+													sessionId:
+														scope.sessionId ?? view.agentSessionId ?? undefined,
+													text: pending.text,
+													modelId: resolvedModel,
+													userMessageId: pending.messageId,
+													...(pending.variant
+														? { variant: pending.variant }
+														: {}),
+													...(pending.speed
+														? {
+																speed: pending.speed,
+																fast: pending.speed === "fast",
+															}
+														: {}),
+													...(pending.alternateContext !== undefined
+														? { alternateContext: pending.alternateContext }
+														: {}),
+													...(pending.approvesPlan
+														? { approvesPlan: true }
+														: {}),
+													...(pending.continueOn
+														? { continueOn: pending.continueOn }
+														: {}),
+													...(pending.attachments?.length
+														? { attachments: [...pending.attachments] }
+														: {}),
+													...(pending.baseBranch
+														? { baseBranch: pending.baseBranch }
+														: {}),
+													...(pending.localPlace
+														? {
+																localPlace: {
+																	deviceId: pending.localPlace.deviceId,
+																	folder: pending.localPlace.folder,
+																},
+															}
+														: {}),
+													...(pending.environmentSetup
+														? { environmentSetup: true }
+														: {}),
+												},
+											}),
+										landed: () => viewHoldingSend(pending, sendChatId),
+										lost: connectionLost,
+										repeatable: Boolean(sendChatId),
+										onWaiting: () => {
+											line.hold();
+											markSendWaiting(pending, true);
+											pending.onWaiting?.();
+										},
+										stopped: line.stopped,
+										watchReturn: browserReturns,
+									}).finally(() => markSendWaiting(pending, false)),
 					});
 				},
 			);
@@ -5410,8 +5591,7 @@ export function WorkspaceHome({
 			projectCount: projects.data?.length ?? null,
 			chatCount: allChatListsLoaded ? personalChatCount : null,
 		});
-	// The hello has the message box where the first chat will have it.
-	const paneLayout = followUpLayout || greeting ? "chat" : "empty";
+	const paneLayout = followUpLayout ? "chat" : "empty";
 	const splitRatio = inspectorSplitRatio({
 		custom: customSplit,
 		pane: inspectorPaneWidth({
@@ -5532,16 +5712,51 @@ export function WorkspaceHome({
 		[labelProjectName, threadsKey],
 	);
 	/**
-	 * A pull request or issue chip was clicked: when it is in this project it
+	 * A pull request or issue chip was clicked: when the app can read its
+	 * repository (reference-repository.ts) it
 	 * shows in the side panel beside the chat (never switching chat; the chat
 	 * that owns a pull request is offered there), else it opens on GitHub.
 	 */
 	function openReferenceInApp(detail: OpenReferenceDetail) {
-		const repository = `${detail.owner}/${detail.repo}`.toLowerCase();
-		const connected = projectRepositories.find(
-			(candidate) => candidate.fullName.toLowerCase() === repository,
-		);
-		if (!connected) return;
+		const fullName = `${detail.owner}/${detail.repo}`;
+		const reachableKey = ["github", "repositories"];
+		const connected = referenceRepository({
+			fullName,
+			project: selectedProject,
+			projects: projects.data ?? [],
+			reachable: queryClient.getQueryData<{
+				repositories: RepositoryChoice[];
+			}>(reachableKey)?.repositories,
+		});
+		if (!connected) {
+			// In no project: GitHub's list says whether the app can read it. The
+			// list is read once and kept; without it the link opens GitHub.
+			const read = queryClient.getQueryState(reachableKey)?.status;
+			if (read === "success" || read === "error") return;
+			detail.handled = true;
+			const onGitHub = () =>
+				window.open(
+					`https://github.com/${fullName}/${detail.kind === "pull-request" ? "pull" : "issues"}/${detail.number}`,
+					"_blank",
+					"noopener,noreferrer",
+				);
+			void queryClient
+				.fetchQuery({
+					queryKey: reachableKey,
+					queryFn: () =>
+						requestJson<{ repositories: RepositoryChoice[] }>(
+							"/api/github/repositories",
+						),
+					staleTime: 5 * 60_000,
+					retry: false,
+				})
+				.then(() => {
+					const again = { ...detail, handled: false };
+					openReferenceRef.current(again);
+					if (!again.handled) onGitHub();
+				}, onGitHub);
+			return;
+		}
 		const key = referenceKey(detail);
 		if (detail.kind === "number") {
 			// A bare #12: a listed pull request is known; any other number is
@@ -5587,11 +5802,11 @@ export function WorkspaceHome({
 		const openInWorkPage = () => {
 			const target = workItemsTarget(
 				detail,
-				projectRepositories.filter((candidate) =>
-					workRepositories.some(
-						(work) => work.repositoryId === candidate.repositoryId,
-					),
-				),
+				workRepositories.some(
+					(work) => work.repositoryId === connected.repositoryId,
+				)
+					? [connected]
+					: [],
 				Date.now(),
 			);
 			if (!target) return;
@@ -5745,7 +5960,9 @@ export function WorkspaceHome({
 		// The stopped turn ends idle; accept that view even if the
 		// live progress stream never reports the stop, and ignore the
 		// running views sent before the stop settled.
-		stopRequestedFor.current = chatId ?? null;
+		// With Main at rest only its helpers stop: no turn of it is ending, and
+		// one it starts next must show.
+		if (turnRunning) stopRequestedFor.current = chatId ?? null;
 		setStoppingChatId(chatId ?? null);
 		// Stopped on click: the composer is free at once, the partial answer
 		// stays with its "Stopped" notice. The server's settled view replaces
@@ -5781,6 +5998,7 @@ export function WorkspaceHome({
 		// Messages waiting to be sent go back to the box; one on its way right now
 		// can start its turn after this Stop, so it is stopped again behind it.
 		if (chatId) sendsInOrder.current.stop(sendLine(chatId) ?? chatId, stopNow);
+		else sendsInOrder.current.stop(newChatLine(epoch), async () => {});
 		void stopNow()
 			.catch((cause) => {
 				// The stop never reached the server: show the chat as it is.
@@ -6102,8 +6320,12 @@ export function WorkspaceHome({
 									onSignOut={() => {
 										void signOut();
 									}}
-									onClose={() => setSettingsOpen(false)}
+									onClose={() => {
+										setSettingsOpen(false);
+										setReplaceKeyId(undefined);
+									}}
 									initialSection={settingsSection}
+									replaceKeyId={replaceKeyId}
 								/>
 							</Suspense>
 						) : null}
@@ -6335,13 +6557,25 @@ export function WorkspaceHome({
 												chatKey={activeSessionId ?? "new-session"}
 												onReloadChat={() => refetchOpenSession.current()}
 												onOpenImportedChat={openImportedChat}
-												onOpenSettings={(section) => {
+												onOpenSettings={(section, keyId) => {
+													setReplaceKeyId(keyId);
 													setSettingsSection(section);
 													setSettingsOpen(true);
 												}}
 												setupPlaceholder={setupPlaceholder}
 												branchless={ySquaredOpen}
 												greeting={greeting}
+												headlineNote={
+													greeting && selectedProject
+														? (send) => (
+																<FirstProjectNote
+																	key={selectedProject.id}
+																	project={selectedProject}
+																	onSend={send}
+																/>
+															)
+														: undefined
+												}
 												projectComputer={projectComputer}
 												openChatMoved={openChatMoved && !composerDraft}
 												mentionThreads={mentionThreads}
@@ -6352,14 +6586,12 @@ export function WorkspaceHome({
 																	{...(welcome ? { welcome } : {})}
 																/>
 															)
-														: greeting
-															? (send, _welcome, waiting) => (
+														: greeting && !selectedProject
+															? (_send, _welcome, waiting) => (
 																	<FirstHello
 																		accountName={account?.name}
-																		project={selectedProject}
 																		projects={projects.data ?? []}
 																		waiting={waiting}
-																		onSend={send}
 																		onChooseRepository={openRepositoryPicker}
 																		onOpenedFolder={(project) =>
 																			selectProject(project.id)
@@ -6462,6 +6694,8 @@ export function WorkspaceHome({
 													onLoad: loadOlderHelperItems,
 												}}
 												backgroundRuns={backgroundRuns}
+												waits={chatWaits.waits}
+												onCancelWait={chatWaits.cancel}
 												onCommandStopped={() => refetchOpenSession.current()}
 												memoryActions={memoryActions}
 												key={composerKey.current.key}
@@ -6649,6 +6883,9 @@ export function WorkspaceHome({
 																	? { environmentSetup: true }
 																	: {}),
 																...(heldForSetup ? { heldForSetup: true } : {}),
+																...(options?.onWaiting
+																	? { onWaiting: options.onWaiting }
+																	: {}),
 																settle,
 															};
 															// A project with no environment record yet: held in this
@@ -6715,6 +6952,7 @@ export function WorkspaceHome({
 													const previous = session.items.find(
 														(item) => item.id === messageId,
 													);
+													releasedQueued.current.add(messageId);
 													setSession((current) => ({
 														...current,
 														items: current.items.map((item) =>
@@ -6752,6 +6990,7 @@ export function WorkspaceHome({
 														})
 														.catch((cause) => {
 															toast.error(publicFailureMessage(cause));
+															releasedQueued.current.delete(messageId);
 															if (!previous || epoch !== sessionEpoch.current)
 																return;
 															setSession((current) => ({
@@ -6760,7 +6999,15 @@ export function WorkspaceHome({
 																	item.id === messageId ? previous : item,
 																),
 															}));
-														});
+														})
+														// Reads from before the press have landed by then; a press that
+														// was lost on the way can be made again.
+														.finally(() =>
+															window.setTimeout(
+																() => releasedQueued.current.delete(messageId),
+																PRESS_SETTLES_MS,
+															),
+														);
 												}}
 												onOpenInspector={openInspector}
 												onOpenFile={openMentionedFile}

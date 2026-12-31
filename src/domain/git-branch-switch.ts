@@ -117,3 +117,7 @@ ${git} remote set-url origin ${origin} 2>/dev/null || ${git} remote add origin $
  */
 export const DIRTY_BRANCH_SWITCH_MESSAGE =
 	"Commit or stash this chat's uncommitted changes before switching branches.";
+
+/** The fetched branch could not be checked out (its files or its branch were in the way). */
+export const FETCHED_CHECKOUT_FAILED_MESSAGE =
+	"Workspace Git could not check out the fetched branch.";

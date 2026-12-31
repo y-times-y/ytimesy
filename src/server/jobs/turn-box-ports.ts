@@ -1,6 +1,6 @@
 import { jsonSchema, type ModelMessage, type ToolSet, tool } from "ai";
 import { isUserRequestMessage } from "#/domain/api-conversation";
-import { attachedMemory, withMemoryParts } from "#/domain/memory-repo";
+import { attachedMemory, withRecalled } from "#/domain/memory-repo";
 import {
 	type PeerInboxRow,
 	planPeerInjection,
@@ -24,8 +24,10 @@ import type { LimitRotation } from "../adapters/subscription-accounts";
 import type { YSquaredCrewClient } from "../adapters/y-squared-crew-client";
 import type { MachineGitStep } from "../services/machine-git";
 import type { McpCatalogEntry } from "../services/mcp-tools";
+import type { OwnModelAnswer } from "../services/own-model";
 import type { RemoteCommandReceipts } from "../services/remote-command-receipts";
 import type { SubagentToolDeps } from "../services/subagent-tools";
+import type { PeerSendAnswer } from "../services/thread-peer-paid";
 import type { SubagentMemory, TurnMemory } from "../services/turn-memory";
 import type { YSquaredToolDeps } from "../services/y-squared-tools";
 import type { TurnBoxTurnSession } from "./turn-box-client";
@@ -405,8 +407,16 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		ySquaredToolDeps: boxYSquaredToolDeps(call),
 		// The edge reads from the grant's own user, project and chat.
 		peerThreadSend: ({ id, text, mode, exchangeId, hop }) =>
-			call<string>("peerSend", { id, text, mode, exchangeId, hop }),
-		peerThreadRead: ({ id }) => call<string>("peerThread", { id }),
+			call<PeerSendAnswer>("peerSend", { id, text, mode, exchangeId, hop }),
+		wakes: ({ input }) => call<string>("wakes", { input }),
+		// The edge decides when it settles the turn (settleHelperReport).
+		parkWaitingHelper: async () => false,
+		ownModel: ({ request, running }) =>
+			call<OwnModelAnswer>("ownModel", { request, running }),
+		peerThreadRead: ({ id }) =>
+			call<string>("peerThread", id === undefined ? {} : { id }),
+		// Only a computer's own chat moves this way; a cloud turn plans its own.
+		planSpent: undefined,
 		planFailover: (input) => call("planFailover", input),
 		helperStepDeps: {
 			recordStep: async () =>
@@ -785,15 +795,10 @@ export async function boxTurnMemory(
 		memoryParts: (messages, items, workspace) =>
 			quiet(parts(messages, items, workspace), null),
 		attach: async (messages, items, workspace) => {
-			const found = await quiet(parts(messages, items, workspace), null);
-			if (!found) return { messages, recall: null };
-			if (!found.parts.length) return { messages, recall: found.recall };
-			const next = [...messages];
-			next[found.at] = withMemoryParts(
-				messages[found.at] as { role: "user"; content: string },
-				[...found.parts],
-			) as ModelMessage;
-			return { messages: next, recall: found.recall };
+			return withRecalled(
+				messages,
+				await quiet(parts(messages, items, workspace), null),
+			);
 		},
 		recordSaved: async (items, turnId) => {
 			let user = items.length - 1;

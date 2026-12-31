@@ -1,7 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import {
-	ArrowUp,
 	ArrowUpRight,
 	Check,
 	ChevronDown,
@@ -18,24 +17,26 @@ import {
 	type LucideIcon,
 	Pencil,
 	Terminal,
-	Trash2,
 	Wrench,
 } from "lucide-react-native";
 import { memo, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
+import { pendingPlanId } from "#/domain/agent-plan";
+import { chatEvent } from "#/domain/chat-event";
 import { pushApprovalOutcome } from "#/domain/push-approval";
 import {
 	requestedSecrets,
 	secretRequestOutcome,
 } from "#/domain/secret-request";
 import type {
-	MessageSender,
 	NoticeSessionItem,
 	SessionItem,
 	UserMessageItem,
 } from "#/domain/session-item";
 import { userQuestionReply } from "#/domain/user-question";
+import { MESSAGE_SENDERS } from "#/domain/waiting-message";
 import { chatWebUrl } from "@/lib/links";
+import { openSheet } from "@/lib/open-sheet";
 import { color, radius, space } from "@/lib/theme";
 import {
 	isStepRunning,
@@ -52,6 +53,7 @@ import { Counts } from "./diff";
 import { Markdown, openLink } from "./markdown";
 import { showMenu } from "./menu";
 import { Button, Card, ErrorNote, Icon, Press, Txt } from "./ui";
+import { waitingMenu } from "./waiting";
 
 export const TimelineRowView = memo(function TimelineRowView({
 	row,
@@ -84,8 +86,12 @@ function Item({
 }) {
 	const { projectId, sessionId, items } = chat.store.getState();
 	switch (item.kind) {
-		case "userMessage":
+		case "userMessage": {
+			// Nobody typed it: a command ended, a wake fired.
+			const event = chatEvent(item);
+			if (event) return <Line text={event.title} />;
 			return <UserMessage chat={chat} item={item} />;
+		}
 		case "agentMessage":
 			return (
 				<View testID="agent-message">
@@ -105,7 +111,7 @@ function Item({
 						Plan
 					</Txt>
 					<Markdown text={item.text} />
-					{isLast ? (
+					{pendingPlanId(items) === item.id ? (
 						<Button
 							onPress={() =>
 								chat.send("Approved. Go ahead with the plan.", {
@@ -130,6 +136,8 @@ function Item({
 			const names = requestedSecrets(item)
 				.map(({ name }) => name)
 				.join(", ");
+			if (outcome === "pending" && chat.place())
+				return <Line text={`Add ${names} in ytimesy on your computer.`} />;
 			return outcome === "pending" ? (
 				<SecretsCard
 					answer={chat.send}
@@ -148,6 +156,10 @@ function Item({
 			);
 		}
 		case "pushApproval":
+			if (chat.place())
+				return pushApprovalOutcome(items, item.id).answer === "pending" ? (
+					<Line text="Waiting to push. Answer in ytimesy on your computer." />
+				) : null;
 			return sessionId ? (
 				<PushCardFor chat={chat} item={item} sessionId={sessionId} />
 			) : null;
@@ -165,8 +177,21 @@ function Item({
 				</View>
 			);
 		case "error":
-			return <ErrorNote message={item.message} />;
+			return (
+				<View style={styles.stack}>
+					<ErrorNote message={item.message} />
+					{isLast ? (
+						<Button
+							kind="quiet"
+							onPress={() => chat.send("Continue")}
+							testID="continue-failed"
+							title="Continue"
+						/>
+					) : null}
+				</View>
+			);
 		case "notice":
+			if (item.event) return <Line text={item.event.title} />;
 			return <Notice item={item} projectId={projectId} />;
 		case "memorySave":
 			return (
@@ -178,6 +203,8 @@ function Item({
 		case "handoff":
 			return <Line text={`Continued from “${item.title}”`} />;
 		case "canvas":
+			if (chat.place())
+				return <Line text={`${item.title}: open it on your computer.`} />;
 			return (
 				<OnWeb
 					detail="Open on the web"
@@ -220,15 +247,6 @@ function PushCardFor({
 	);
 }
 
-/** Who wrote a message the person did not. */
-const SENDERS: Partial<Record<MessageSender, string>> = {
-	"super-agent": "Super agent",
-	helper: "Helper",
-	lead: "Main",
-	wake: "ytimesy",
-	app: "ytimesy",
-};
-
 function UserMessage({
 	item,
 	chat,
@@ -236,37 +254,21 @@ function UserMessage({
 	item: UserMessageItem;
 	chat: ChatHandle;
 }) {
-	const sender = item.sentBy ? SENDERS[item.sentBy] : undefined;
-	const waiting = item.queued === true && item.released !== true;
+	const sender = item.sentBy ? MESSAGE_SENDERS[item.sentBy] : undefined;
+	// The others behind a turn wait on the message box, not here.
+	const waiting = item.queued === true && item.heldForSetup === true;
 	const menu = () =>
-		showMenu({
-			items: [
-				...(waiting
-					? [
-							{
-								title: "Send now",
-								icon: ArrowUp,
-								onPress: () => void chat.sendQueuedNow(item.id),
-							},
-						]
-					: []),
-				{
-					title: "Copy",
-					icon: Copy,
-					onPress: () => void Clipboard.setStringAsync(item.text),
-				},
-				...(waiting
-					? [
-							{
-								title: "Remove",
-								icon: Trash2,
-								danger: true,
-								onPress: () => void chat.removeQueued(item.id),
-							},
-						]
-					: []),
-			],
-		});
+		waiting
+			? waitingMenu(chat, item)
+			: showMenu({
+					items: [
+						{
+							title: "Copy",
+							icon: Copy,
+							onPress: () => void Clipboard.setStringAsync(item.text),
+						},
+					],
+				});
 	return (
 		<View style={[styles.user, sender ? styles.fromOther : null]}>
 			{sender ? (
@@ -303,7 +305,7 @@ function UserMessage({
 			</Press>
 			{waiting ? (
 				<Txt size="tiny" tone="muted">
-					{item.heldForSetup ? "Waits for project setup" : "Queued"}
+					Waits for project setup
 				</Txt>
 			) : null}
 		</View>
@@ -513,7 +515,7 @@ function Step({ item, chat }: { item: SessionItem; chat: ChatHandle }) {
 			disabled={!label.opens}
 			quietlyDisabled
 			onPress={() =>
-				router.push({
+				openSheet({
 					pathname: "/step",
 					params: { projectId, chatId: sessionId ?? "", itemId: item.id },
 				})

@@ -1,7 +1,12 @@
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
-import { type Desktop, journey, pairBaseProfile } from "../harness";
+import {
+	type Desktop,
+	journey,
+	pairBaseProfile,
+	REFUSED_SEND,
+} from "../harness";
 
 const context = inject("e2e");
 
@@ -50,7 +55,7 @@ async function until(what: string, holds: () => Promise<boolean>) {
 function slowChat(
 	name: string,
 	body: (app: Desktop, chatId: string) => Promise<void>,
-	/** The send fails: the person is told. */
+	/** The server refuses the send: the person is told. */
 	fails = false,
 ) {
 	return async () => {
@@ -66,15 +71,13 @@ function slowChat(
 				await app.waitForReply(chatId, ASK);
 				await body(app, chatId);
 				const { toasts, pageErrors } = await app.problems();
-				expect(toasts, "error toasts").toEqual(
-					fails ? ["Failed to fetch"] : [],
-				);
+				expect(toasts, "error toasts").toEqual(fails ? [REFUSED_SEND] : []);
 				expect(pageErrors, "page errors").toEqual([]);
 			},
 			{
 				repos: ["notes-app"],
 				claudeCode: true,
-				expectedToasts: fails ? [/^Failed to fetch$/] : [],
+				expectedToasts: fails ? [/^Too many messages/] : [],
 				slowApp: true,
 				env: () => ({ YTIMESY_LOCAL_ONLY: "nobody" }),
 			},
@@ -91,7 +94,8 @@ test(
 		const slow = await app.delayRequestsWith(SECOND);
 		await enter(app, SECOND);
 		expect(await box(app), "the message left the box").toBe("");
-		expect(slow.delayed()).toBe(1);
+		// Sends go out one at a time: it leaves once the first one's is answered.
+		await until("the second send to go out", async () => slow.delayed() === 1);
 		finish();
 		await until("the first reply", async () =>
 			(await app.history()).some((m) => m.text.includes(`Echo: ${FIRST}`)),
@@ -211,8 +215,28 @@ test(
 	}),
 );
 
+// Found 2026-12-28 on a phone's connection: the text came back with "Sending
+// did not finish", though nothing was wrong with it.
 test(
-	"a send that fails gives its text back, before what was typed since, and the next message still runs",
+	"a send whose connection drops goes again by itself, once and in order",
+	slowChat("slow-dropped", async (app, chatId) => {
+		const slow = await app.delayRequestsWith(FIRST);
+		await enter(app, FIRST);
+		await enter(app, SECOND);
+		await slow.release("lost");
+		await app.waitForReply(chatId, SECOND);
+		expect(await box(app), "nothing came back to the box").toBe("");
+		expect(await said(app), "each once, in order").toEqual([
+			ASK,
+			FIRST,
+			SECOND,
+		]);
+		expect(app.model.requestsFor(FIRST).length, "FIRST ran once").toBe(1);
+	}),
+);
+
+test(
+	"a send the server refuses gives its text back, before what was typed since, and the next message still runs",
 	slowChat(
 		"slow-fails",
 		async (app, chatId) => {
@@ -220,7 +244,7 @@ test(
 			await enter(app, FIRST);
 			await enter(app, SECOND);
 			await app.c.send("Input.insertText", { text: "typed since" });
-			await slow.release(true);
+			await slow.release("refused");
 			await until("the text back in the box", async () =>
 				(await box(app)).includes(FIRST),
 			);
@@ -236,7 +260,7 @@ test(
 );
 
 test(
-	"a send that fails after another chat was opened waits in its own chat's box",
+	"a send the server refuses after another chat was opened waits in its own chat's box",
 	slowChat(
 		"slow-fails-elsewhere",
 		async (app, chatId) => {
@@ -248,7 +272,7 @@ test(
 			const slow = await app.delayRequestsWith(FIRST);
 			await enter(app, FIRST);
 			await app.openThread(other.chatId);
-			await slow.release(true);
+			await slow.release("refused");
 			await delay(4000);
 			expect(await box(app), "the other chat's box").toBe("");
 			await app.openThread(chatId);

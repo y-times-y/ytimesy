@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 	renew: vi.fn(),
 	replaceItem: vi.fn(async (..._args: unknown[]) => true),
 	finalize: vi.fn(),
+	waitForMachine: vi.fn(async () => true),
 	stop: vi.fn(),
 	runtime: vi.fn(),
 	stepRuntime: vi.fn(),
@@ -72,6 +73,7 @@ const mocks = vi.hoisted(() => ({
 	projectHookConfig: vi.fn(
 		async (..._args: unknown[]): Promise<unknown> => null,
 	),
+	saveDerived: vi.fn(async (..._args: unknown[]) => {}),
 	/** The pinned commit's hook file as GitHub has it (null: GitHub cannot say). */
 	pinnedBaseFile: vi.fn(
 		async (
@@ -86,7 +88,7 @@ vi.mock("../adapters/prepared-checkout", () => ({
 	savePreparedCheckoutDirectory: vi.fn(async () => {}),
 	readSessionDerivedValue: mocks.hookConfig,
 	readProjectDerivedValue: mocks.projectHookConfig,
-	saveSessionDerivedValue: vi.fn(async () => {}),
+	saveSessionDerivedValue: mocks.saveDerived,
 }));
 // Memory is off unless a test turns it on; the real one is in turn-memory.test.ts.
 vi.mock("../services/turn-memory", () => ({
@@ -223,6 +225,7 @@ beforeEach(() => {
 	mocks.auth.mockResolvedValue(true);
 	mocks.commit.mockReset().mockResolvedValue(undefined);
 	mocks.stop.mockReset().mockResolvedValue(undefined);
+	mocks.waitForMachine.mockReset().mockResolvedValue(true);
 	mocks.commandCompletions.mockReset().mockResolvedValue([]);
 	mocks.owner.mockResolvedValue({
 		id: "session",
@@ -257,7 +260,7 @@ it("refuses publication when leftover command fencing cannot be confirmed", asyn
 		await input.onEvent({ type: "text-delta", id: "reply", text: "Finished." });
 		return { messages: input.messages, outcome: "completed" };
 	});
-	mocks.stop.mockRejectedValueOnce(new Error("Cancellation uncertain"));
+	mocks.stop.mockRejectedValue(new Error("Cancellation uncertain"));
 	const turn = {
 		id: "turn",
 		session_id: "session",
@@ -282,6 +285,37 @@ it("refuses publication when leftover command fencing cannot be confirmed", asyn
 		"failed",
 		expect.anything(),
 	);
+});
+
+it("saves a finished turn whose machine stalled while its commands were stopped, once it answers", async () => {
+	mocks.stepRuntime.mockImplementation(async (input) => {
+		await input.tools.workspace();
+		await editsFiles(input);
+		await input.onEvent({ type: "text-delta", id: "reply", text: "Finished." });
+		return { messages: input.messages, outcome: "completed" };
+	});
+	mocks.stop.mockRejectedValueOnce(new Error("Cancellation uncertain"));
+	const turn = {
+		id: "turn",
+		session_id: "session",
+		user_id: "owner",
+		connection_id: "connection",
+		connection_revision: "revision",
+		model_id: "model",
+		state: "running",
+		messages: [],
+		items: [],
+		lease_id: "lease",
+	} as ApiTurn;
+	expect(
+		await runApiTurn({} as WorkspaceMachines, turn, {
+			index: 1,
+			signal: new AbortController().signal,
+		}),
+	).toBe("completed");
+	expect(mocks.waitForMachine).toHaveBeenCalledOnce();
+	expect(mocks.stop).toHaveBeenCalledTimes(2);
+	expect(mocks.commit).toHaveBeenCalledOnce();
 });
 
 it("keeps a subagent's finished answer when the command stop cannot be confirmed", async () => {
@@ -386,6 +420,10 @@ vi.mock("../adapters/agent-task-events", () => ({
 	saveAgentTaskResultAndEvent: mocks.result,
 }));
 vi.mock("./queue", () => ({ enqueueAgentTaskEvent: mocks.enqueue }));
+// The real one reads the database: these helpers wait for nothing.
+vi.mock("../services/helper-waits", () => ({
+	parkedInsteadOfReported: async () => false,
+}));
 vi.mock("../adapters/server-peer-inbox", () => ({
 	injectServerPeerMessages: mocks.peerInbox,
 }));
@@ -458,6 +496,10 @@ vi.mock("../services/builder-shell-surface", async (importOriginal) => {
 vi.mock("../services/api-command-scope", () => ({
 	COMMAND_SCOPES_DIRECTORY: "/tmp/ytimesy-api-command-scopes",
 	stopApiTurnCommands: mocks.stop,
+}));
+vi.mock("../services/machine-recovery", async (original) => ({
+	...(await original<object>()),
+	waitForMachine: mocks.waitForMachine,
 }));
 vi.mock("../services/project-secrets", () => ({
 	loadAgentProjectSecrets: vi.fn(async () => ({
@@ -3526,6 +3568,7 @@ describe("a builder's first request before its workspace is ready", () => {
 				releaseVm: vi.fn(async () => {
 					order.push("release");
 				}),
+				memoryParts: vi.fn(async (): Promise<unknown> => null),
 				attach: async (
 					messages: unknown,
 					_items: unknown,
@@ -3627,7 +3670,44 @@ describe("a builder's first request before its workspace is ready", () => {
 				await runApiTurn({} as WorkspaceMachines, rootTurn, firstStep()),
 			).toBe("completed");
 			expect(order).toEqual(["model", "workspace"]);
-			expect(clone.checkouts).toEqual(["skipped"]);
+			expect(clone.memory.memoryParts).toHaveBeenCalledTimes(1);
+			expect(clone.checkouts).toEqual([]);
+		});
+
+		const earlyRequest = async (clone: ReturnType<typeof heldClone>) => {
+			clone.done();
+			const workspace = heldWorkspace();
+			// The rest of the setup: as long as the recall budget itself.
+			mocks.preparedDirectory.mockImplementation(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 400));
+				return "/repo";
+			});
+			let sent = "";
+			mocks.stepRuntime.mockImplementation(async (input) => {
+				sent = JSON.stringify(input.messages);
+				await input.onEvent({ type: "text-delta", id: "r", text: "ananab" });
+				setTimeout(() => workspace.ready(), 5);
+				return { messages: input.messages, outcome: "completed" };
+			});
+			expect(
+				await runApiTurn({} as WorkspaceMachines, rootTurn, firstStep()),
+			).toBe("completed");
+			return sent;
+		};
+
+		it("recalls memory beside the setup, so a lookup past the budget still makes the first request", async () => {
+			const clone = heldClone();
+			clone.memory.memoryParts.mockImplementation(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 600));
+				return { at: 0, parts: ["<memory>uses pnpm</memory>"], recall: null };
+			});
+			expect(await earlyRequest(clone)).toContain("uses pnpm");
+		});
+
+		it("sends the first request without memory when the lookup fails", async () => {
+			const clone = heldClone();
+			clone.memory.memoryParts.mockRejectedValue(new Error("unavailable"));
+			expect(await earlyRequest(clone)).not.toBe("");
 		});
 
 		it("marks missing paths from the checkout when the first request waits for it anyway", async () => {
@@ -3761,6 +3841,14 @@ describe("a builder's first request before its workspace is ready", () => {
 				"owner",
 				"project",
 				key,
+			);
+			// The chat's next message starts early too, even when this one ended
+			// before the checkout was there to read it from.
+			expect(mocks.saveDerived).toHaveBeenCalledWith(
+				"owner",
+				rootTurn.session_id,
+				key,
+				expect.objectContaining({ version: 1 }),
 			);
 		});
 

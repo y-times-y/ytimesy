@@ -86,7 +86,23 @@ describe("afterBoxTurnSettled (the edge's work after a box's turn settled)", () 
 		expect(mocks.queued).toHaveBeenCalledWith(expect.anything(), "u1", "s1");
 	});
 
-	it("a Stop that raced completion still hands off the commit, and does nothing else", async () => {
+	it("a stopped or failed turn starts the message waiting behind it, and wakes for held reports", async () => {
+		for (const state of ["cancelled", "failed"] as const) {
+			mocks.queued.mockClear();
+			mocks.enqueue.mockClear();
+			await afterBoxTurnSettled(
+				turn,
+				{ state, items: [], publish: false },
+				{ machines: () => machines },
+			);
+			expect(mocks.queued).toHaveBeenCalledWith(expect.anything(), "u1", "s1");
+			expect(mocks.enqueue).toHaveBeenCalledOnce();
+			expect(mocks.commit).not.toHaveBeenCalled();
+			expect(mocks.report).not.toHaveBeenCalled();
+		}
+	});
+
+	it("a Stop that raced completion still hands off the commit, and saves no report", async () => {
 		const publish = vi.fn();
 		mocks.commit.mockResolvedValue({ publish });
 		await afterBoxTurnSettled(
@@ -96,7 +112,7 @@ describe("afterBoxTurnSettled (the edge's work after a box's turn settled)", () 
 		);
 		expect(mocks.finish).toHaveBeenCalledOnce();
 		expect(mocks.report).not.toHaveBeenCalled();
-		expect(mocks.queued).not.toHaveBeenCalled();
+		expect(mocks.queued).toHaveBeenCalledOnce();
 	});
 
 	it("does not commit or push when the box committed nothing to push", async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	computerAttachmentRefusal,
+	folderNeedsSignInHere,
 	folderProjectNeedsComputer,
 	folderProjectSendRefusal,
 	TEXT_ONLY_LINE,
@@ -58,5 +59,26 @@ describe("folderProjectNeedsComputer", () => {
 		expect(
 			folderProjectNeedsComputer({ ...folder, folderProject: false }),
 		).toBe(false);
+	});
+});
+
+describe("folderNeedsSignInHere", () => {
+	const here = { paired: true, deviceId: "mac", providers: [] };
+	const ask = (over: object) =>
+		folderNeedsSignInHere({
+			needsComputer: true,
+			here,
+			projectDeviceId: "mac",
+			...over,
+		});
+	it("asks for this computer's sign-in when no model works on it", () => {
+		expect(ask({})).toBe(true);
+		expect(ask({ projectDeviceId: null })).toBe(true);
+	});
+	it("does not when a model works here, the folder is elsewhere, or in a browser", () => {
+		expect(ask({ here: { ...here, providers: ["codex"] } })).toBe(false);
+		expect(ask({ projectDeviceId: "other" })).toBe(false);
+		expect(ask({ here: null })).toBe(false);
+		expect(ask({ needsComputer: false })).toBe(false);
 	});
 });

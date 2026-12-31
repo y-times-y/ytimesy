@@ -21,7 +21,7 @@ export type ChatsCall = (request: unknown) => Promise<unknown>;
 
 /** Answers for a request the worker cannot take (no worker, no answer, a bad request). */
 function miss(request: ChatsRequest | null) {
-	if (request?.op === "queued") return [];
+	if (request?.op === "queued" || request?.op === "wakes") return [];
 	if (request?.op === "search")
 		return { hits: [], indexing: false, indexed: 0, total: 0 };
 	if (request?.op === "list") return { available: false };
@@ -29,7 +29,8 @@ function miss(request: ChatsRequest | null) {
 	if (
 		request?.op === "remember" ||
 		request?.op === "hide" ||
-		request?.op === "stop"
+		request?.op === "stop" ||
+		request?.op === "ready"
 	)
 		return false;
 	if (request?.op === "move-to-computer")

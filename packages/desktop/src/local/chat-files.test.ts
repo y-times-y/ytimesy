@@ -8,6 +8,7 @@ import {
 	listChatFiles,
 	readChatChanges,
 	readChatFile,
+	readChatImage,
 	writeChatFile,
 } from "./chat-files.ts";
 
@@ -424,5 +425,72 @@ describe("readChatChanges", () => {
 		await expect(readChatChanges(repo, "../x", allows)).rejects.toThrow(
 			"Invalid chat",
 		);
+	});
+});
+
+describe("an image the chat names", () => {
+	const PNG = Buffer.from(
+		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+		"base64",
+	);
+	const shown = { dataUrl: `data:image/png;base64,${PNG.toString("base64")}` };
+	let temporary: string;
+	let elsewhere: string;
+	const read = (named: unknown, maxBytes?: number) =>
+		readChatImage(repo, SESSION, named, allows, undefined, maxBytes, [
+			temporary,
+		]);
+	beforeEach(() => {
+		temporary = path.join(base, "temporary");
+		elsewhere = path.join(base, "elsewhere");
+		for (const folder of [temporary, elsewhere]) {
+			fs.mkdirSync(folder);
+			fs.writeFileSync(path.join(folder, "shot.png"), PNG);
+		}
+		fs.writeFileSync(path.join(worktree, "src", "logo.png"), PNG);
+	});
+
+	it("opens from the worktree, by either path, and from a temporary folder", async () => {
+		for (const named of [
+			"src/logo.png",
+			path.join(worktree, "src", "logo.png"),
+			path.join(temporary, "shot.png"),
+		])
+			expect(await read(named)).toEqual(shown);
+	});
+
+	it("opens nowhere else: another folder, a way out, a link out", async () => {
+		fs.symlinkSync(
+			path.join(elsewhere, "shot.png"),
+			path.join(temporary, "link.png"),
+		);
+		fs.symlinkSync(
+			path.join(elsewhere, "shot.png"),
+			path.join(worktree, "link.png"),
+		);
+		for (const named of [
+			path.join(elsewhere, "shot.png"),
+			`${temporary}/../elsewhere/shot.png`,
+			"../../elsewhere/shot.png",
+			path.join(temporary, "link.png"),
+			"link.png",
+			path.join(temporary, "gone.png"),
+			"",
+			null,
+		])
+			await expect(read(named)).rejects.toThrow(
+				/Could not open that image|Invalid path/,
+			);
+		await expect(
+			readChatImage(elsewhere, SESSION, "src/logo.png", allows),
+		).rejects.toThrow();
+	});
+
+	it("shows only what is an image by its bytes, and not a huge one", async () => {
+		fs.writeFileSync(path.join(temporary, "keys.png"), "SECRET=1");
+		await expect(read(path.join(temporary, "keys.png"))).rejects.toThrow(
+			"isn't an image",
+		);
+		expect(await read("src/logo.png", 10)).toEqual({ tooLarge: true });
 	});
 });

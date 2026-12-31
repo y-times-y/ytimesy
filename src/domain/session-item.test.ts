@@ -21,6 +21,7 @@ import {
 	sendsAccepted,
 	sendsAfterView,
 	sendsNotInView,
+	sendsWaiting,
 	sendWasQueued,
 	sessionItemsQueuedWithUser,
 	sessionItemsWithMergedUsers,
@@ -29,6 +30,7 @@ import {
 	sessionViewAfterRecovery,
 	sessionViewShouldReplaceOpenTurn,
 	sessionWithoutFailedSend,
+	UNCONFIRMED_SEND_GRACE_MS,
 	visibleSessionItems,
 	withQueuedUserMessages,
 } from "./session-item";
@@ -826,6 +828,23 @@ describe("a repeated message is matched by its client id, never by its words", (
 			sending: true,
 			sendStalled: true,
 		});
+	});
+
+	it("a send waiting for the connection stays 'Sending' and shown, however long it takes", () => {
+		const sent = person("m3", "ok", now);
+		const waiting = sendsWaiting(
+			[{ id: "m3", text: "ok", sentAt: now }],
+			"m3",
+			true,
+			now,
+		);
+		const late = now + UNCONFIRMED_SEND_GRACE_MS + 60_000;
+		const [item] = itemsKeepingSends([sent], [], waiting, late);
+		expect(item).toMatchObject({ id: "m3", sending: true });
+		expect(item).not.toHaveProperty("sendStalled");
+		// Sent at last: its views get their usual time to hold it.
+		const over = sendsWaiting(waiting, "m3", false, late);
+		expect(itemsKeepingSends([sent], [], over, late + 1_000)).toEqual([sent]);
 	});
 
 	it("a send is confirmed only by a view that holds its own id", () => {

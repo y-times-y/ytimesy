@@ -384,3 +384,32 @@ describe("the old VM keeps retrying while the copy is made", () => {
 		expect(result.planKind).toBe("replace-unstartable");
 	});
 });
+
+describe("a machine that is slow to wake", () => {
+	it("gives the chat a fresh one with its saved work, bound before it is used", async () => {
+		const f = fleet();
+		f.api.ensureRunning = async () => new Promise<never>(() => {});
+		const put = vi.fn(async () => true);
+		const swapped: string[] = [];
+		const result = await executeSessionMachinePlan(
+			f.input(START, {
+				backup: { afterMs: 5, savedWork: async () => put },
+				swapSessionProviderRef: async (from: string, to: string) => {
+					swapped.push(`${from}>${to}`);
+					return true;
+				},
+			}),
+		);
+		const fresh = "vm-for-ytimesy-ag-1111111122223333-r2";
+		expect(result).toEqual({
+			providerRef: fresh,
+			planKind: "replace-unstartable",
+			replacedProviderRef: "stuck-vm",
+		});
+		expect(put).toHaveBeenCalledWith(fresh);
+		expect(f.calls.rebound).toEqual([`stuck-vm>${fresh}`]);
+		expect(swapped).toEqual([`stuck-vm>${fresh}`]);
+		// The old machine is never deleted.
+		expect(f.calls.destroyed).toEqual([]);
+	});
+});

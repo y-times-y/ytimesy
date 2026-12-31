@@ -274,10 +274,15 @@ export function ErrorNote({ message }: { message: string }) {
 	);
 }
 
-export function Loading() {
+export function Loading({ note }: { note?: string }) {
 	return (
 		<View style={styles.empty}>
 			<ActivityIndicator color={color.muted} />
+			{note ? (
+				<Txt size="label" tone="muted">
+					{note}
+				</Txt>
+			) : null}
 		</View>
 	);
 }

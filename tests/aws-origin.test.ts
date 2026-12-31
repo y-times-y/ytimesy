@@ -257,6 +257,8 @@ describe("the origin's settings (scripts/origin-env.ts)", () => {
 			// A Worker-only setting: the origin reads Postgres directly, not through Hyperdrive.
 			YTIMESY_DATABASE_VIA_HYPERDRIVE: "1",
 			YTIMESY_ORIGIN_URLS: "off",
+			YTIMESY_CLAIM_ORIGIN_URLS: "https://origin.invalid",
+			YTIMESY_CLAIM_ORIGIN_BOXES: "*",
 			ALCHEMY_STAGE: "production",
 			// Deploy credentials never reach the origin, wherever they come from.
 			CLOUDFLARE_API_TOKEN: "x",
@@ -284,6 +286,8 @@ describe("the origin's settings (scripts/origin-env.ts)", () => {
 		for (const name of [
 			"YTIMESY_DATABASE_VIA_HYPERDRIVE",
 			"YTIMESY_ORIGIN_URLS",
+			"YTIMESY_CLAIM_ORIGIN_URLS",
+			"YTIMESY_CLAIM_ORIGIN_BOXES",
 			"ALCHEMY_STAGE",
 			"CLOUDFLARE_API_TOKEN",
 			"AWS_SECRET_ACCESS_KEY",

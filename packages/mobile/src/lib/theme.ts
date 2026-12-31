@@ -43,6 +43,8 @@ export const code = {
 	keyword: "#FF6F7D",
 	type: "#6CB6FF",
 	call: "#FFCC4D",
+	/** A name inside a sentence: apart from the words, quieter than a link. */
+	inline: "#E8C9A0",
 } as const;
 
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 } as const;

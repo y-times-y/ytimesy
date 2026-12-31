@@ -31,11 +31,16 @@ const SESSIONS = "src/features/sessions/codex-session.fn.ts";
 const AGENTS = "src/features/sessions/agent-session.fn.ts";
 const PUSHES = "src/features/sessions/push-approval.fn.ts";
 const EXPLORER = "src/features/workspace/explorer.fn.ts";
+const PLANS = "src/features/sessions/subscription-accounts.fn.ts";
+const GROK = "src/features/sessions/xai-subscription.fn.ts";
+const PREVIEWS = "src/features/workspace/preview.fn.ts";
+const USAGE = "src/features/workspace/subscription-usage.fn.ts";
 const functions = new Map(
 	[
 		[AGENTS, "listProjectAgentSessions", "GET"],
 		[AGENTS, "deleteProjectAgentSession", "POST"],
 		[AGENTS, "readThreadAskFn", "GET"],
+		["src/features/local-devices/local-devices.fn.ts", "localDevicesFn", "GET"],
 		[AGENTS, "answerThreadFn", "POST"],
 		[SESSIONS, "getCodexSessionDelta", "GET"],
 		[SESSIONS, "getSessionItemDetail", "GET"],
@@ -49,31 +54,49 @@ const functions = new Map(
 		[SESSIONS, "removeQueuedSessionMessage", "POST"],
 		[SESSIONS, "releaseQueuedSessionMessage", "POST"],
 		[EXPLORER, "readWorkspaceChangesFn", "GET"],
+		[EXPLORER, "listWorkspaceExplorerFn", "GET"],
+		[EXPLORER, "readWorkspacePreviewFn", "GET"],
+		[EXPLORER, "resumeWorkspaceMachineFn", "POST"],
+		[USAGE, "codexSubscriptionUsageFn", "GET"],
+		[USAGE, "claudePlanUsageFn", "GET"],
+		[USAGE, "grokPlanUsageFn", "GET"],
+		[PREVIEWS, "getWorkspacePreviews", "GET"],
+		[PREVIEWS, "openWorkspacePreviewFn", "POST"],
+		[PREVIEWS, "setWorkspacePreviewSharingFn", "POST"],
+		[PLANS, "getSubscriptionAccounts", "GET"],
+		[PLANS, "removeSubscriptionAccountFn", "POST"],
+		["src/features/projects/project.fn.ts", "listArchivedFn", "GET"],
+		["src/features/projects/project.fn.ts", "restoreArchivedFn", "POST"],
+		[SESSIONS, "startChatgptSignIn", "POST"],
+		[SESSIONS, "pollCodexLogin", "POST"],
+		[GROK, "startXaiSignIn", "POST"],
+		[GROK, "pollXaiSignIn", "POST"],
+		["src/features/sessions/claude-subscription.fn.ts", "saveClaudeSubscriptionFn", "POST"],
 		["src/features/sessions/model-catalog.fn.ts", "getAgentModelCatalog", "GET"],
 	].map(([file, name, method]) => [functionId(file, name), { name, method }]),
 );
 
 const reasoning = {
 	levels: [
-		{ id: "low", label: "Low" },
-		{ id: "medium", label: "Medium" },
-		{ id: "high", label: "High" },
+		{ id: "low", label: "low" },
+		{ id: "medium", label: "medium" },
+		{ id: "high", label: "high" },
 	],
 	defaultLevelId: "medium",
 };
 /** The ChatGPT plan's models: bare ids. */
 const MODELS = [
-	{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol", supportsFastMode: true, speeds: [{ id: "fast", priceMultiple: 2 }], reasoning },
-	{ id: "gpt-6-astra", label: "GPT-6 Astra", reasoning: { levels: [{ id: "high", label: "High" }], defaultLevelId: "high" } },
+	{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol", contextCapacity: 272_000, supportsFastMode: true, speeds: [{ id: "fast", priceMultiple: 2 }], reasoning },
+	{ id: "gpt-6-astra", label: "GPT-6 Astra", reasoning: { levels: [{ id: "high", label: "high" }], defaultLevelId: "high" } },
 ];
 /** The other runtime's: the Claude plan, then models on API keys ("api/<connection>/<model>"). */
 const KEY = "33333333-3333-4333-8333-333333333333";
 const API_MODELS = [
 	{ id: "claude-code/claude-opus-5-5", label: "Claude Opus 5.5" },
 	{ id: "claude-code/claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
-	{ id: `api/${KEY}/${encodeURIComponent("x-ai/grok-4.7")}`, label: "Grok 4.7" },
-	{ id: `api/${KEY}/${encodeURIComponent("google/gemini-3-pro")}`, label: "Gemini 3 Pro" },
-	{ id: `api/${KEY}/${encodeURIComponent("anthropic/claude-haiku-5.5")}`, label: "Claude Haiku 5.5", notice: "Uses your API key" },
+	{ id: `api/${KEY}/${encodeURIComponent("x-ai/grok-4.7")}`, label: "Grok 4.7 · OpenRouter" },
+	{ id: `api/${KEY}/${encodeURIComponent("google/gemini-3-pro")}`, label: "Gemini 3 Pro · OpenRouter" },
+	{ id: `api/${KEY}/${encodeURIComponent("anthropic/claude-haiku-5.5")}`, label: "Claude Haiku 5.5 · OpenRouter", contextCapacity: 400_000 },
 ];
 
 const DIFF = [
@@ -106,9 +129,20 @@ function seed() {
 			{ id: api, name: "api", fullName: "acme/api", branch: "main", repositoryId: 2, installationId: 1 },
 		],
 		chats: new Map(),
+		archived: [],
 		secrets: [],
 		merged: new Set(),
 		deletions: 0,
+		githubConnected: true,
+		/** May ytimesy create repositories: "yes", "ask" (the person has yet to approve), or "no". */
+		creation: "yes",
+		githubStates: new Set(),
+		plans: new Set(["codex", "claude"]),
+		/** Codes shown and not used yet, by plan; true once the maker's page was opened. */
+		logins: new Map(),
+		/** The app on every machine: not running until an agent is asked to. */
+		terminal: null,
+		app: { running: false, shareUrl: null, opened: 0 },
 	};
 	addChat({
 		id: "aaaaaaaa-0000-4000-8000-0000000000f2",
@@ -157,6 +191,7 @@ function seed() {
 					"```ts",
 					"await waitFor(() => cart.ready);",
 					"expect(cart.total).toBe(4200);",
+					"expect(cart.lines.map((line) => line.price)).toEqual([1200, 1400, 1600]);",
 					"```",
 					"",
 					"| Runs | Before | After |",
@@ -257,6 +292,144 @@ function seedMore(minutesAgo) {
 	});
 }
 
+/** An account made a minute ago: no GitHub, no project, no plan. */
+function seedNew() {
+	seed();
+	Object.assign(state, { projects: [], chats: new Map(), githubConnected: false, plans: new Set() });
+}
+
+// ---- a computer of the person's, whose threads the account has no record of ----
+
+const DEVICE = "44444444-4444-4444-8444-444444444444";
+const COMPUTER_PROJECT = "local-0123456789abcdef";
+const COMPUTER_MODEL = "local/claude-code/claude-opus-5-5";
+const FOLDER = "folder-shop";
+
+/** `mode`: on, ask (it waits for `/__test/allow`), off, or nostarts. */
+function seedComputer(mode) {
+	state.computer = { mode, allowed: mode === "ask" ? null : true, asked: 0, waiting: [] };
+	const at = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+	const add = (chat) => addChat({ deviceId: DEVICE, projectId: COMPUTER_PROJECT, listedModelId: COMPUTER_MODEL, turnStatus: "idle", ...chat });
+	add({
+		id: "c0c0c0c0-0000-4000-8000-000000000001",
+		title: "Speed up the shop page",
+		updatedAt: at(3),
+		items: [
+			...Array.from({ length: 30 }, (_, index) => [
+				{ kind: "userMessage", id: `shop-q${index}`, text: `Shop question ${index + 1}` },
+				{ kind: "agentMessage", id: `shop-a${index}`, text: `Shop answer ${index + 1}` },
+			]).flat(),
+			{ kind: "userMessage", id: "shop-ask", text: "Why is the shop page slow?" },
+			{ kind: "agentMessage", id: "shop-reply", text: "It loads every product image at once. I made them load as you scroll." },
+		],
+	});
+	add({ id: "c0c0c0c0-0000-4000-8000-000000000002", title: "Tidy my notes", projectId: null, group: "notes", updatedAt: at(5), items: [{ kind: "userMessage", id: "notes-q", text: "Tidy my notes" }, { kind: "agentMessage", id: "notes-a", text: "Sorted by month." }] });
+}
+
+/** The relay's answer: lines that end with an end or an error. */
+const relayed = (response, line) => {
+	response.writeHead(200, { "content-type": "application/x-ndjson" });
+	response.end(`${JSON.stringify(line)}\n${line.t === "result" ? `${JSON.stringify({ t: "end" })}\n` : ""}`);
+};
+
+async function answerAsComputer(path, body, response) {
+	const { computer } = state;
+	const refuse = (status, error) => send(response, status, { error });
+	const fails = (code) => relayed(response, { t: "error", code });
+	const result = (data) => relayed(response, { t: "result", data });
+	if (!computer) return refuse(404, "unavailable");
+	if (body.deviceId !== DEVICE) return refuse(404, "computer-gone");
+	if (computer.mode === "off") return refuse(404, "computer-off");
+	const args = body.args ?? {};
+	const known = { page: ["beforeId", "turns"], detail: ["itemId"], list: ["cursor", "limit"], send: ["newChat"], stop: [], place: ["newChat"], queued: ["act"] }[body.op];
+	if (!known || Object.keys(args).some((key) => !known.includes(key))) return refuse(400, "bad-request");
+	if (computer.allowed === null) {
+		computer.asked += 1;
+		await new Promise((done) => computer.waiting.push(done));
+	}
+	if (!computer.allowed) return fails("denied");
+	const id = path.endsWith("/read") ? body.sessionId : body.chatId;
+	const chat = state.chats.get(id);
+	if (id && !args.newChat && !chat?.deviceId) return fails("not-found");
+	const queuedOf = () => chat.items.filter((item) => item.queued).map(({ queued: _queued, ...item }) => item);
+	const stateOf = ({ turnStatus }) => (turnStatus === "running" || turnStatus === "failed" ? turnStatus : "idle");
+	switch (body.op) {
+		case "list":
+			return result({
+				rows: [...state.chats.values()].filter((c) => c.deviceId).map((c) => ({ id: c.id, title: c.title, state: stateOf(c), updatedAt: Date.parse(c.updatedAt), group: c.group ?? "shop", ...(c.projectId ? { projectId: c.projectId } : {}), model: c.listedModelId })),
+				groups: [],
+				folders: [{ id: FOLDER, name: "shop" }],
+				projects: [{ id: COMPUTER_PROJECT, name: "shop", y2: false, y2ChatId: "none", folderId: FOLDER }],
+			});
+		case "page": {
+			const settled = chat.items.filter((item) => !item.queued);
+			const end = args.beforeId ? settled.findIndex((item) => item.id === args.beforeId) : settled.length;
+			if (end < 0) return result({ items: [], hasOlderItems: false, restart: true });
+			const first = Math.max(0, end - PAGE);
+			return result({ items: settled.slice(first, end).map((item, index) => ({ position: first + index, rev: 1, item })), hasOlderItems: first > 0, itemsRev: chat.itemsRev, state: stateOf(chat), queued: queuedOf(), model: chat.listedModelId });
+		}
+		case "detail":
+			return result({ item: chat.items.find((item) => item.id === args.itemId) });
+		case "place":
+			return args.newChat?.folderId !== FOLDER ? fails("not-found") : computer.mode === "nostarts" ? fails("starts-off") : result({ chatId: randomUUID() });
+		case "send": {
+			const { v, text: said, modelId, variant: _variant, ...more } = body.payload ?? {};
+			if (v !== 1 || !said || !modelId?.startsWith("local/") || Object.keys(more).length) return refuse(400, "bad-request");
+			if (args.newChat) addChat({ id, deviceId: DEVICE, projectId: COMPUTER_PROJECT, title: said.slice(0, 48), turnStatus: "idle", updatedAt: new Date().toISOString(), items: [] });
+			const to = state.chats.get(id);
+			to.listedModelId = modelId;
+			// As a computer: the message is in its copy a moment after it was taken.
+			if (to.turnStatus === "running") update(to, (c) => c.items.push({ kind: "userMessage", id: body.messageId, text: said, queued: true }));
+			else setTimeout(() => startTurn(to, said, body.messageId), 600);
+			return result({ status: "accepted" });
+		}
+		case "stop":
+			callFunction("stopCodexSessionTurn", { sessionId: id });
+			return result({ stopped: true });
+		case "queued":
+			callFunction(args.act === "remove" ? "removeQueuedSessionMessage" : "releaseQueuedSessionMessage", { sessionId: id, messageId: body.messageId });
+			return result({ done: true, queued: queuedOf() });
+	}
+}
+
+const text = (value) => ({ kind: "text", text: value });
+/** The checkout on every machine. */
+const FILES = {
+	"README.md": text("# Web\n\nThe shop's front end.\n\n- `pnpm dev` starts it\n- `pnpm test` runs the checks\n"),
+	"package.json": text('{\n  "name": "web",\n  "private": true\n}\n'),
+	"public/logo.png": { kind: "image", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" },
+	"src/server/routes/orders.ts": text(["import { db } from \"../db\";", "", "/** Every order, the newest first. */", "export async function listOrders(limit = 50) {", "\treturn db.order.findMany({ take: limit });", "}", ""].join("\n")),
+	"src/cart.ts": text("export const total = (items: number[]) =>\n\titems.reduce((sum, price) => sum + price, 0);\n"),
+	"tests/checkout.test.ts": text("it(\"charges once\", async () => {});\n"),
+};
+
+const REPOSITORIES = [
+	{ installationId: 1, repositoryId: 1, fullName: "acme/web", defaultBranch: "main", private: true },
+	{ installationId: 1, repositoryId: 2, fullName: "acme/api", defaultBranch: "main", private: true },
+	{ installationId: 1, repositoryId: 3, fullName: "acme/docs", defaultBranch: "main", private: false },
+	{ installationId: 2, repositoryId: 4, fullName: "test-person/notes", defaultBranch: "trunk", private: true },
+];
+
+function addProject(repository) {
+	const project = { id: randomUUID(), name: repository.fullName.split("/")[1], fullName: repository.fullName, branch: repository.defaultBranch, repositoryId: repository.repositoryId, installationId: repository.installationId };
+	state.projects.push(project);
+	return project;
+}
+
+/** Signing in to a plan by code: it waits until the maker's page was opened. */
+function startLogin(plan, page) {
+	state.logins.set(plan, { approved: false, page });
+	return pollLogin(plan);
+}
+function pollLogin(plan) {
+	const login = state.logins.get(plan);
+	if (!login) return { status: "none" };
+	if (!login.approved) return { status: "pending", userCode: "WXYZ-1234", verificationUrl: login.page };
+	state.logins.delete(plan);
+	state.plans.add(plan);
+	return { status: "connected" };
+}
+
 const PULLS = [
 	{ number: 128, title: "Fix flaky checkout test", head: "fix/flaky-checkout", waiting: true, checks: { passed: 4, failed: 0, pending: 0 }, body: "The test raced the cart seed.\n\n- Waits for `cart.ready` instead of sleeping\n- Asserts the total" },
 	{ number: 131, title: "Add dark mode toggle to settings", head: "feat/dark-mode", waiting: false, checks: { passed: 2, failed: 1, pending: 1 }, body: "Adds the toggle and keeps the choice." },
@@ -340,10 +513,11 @@ const sessionView = (chat) => ({
 	agentSessionId: chat?.id ?? null,
 	selectedBranch: chat?.workingBranch ?? null,
 	connection: { status: "authenticated" },
-	models: chat && !MODELS.some((model) => model.id === chat.listedModelId) ? API_MODELS : MODELS,
-	listedModelId: chat?.listedModelId ?? MODELS[0].id,
+	models: chat && !MODELS.some((model) => model.id === chat.listedModelId) ? API_MODELS : state.plans.has("codex") ? MODELS : [],
+	listedModelId: chat?.listedModelId ?? (state.plans.has("codex") ? MODELS[0].id : ""),
 	blockedListedModelIds: [],
-	canSend: true,
+	canSend: state.githubConnected && state.plans.size > 0,
+	sendBlockers: [...(state.githubConnected ? [] : ["github"])],
 	turnStatus: chat?.turnStatus ?? "idle",
 	items: (chat?.items ?? []).slice(-PAGE),
 	hasOlderItems: (chat?.items.length ?? 0) > PAGE,
@@ -399,6 +573,7 @@ function cancelTurn(chat) {
 
 /** A scripted turn: think, run a command, edit a file, then stream a reply. */
 function runTurn(chat, text) {
+	if (text.startsWith("Run this project's app")) state.app.running = true;
 	cancelTurn(chat);
 	const slow = /slow/i.test(text);
 	const step = slow ? 1500 : STEP_MS;
@@ -489,12 +664,36 @@ function callFunction(name, data) {
 		return chat;
 	};
 	switch (name) {
+		case "localDevicesFn":
+			return state.computer
+				? { enabled: true, localFirst: true, localOnly: true, devices: [{ id: DEVICE, name: "MacBook", platform: "darwin", online: state.computer.mode !== "off", running: 0, capabilities: { providers: ["claude-code"] }, remoteStarts: state.computer.mode !== "nostarts", remoteReads: true }] }
+				: { enabled: false, devices: [] };
 		case "listProjectAgentSessions":
 			return [...state.chats.values()].filter((chat) => chat.projectId === data.projectId).map(publicChat);
 		case "deleteProjectAgentSession":
 			cancelTurn(chatFor());
+			state.archived.unshift({ chat: chatFor(), archivedAt: new Date().toISOString() });
 			state.chats.delete(data.sessionId);
 			return { id: data.sessionId };
+		case "listArchivedFn":
+			return state.archived.map(({ chat, archivedAt }) => ({
+				kind: "chat",
+				id: chat.id,
+				projectId: chat.projectId,
+				title: chat.title,
+				projectName: state.projects.find(({ id }) => id === chat.projectId)?.name ?? null,
+				archivedAt,
+			}));
+		case "restoreArchivedFn": {
+			const at = state.archived.findIndex(({ chat }) => chat.id === data.id);
+			if (at < 0) throw new Error("It is no longer in the archive.");
+			const [{ chat }] = state.archived.splice(at, 1);
+			state.chats.set(chat.id, chat);
+			return { id: data.id };
+		}
+		case "removeSubscriptionAccountFn":
+			state.plans.delete(data.provider);
+			return callFunction("getSubscriptionAccounts", {});
 		case "getCodexSessionDelta": {
 			const chat = data.sessionId ? chatFor() : null;
 			return { mode: "full", view: sessionView(chat), token: chat ? { rev: chat.revision, count: chat.items.length } : null, queuedCount: 0 };
@@ -529,6 +728,8 @@ function callFunction(name, data) {
 		case "sendCodexSessionTask": {
 			if (typeof data.text !== "string" || typeof data.modelId !== "string") throw new Error("Write a message first.");
 			if (/fail/i.test(data.text)) throw new Error("The model is not available right now.");
+			// As production: some refusals are an empty view that says why.
+			if (/refuse/i.test(data.text)) return { ...sessionView(null), connection: { status: "failed", message: "A turn is already running." } };
 			let chat;
 			if (data.createNew || !data.sessionId) {
 				const id = randomUUID();
@@ -539,25 +740,93 @@ function callFunction(name, data) {
 			}
 			chat.listedModelId = data.modelId;
 			chat.lastSend = { harnessId: data.harnessId ?? null, variant: data.variant ?? null, fast: data.fast === true, attachments: Array.isArray(data.attachments) ? data.attachments.length : 0 };
-			startTurn(chat, data.text, data.userMessageId);
+			// Behind a running turn it waits its own.
+			if (chat.turnStatus === "running") update(chat, (c) => c.items.push({ kind: "userMessage", id: data.userMessageId, text: data.text, queued: true }));
+			else startTurn(chat, data.text, data.userMessageId);
 			return sessionView(chat);
 		}
 		case "stopCodexSessionTurn": {
 			const chat = chatFor();
+			// As production: stopping only asks; the turn ends when its machine has stopped.
 			cancelTurn(chat);
-			update(chat, (c) => {
+			setTimeout(() => update(chat, (c) => {
 				c.items = c.items.map((item) => (item.status === "inProgress" ? { ...item, status: "failed" } : item.streaming ? { ...item, streaming: false } : item));
 				c.items.push({ kind: "notice", id: `stopped-${randomUUID().slice(0, 8)}`, message: "Stopped", stopped: true });
 				c.turnStatus = "idle";
 				c.workingSince = null;
+			}), 700);
+			return sessionView(chat);
+		}
+		// As production: one already delivered is no error, and stays.
+		case "removeQueuedSessionMessage": {
+			const chat = chatFor();
+			update(chat, (c) => {
+				c.items = c.items.filter((item) => !(item.id === data.messageId && item.queued));
 			});
+			return sessionView(chat);
+		}
+		case "releaseQueuedSessionMessage": {
+			const chat = chatFor();
+			// As production: it still waits, until the running step ends and the agent takes it.
+			const mark = (change) => update(chat, (c) => {
+				c.items = c.items.map((item) => (item.id === data.messageId && item.queued ? { ...item, ...change } : item));
+			});
+			mark({ released: true });
+			setTimeout(() => mark({ queued: false, released: undefined }), 4000);
 			return sessionView(chat);
 		}
 		case "getAgentModelCatalog":
 			if (data.provider !== "codex" && data.provider !== "api") throw new Error("Unsupported runtime");
-			return data.provider === "codex" ? MODELS : API_MODELS;
+			if (data.provider === "codex") return state.plans.has("codex") ? MODELS : [];
+			return state.plans.has("claude") ? API_MODELS : [];
+		case "getSubscriptionAccounts":
+			return [...state.plans].map((provider, priority) => ({ id: "primary", provider, label: provider, priority, state: "valid", limitedUntil: null, lastUsedAt: null }));
+		case "startChatgptSignIn":
+			return startLogin("codex", `http://127.0.0.1:${PORT}/__test/approve?plan=codex`);
+		case "pollCodexLogin":
+			return pollLogin("codex");
+		case "startXaiSignIn":
+			return startLogin("grok", `http://127.0.0.1:${PORT}/__test/approve?plan=grok`);
+		case "pollXaiSignIn":
+			return pollLogin("grok");
+		case "saveClaudeSubscriptionFn":
+			if (!String(data.token).startsWith("sk-ant-oat")) return { enabled: true, status: "refused", limitedUntil: null, ySquaredRunner: false, models: [] };
+			state.plans.add("claude");
+			return { enabled: true, status: "connected", limitedUntil: null, ySquaredRunner: false, models: [] };
+		case "getWorkspacePreviews":
+			return {
+				status: "ready",
+				ports: [
+					{ port: 5432, loopbackOnly: true, shareUrl: null },
+					...(state.app.running ? [{ port: 3000, loopbackOnly: false, shareUrl: state.app.shareUrl }] : []),
+				],
+			};
+		case "openWorkspacePreviewFn":
+			return { url: `http://127.0.0.1:${PORT}/__test/app` };
+		case "setWorkspacePreviewSharingFn":
+			state.app.shareUrl = data.shared ? "https://share.example.test" : null;
+			return { shareUrl: state.app.shareUrl };
+		// As production: a sleeping machine answers nothing, and is not woken for it.
 		case "readWorkspaceChangesFn":
-			return [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }];
+			return state.asleep ? null : [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }];
+		case "resumeWorkspaceMachineFn":
+			return new Promise((done) =>
+				setTimeout(() => {
+					state.asleep = false;
+					done({ ready: true });
+				}, 1_500),
+			);
+		case "listWorkspaceExplorerFn":
+			return { root: "/home/user/web", paths: Object.keys(FILES), ...(state.asleep ? { machine: "asleep" } : {}) };
+		case "readWorkspacePreviewFn":
+			if (state.asleep) return { kind: "unavailable", reason: "Workspace is unavailable." };
+			return FILES[data.path] ?? { kind: "unavailable", reason: "Preview unavailable." };
+		case "codexSubscriptionUsageFn":
+			if (!state.plans.has("codex")) return null;
+			return { limits: { rateLimits: { limitId: "codex", primary: { usedPercent: 38, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 7_500 }, secondary: { usedPercent: 91, windowDurationMins: 10_080, resetsAt: Math.floor(Date.now() / 1000) + 260_000 } } } };
+		case "claudePlanUsageFn":
+			if (!state.plans.has("claude")) return null;
+			return { status: "allowed", resetsAt: null, readAt: Date.now(), windows: [{ id: "5h", usedPercent: 12, resetsAt: Date.now() + 9_000_000 }, { id: "7d", usedPercent: 44, resetsAt: Date.now() + 300_000_000 }] };
 		default:
 			return null;
 	}
@@ -575,7 +844,11 @@ const server = createServer(async (request, response) => {
 		for (const chat of state?.chats.values() ?? []) cancelTurn(chat);
 		// An app that signed in stays signed in.
 		const sessions = state?.sessions ?? [];
-		seed();
+		if (url.searchParams.get("account") === "new") seedNew();
+		else seed();
+		state.asleep = url.searchParams.get("machine") === "asleep";
+		state.creation = url.searchParams.get("creation") ?? "yes";
+		if (url.searchParams.has("computer")) seedComputer(url.searchParams.get("computer"));
 		for (const session of sessions) state.sessions.add(session);
 		return send(response, 200, { ok: true });
 	}
@@ -586,8 +859,60 @@ const server = createServer(async (request, response) => {
 			merged: [...state.merged],
 			deletions: state.deletions,
 			phone: state.phone ?? null,
-			chats: [...state.chats.values()].map((chat) => ({ id: chat.id, title: chat.title, turnStatus: chat.turnStatus, items: chat.items.length, lastSend: chat.lastSend ?? null, listedModelId: chat.listedModelId })),
+			projects: state.projects.map(({ fullName }) => fullName),
+			plans: [...state.plans],
+			githubConnected: state.githubConnected,
+			app: state.app,
+			terminal: state.terminal,
+			chats: [...state.chats.values()].map((chat) => ({ id: chat.id, title: chat.title, turnStatus: chat.turnStatus, items: chat.items.length, waiting: chat.items.filter((item) => item.queued).length, lastSend: chat.lastSend ?? null, listedModelId: chat.listedModelId })),
 		});
+	}
+
+	// Every running turn ends.
+	if (url.pathname === "/__test/finish") {
+		for (const chat of state.chats.values()) {
+			if (chat.turnStatus !== "running") continue;
+			cancelTurn(chat);
+			update(chat, (c) => {
+				c.turnStatus = "idle";
+			});
+		}
+		return send(response, 200, { ok: true });
+	}
+
+	// ChatGPT's or xAI's own page, with the code already right.
+	if (url.pathname === "/__test/approve") {
+		const login = state.logins.get(url.searchParams.get("plan"));
+		if (login) login.approved = true;
+		return send(response, 200, "<!doctype html><meta name=viewport content='width=device-width'><h1>Code accepted</h1>", { "content-type": "text/html" });
+	}
+	// The app an agent built, running on its machine.
+	// The person at the computer answers its question, or closes and opens it.
+	if (url.pathname === "/__test/computer") {
+		const { computer } = state;
+		if (url.searchParams.has("mode")) computer.mode = url.searchParams.get("mode");
+		if (url.searchParams.has("allow")) computer.allowed = url.searchParams.get("allow") === "yes" ? true : url.searchParams.get("allow") === "no" ? false : null;
+		if (computer.allowed !== null) for (const done of computer.waiting.splice(0)) done();
+		return send(response, 200, { ok: true });
+	}
+	if (url.pathname === "/__test/app") {
+		state.app.opened += 1;
+		return send(response, 200, "<!doctype html><meta name=viewport content='width=device-width'><h1>Hello from your app</h1>", { "content-type": "text/html" });
+	}
+	// GitHub's page for a new permission, approved by opening it.
+	if (url.pathname === "/__test/permission") {
+		state.creation = "yes";
+		return send(response, 200, "<!doctype html><meta name=viewport content='width=device-width'><h1>Permission approved</h1>", { "content-type": "text/html" });
+	}
+	// GitHub's page, where the person says yes at once.
+	if (url.pathname === "/__test/github") {
+		response.writeHead(302, { location: `${origin}/api/github/callback?${new URLSearchParams({ state: url.searchParams.get("state"), code: "github-code" })}` });
+		return response.end();
+	}
+	// As production: the browser's own session plays no part.
+	if (url.pathname === "/api/github/callback" && request.method === "GET") {
+		response.writeHead(303, { location: `ytimesy://github?${url.searchParams}` });
+		return response.end();
 	}
 
 	// Browser sign-in: the provider's pages are skipped, the hand-back is real.
@@ -645,13 +970,17 @@ const server = createServer(async (request, response) => {
 		try {
 			const payload = request.method === "GET" ? url.searchParams.get("payload") : await readBody(request);
 			const { data } = fromJSON(JSON.parse(payload)) ?? {};
-			result = callFunction(fn.name, data ?? {});
+			result = await callFunction(fn.name, data ?? {});
 		} catch (cause) {
 			return thrown(cause instanceof Error ? cause.message : String(cause));
 		}
 		return send(response, 200, toCrossJSON({ result, error: undefined, context: {} }), { "x-tss-serialized": "true" });
 	}
 	if (!session) return send(response, 401, { error: "Sign in required" });
+	if (url.pathname === "/api/local-live/read" || url.pathname === "/api/local-live/computer") {
+		if (request.headers.origin !== origin) return send(response, 403, { error: "origin" });
+		return answerAsComputer(url.pathname, JSON.parse(await readBody(request)), response);
+	}
 	if (url.pathname === "/api/account" && request.method === "DELETE") {
 		const { confirmation } = JSON.parse(await readBody(request));
 		if (confirmation.trim().toLowerCase() !== "test@example.test") return send(response, 400, "Type the confirmation exactly to delete.");
@@ -662,7 +991,33 @@ const server = createServer(async (request, response) => {
 		return send(response, 200, { deleted: true });
 	}
 	if (url.pathname === "/api/account") {
-		return send(response, 200, { user: { id: "user", name: "Test Person", email: "test@example.test", image: null }, githubConnected: true });
+		return send(response, 200, { user: { id: "user", name: "Test Person", email: "test@example.test", image: null }, githubConnected: state.githubConnected });
+	}
+	if (url.pathname === "/api/github/connect") {
+		if (JSON.parse(await readBody(request)).handBack !== "app") return send(response, 400, { error: "Not from the app" });
+		const asked = `app.${base64url(randomBytes(32))}`;
+		state.githubStates.add(asked);
+		return send(response, 200, { url: `${origin}/__test/github?state=${asked}` });
+	}
+	if (url.pathname === "/api/github/callback") {
+		const { state: asked, code } = JSON.parse(await readBody(request));
+		if (!state.githubStates.delete(asked) || code !== "github-code") return send(response, 409, { error: "The GitHub connection took too long and expired. Connect GitHub again." });
+		state.githubConnected = true;
+		return send(response, 200, { connected: true });
+	}
+	if (url.pathname === "/api/github/repositories") {
+		if (!state.githubConnected) return send(response, 409, "Connect GitHub to choose repositories.");
+		if (request.method === "GET") return send(response, 200, { repositories: REPOSITORIES, installationUrl: `${origin}/__test/approve`, canCreateRepository: state.creation === "yes", ...(state.creation === "ask" ? { approveCreationUrl: `${origin}/__test/permission` } : {}) });
+		if (state.creation !== "yes") return send(response, 409, { error: "ytimesy's GitHub app cannot create repositories. Create it on GitHub, then add it here." });
+		const { name } = JSON.parse(await readBody(request));
+		if (!/^[A-Za-z0-9_.-]{1,100}$/.test(name)) return send(response, 400, "Repository name is invalid.");
+		return send(response, 200, addProject({ installationId: 2, repositoryId: 1000 + state.projects.length, fullName: `test-person/${name}`, defaultBranch: "main" }));
+	}
+	if (url.pathname === "/api/projects" && request.method === "POST") {
+		const asked = JSON.parse(await readBody(request));
+		const repository = REPOSITORIES.find(({ repositoryId }) => repositoryId === asked.repositoryId);
+		if (!repository || repository.defaultBranch !== asked.branch) return send(response, 400, { error: "Invalid request." });
+		return send(response, 200, addProject(repository));
 	}
 	if (url.pathname === "/api/phone/notifications" && request.method === "PUT") {
 		state.phone = JSON.parse(await readBody(request));
@@ -694,17 +1049,53 @@ const server = createServer(async (request, response) => {
 });
 
 const sockets = new WebSocketServer({ noServer: true });
+/** A shell that knows `echo`: it draws what is typed and answers on Enter. */
+function shell(ws, url) {
+	const prompt = "\x1b[32muser@ytimesy\x1b[0m:~/web$ ";
+	const say = (text) => ws.send(Buffer.from(text));
+	let line = "";
+	state.terminal = { size: [Number(url.searchParams.get("cols")), Number(url.searchParams.get("rows"))], ran: state.terminal?.ran ?? [] };
+	say(prompt);
+	ws.on("message", (data, binary) => {
+		const text = String(data);
+		if (!binary && text.startsWith("{")) {
+			const { cols, rows } = JSON.parse(text);
+			state.terminal.size = [cols, rows];
+			return;
+		}
+		for (const key of text) {
+			if (key === "\r") {
+				state.terminal.ran.push(line);
+				say(`\r\n${line.startsWith("echo ") ? `${line.slice(5)}\r\n` : ""}${prompt}`);
+				line = "";
+			} else if (key === "\x7f") {
+				if (line) say("\b \b");
+				line = line.slice(0, -1);
+			} else if (key === "\x03") {
+				state.terminal.ran.push("^C");
+				say(`^C\r\n${prompt}`);
+				line = "";
+			} else if (key >= " ") {
+				line += key;
+				say(key);
+			}
+		}
+	});
+}
+
 server.on("upgrade", (request, socket, head) => {
 	const url = new URL(request.url, `http://${request.headers.host}`);
 	const refuse = (status) => {
 		socket.write(`HTTP/1.1 ${status} Refused\r\n\r\n`);
 		socket.destroy();
 	};
-	if (url.pathname !== "/api/agent/live") return refuse(404);
+	if (url.pathname !== "/api/agent/live" && url.pathname !== "/api/terminal") return refuse(404);
 	if (request.headers.origin !== `http://${request.headers.host}`) return refuse(403);
 	if (!readCookie(request)) return refuse(401);
 	const chat = state.chats.get(url.searchParams.get("sessionId"));
 	if (!chat || chat.projectId !== url.searchParams.get("projectId")) return refuse(404);
+	if (url.pathname === "/api/terminal")
+		return sockets.handleUpgrade(request, socket, head, (ws) => shell(ws, url));
 	sockets.handleUpgrade(request, socket, head, (ws) => {
 		chat.sockets.add(ws);
 		ws.send(JSON.stringify(progressFrame(chat)));

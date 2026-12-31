@@ -1,3 +1,4 @@
+import { isInternalChildTaskMessage } from "./child-task-activity";
 import {
 	itemsKeepingMessageInFlight,
 	itemsKeepingSends,
@@ -7,6 +8,7 @@ import {
 	sendsStillHeld,
 	sendUnanswered,
 	sessionViewShouldReplaceOpenTurn,
+	turnSettledAfterUser,
 	viewIsBehind,
 } from "./session-item";
 import { progressRevivesStoppedTurn } from "./session-progress";
@@ -40,6 +42,8 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 	readonly sends?: readonly SendRecord[];
 	/** Waiting messages the person removed on this page: a view read before the Remove still lists them. */
 	readonly removed?: ReadonlySet<string>;
+	/** Waiting messages the person pressed Send on, on this page: a view read before the press still offers it. */
+	readonly released?: ReadonlySet<string>;
 	readonly now?: number;
 }): View | null {
 	const { current } = input;
@@ -47,6 +51,11 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 		input = {
 			...input,
 			received: withoutRemoved(input.received, input.removed),
+		};
+	if (input.released?.size)
+		input = {
+			...input,
+			received: withReleased(input.received, input.released),
 		};
 	// The server names no chat for one it has no record of (a computer's chat):
 	// it says nothing about the open chat's messages. Taken as it was, the chat
@@ -171,6 +180,26 @@ function withoutRemoved<View extends OpenChatView>(
 		: view;
 }
 
+/** The view with a pressed message still going out: its Send never comes back for a second press. */
+function withReleased<View extends OpenChatView>(
+	view: View,
+	released: ReadonlySet<string>,
+): View {
+	const stale = (item: SessionItem) =>
+		item.kind === "userMessage" &&
+		item.queued === true &&
+		!item.released &&
+		released.has(item.id);
+	return view.items.some(stale)
+		? {
+				...view,
+				items: view.items.map((item) =>
+					stale(item) ? { ...item, released: true as const } : item,
+				) as SessionItem[],
+			}
+		: view;
+}
+
 /**
  * The items shown, without waiting messages the view no longer has and no send
  * of this page still protects: they were removed elsewhere. Counted as "the
@@ -213,6 +242,50 @@ export function computerTurnStands(input: {
 		input.said !== "running" &&
 		!input.stopRequested
 	);
+}
+
+/** How long a chat waits for the turn of a message sent behind a finished answer. */
+export const NEXT_MESSAGE_STARTS_MS = 15_000;
+
+/**
+ * Whether an answer that just finished has the person's next message behind
+ * it, whose turn starts in a moment: the chat keeps working (its working line,
+ * Stop, its live connection) instead of looking idle until that turn is heard
+ * of. Only a message known to have waited or just been sent counts, so a turn
+ * that ends without words still ends.
+ */
+export function nextMessageStarts(input: {
+	readonly shown: SessionTurnStatus;
+	readonly said: SessionTurnStatus;
+	readonly current: readonly SessionItem[];
+	readonly next: readonly SessionItem[];
+	readonly sends: readonly SendRecord[];
+	readonly stopRequested: boolean;
+	readonly now?: number;
+}): boolean {
+	if (
+		input.shown !== "running" ||
+		input.said !== "completed" ||
+		input.stopRequested
+	)
+		return false;
+	const last = input.next
+		.filter(
+			(item) =>
+				item.kind === "userMessage" && !isInternalChildTaskMessage(item.text),
+		)
+		.at(-1);
+	if (last?.kind !== "userMessage" || last.heldForSetup) return false;
+	const waited =
+		last.queued ||
+		input.current.some(
+			(item) =>
+				item.kind === "userMessage" && item.id === last.id && item.queued,
+		) ||
+		sendsStillHeld(input.sends, input.now ?? Date.now()).some(
+			(send) => send.id === last.id,
+		);
+	return Boolean(waited) && !turnSettledAfterUser(input.next, last.id);
 }
 
 /**

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { ArchivedItem } from "#/domain/archive";
 import type { RepositoryPullRequest } from "#/domain/pull-request-review";
 import type { ListedPullRequest } from "#/domain/sidebar-pr";
 import {
@@ -19,6 +20,12 @@ import {
 	type SeenMarks,
 	withSeen,
 } from "@/lib/chats";
+import {
+	type Computer,
+	type ComputerHome,
+	ComputerRefused,
+	readComputer,
+} from "@/lib/computer";
 import { DEV_SESSION } from "@/lib/config";
 import { loadSession, storeSession } from "@/lib/sign-in";
 import { clearStored, readStored, writeStored } from "@/lib/storage";
@@ -37,7 +44,16 @@ type Saved = {
 	readonly pulls: Readonly<Record<string, readonly ListedPullRequest[]>>;
 };
 
+/** What the sidebar says of a computer whose threads it cannot list. */
+export type ComputerNote = {
+	readonly id: string;
+	readonly name: string;
+	readonly state: "off" | "asking" | "denied" | "failed";
+	readonly detail?: string;
+};
+
 type AppState = Saved & {
+	readonly computers: readonly ComputerNote[];
 	readonly signedIn: boolean;
 	/** A list has been shown: this run's, or the one saved by the last. */
 	readonly loaded: boolean;
@@ -53,6 +69,10 @@ type AppState = Saved & {
 const HOME_KEY = "home";
 const SEEN_KEY = "seen";
 const PULLS_READ_EVERY_MS = 60_000;
+/** Each read of a computer's list is work for it. */
+const COMPUTER_READ_EVERY_MS = 15_000;
+/** An answer slower than this is a person being asked there. */
+const ASKING_AFTER_MS = 2_500;
 const REFRESH_MS = { working: 4_000, idle: 15_000 } as const;
 
 const EMPTY: Saved = { account: null, projects: [], chats: [], pulls: {} };
@@ -78,12 +98,15 @@ export const useApp = create<AppState>(() => ({
 	seen: firstSeen(),
 	openPulls: {},
 	pullsLoaded: false,
+	computers: [],
 }));
 
 const { setState: set, getState: get } = useApp;
 
 function signedOut() {
 	stopRefreshing();
+	denied.clear();
+	computersReadAt = 0;
 	clearStored();
 	set({
 		...EMPTY,
@@ -92,6 +115,7 @@ function signedOut() {
 		error: null,
 		openPulls: {},
 		pullsLoaded: false,
+		computers: [],
 		seen: firstSeen(),
 	});
 }
@@ -151,6 +175,137 @@ function save() {
 	writeStored(HOME_KEY, { account, projects, chats, pulls } satisfies Saved);
 }
 
+const onComputer = (chat: Chat) => chat.deviceId !== undefined;
+
+let computersReadAt = 0;
+let readingComputers: Promise<void> | null = null;
+/** Said no: not asked again by itself, or its screen would fill with questions. */
+const denied = new Set<string>();
+
+function noteComputer(
+	{ id, name }: Computer,
+	state?: ComputerNote["state"],
+	detail?: string,
+) {
+	set(({ computers }) => {
+		const others = computers.filter((note) => note.id !== id);
+		return {
+			computers: state
+				? [...others, { id, name, state, ...(detail ? { detail } : {}) }]
+				: others,
+		};
+	});
+}
+
+/** Puts what a computer lists in place of what it listed before. */
+function takeComputer(device: Computer, home: ComputerHome) {
+	set(({ projects, chats }) => {
+		const inAccount = new Set(
+			chats.filter((chat) => !onComputer(chat)).map(({ id }) => id),
+		);
+		return {
+			projects: [
+				...projects.filter(({ computer }) => computer?.device.id !== device.id),
+				...home.projects,
+			],
+			chats: listedChats([
+				...chats.filter(({ deviceId }) => deviceId !== device.id),
+				// One that moved to the cloud is the account's now.
+				...home.chats.filter(({ id }) => !inAccount.has(id)),
+			]),
+		};
+	});
+}
+
+/** A computer that cannot be read lists no threads; its projects stay known. */
+function hideComputer(device: Computer) {
+	const projects = get()
+		.projects.filter(({ computer }) => computer?.device.id === device.id)
+		.map((project) => ({
+			...project,
+			computer: { ...project.computer, device: { ...device, online: false } },
+		}));
+	takeComputer(device, { projects, chats: [] });
+}
+
+async function readOneComputer(device: Computer) {
+	if (!device.online || device.remoteReads === false) {
+		hideComputer(device);
+		return device.online
+			? noteComputer(
+					device,
+					"failed",
+					"Reading from other devices is off there",
+				)
+			: noteComputer(device, "off");
+	}
+	if (denied.has(device.id)) return;
+	const asking = setTimeout(() => {
+		if (get().signedIn && !get().chats.some((c) => c.deviceId === device.id))
+			noteComputer(device, "asking");
+	}, ASKING_AFTER_MS);
+	try {
+		const home = await readComputer(device);
+		if (!get().signedIn) return;
+		takeComputer(device, home);
+		noteComputer(device);
+	} catch (error) {
+		if (!get().signedIn) return;
+		const code = error instanceof ComputerRefused ? error.code : null;
+		if (code === "denied") {
+			denied.add(device.id);
+			hideComputer(device);
+			noteComputer(device, "denied");
+		} else if (code === "computer-off" || code === "device-disconnected") {
+			hideComputer(device);
+			noteComputer(device, "off");
+		} else if (!get().chats.some((chat) => chat.deviceId === device.id))
+			noteComputer(device, "failed", errorMessage(error));
+	} finally {
+		clearTimeout(asking);
+	}
+}
+
+/**
+ * The threads kept on the person's computers, asked of each that is on. Never
+ * waited for: the first time, a person has to allow this phone there.
+ */
+export function readComputers(now = false): Promise<void> {
+	if (!now && Date.now() - computersReadAt < COMPUTER_READ_EVERY_MS)
+		return readingComputers ?? Promise.resolve();
+	readingComputers ??= (async () => {
+		computersReadAt = Date.now();
+		const view = await call<{
+			enabled: boolean;
+			localOnly?: boolean;
+			devices: readonly Computer[];
+		}>("computers", {});
+		if (!get().signedIn) return;
+		const devices = view.enabled && view.localOnly ? view.devices : [];
+		const known = new Set(devices.map(({ id }) => id));
+		const listed = (id: string | undefined) => !id || known.has(id);
+		set(({ projects, chats, computers }) => ({
+			projects: projects.filter(({ computer }) => listed(computer?.device.id)),
+			chats: chats.filter(({ deviceId }) => listed(deviceId)),
+			computers: computers.filter(({ id }) => known.has(id)),
+		}));
+		await Promise.all(devices.map(readOneComputer));
+		if (get().signedIn) save();
+	})()
+		// The next read asks again; what is shown stays.
+		.catch(() => undefined)
+		.finally(() => {
+			readingComputers = null;
+		});
+	return readingComputers;
+}
+
+/** The person wants the computer asked once more. */
+export function askComputerAgain(id: string) {
+	denied.delete(id);
+	return readComputers(true);
+}
+
 let refreshing: Promise<void> | null = null;
 
 /** Reads the projects, their chats and the account. Joins a read in progress. */
@@ -187,10 +342,16 @@ async function readHome() {
 		);
 		if (!get().signedIn) return;
 		const user = (await account)?.user;
-		const chats = listedChats(lists.flat());
+		const inAccount = lists.flat();
+		const ids = new Set(inAccount.map(({ id }) => id));
+		const now = get();
+		const chats = listedChats([
+			...inAccount,
+			...now.chats.filter((chat) => onComputer(chat) && !ids.has(chat.id)),
+		]);
 		const failed = failures.length > 0;
 		set({
-			projects,
+			projects: [...projects, ...now.projects.filter((p) => p.computer)],
 			chats,
 			// An empty list that could not be read is a failure, not "no threads".
 			loaded: get().loaded || !failed || chats.length > 0,
@@ -199,10 +360,22 @@ async function readHome() {
 		});
 		save();
 		void readPulls(projects).then(save);
+		void readComputers();
 	} catch (error) {
 		if (error instanceof ApiError && error.kind === "signed-out") return;
 		set({ error: errorMessage(error) });
 	}
+}
+
+/** A project made here: in the list at once, and in what the server says next. */
+export async function projectAdded(project: Project) {
+	// A read that began before it was made would take it off the list again.
+	await refreshing;
+	set(({ projects }) => ({
+		projects: [...projects.filter(({ id }) => id !== project.id), project],
+	}));
+	save();
+	void refresh();
 }
 
 let loop: ReturnType<typeof setTimeout> | null = null;
@@ -249,6 +422,13 @@ export async function archive(chat: Chat) {
 		set({ chats: before });
 		throw error;
 	}
+}
+
+/** Back in the sidebar; its project comes back with it when that was archived too. */
+export async function restore(item: ArchivedItem) {
+	const { kind, id, projectId } = item;
+	await call("restoreArchived", { kind, id, projectId });
+	await refresh();
 }
 
 /** Throws only when no project's list could be read; otherwise shows the rest. */

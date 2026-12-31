@@ -5,9 +5,10 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "./model-connections.css";
 import { MenuSelect } from "#/components/ui/menu-select";
+import { customEndpointProblem } from "#/domain/custom-model-endpoint";
 import {
 	availableConnectionModels,
 	modelRouteId,
@@ -56,11 +57,16 @@ export function modelConnectionRemove(
 	};
 }
 
-/** `startAdding` opens the add form at once (first run's "Add a key"). */
+/**
+ * `startAdding` opens the add form at once (first run's "Add a key");
+ * `replaceKeyId` opens that key's Replace form (a chat whose key was refused).
+ */
 export function ModelConnections({
 	startAdding = false,
+	replaceKeyId,
 }: {
 	startAdding?: boolean;
+	replaceKeyId?: string;
 } = {}) {
 	const queryClient = useQueryClient();
 	const getConnections = useServerFn(getModelConnections);
@@ -117,6 +123,34 @@ export function ModelConnections({
 	const keys = connections.data?.filter((row) => !row.subscription);
 	const [adding, setAdding] = useState(startAdding);
 	const formOpen = adding || Boolean(replacing);
+	function startReplacing(connection: PublicModelConnection) {
+		setAdding(false);
+		setReplacing(connection.id);
+		setChoice(connectionKeyChoice(connection));
+		setLabel(connection.label);
+		setBaseUrl(connection.baseUrl);
+		setApiKey("");
+	}
+	const asked = keys?.find((row) => row.id === replaceKeyId);
+	const openedFor = useRef<string | null>(null);
+	const keyField = useRef<HTMLInputElement>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once, when the asked key is known; closing the form keeps it closed.
+	useEffect(() => {
+		if (!asked || openedFor.current === asked.id) return;
+		openedFor.current = asked.id;
+		startReplacing(asked);
+	}, [asked?.id]);
+	// The form is below the keys: a phone shows it only once scrolled to.
+	useEffect(() => {
+		if (!replacing || replacing !== openedFor.current) return;
+		keyField.current?.scrollIntoView({ block: "center" });
+		keyField.current?.focus({ preventScroll: true });
+	}, [replacing]);
+	// Said while typing, once there is a whole address to judge.
+	const addressProblem =
+		choice === CUSTOM_CHOICE && /^https?:\/\/[^/]{4,}/i.test(baseUrl.trim())
+			? customEndpointProblem(baseUrl)
+			: null;
 	function closeForm() {
 		setAdding(false);
 		setReplacing(undefined);
@@ -191,14 +225,7 @@ export function ModelConnections({
 											type="button"
 											className="settings-secondary"
 											disabled={busy}
-											onClick={() => {
-												setAdding(false);
-												setReplacing(connection.id);
-												setChoice(connectionChoice);
-												setLabel(connection.label);
-												setBaseUrl(connection.baseUrl);
-												setApiKey("");
-											}}
+											onClick={() => startReplacing(connection)}
 										>
 											Replace key
 										</button>
@@ -229,14 +256,14 @@ export function ModelConnections({
 										/>
 										{model?.toolStreamingVerified ? (
 											<span className="settings-badge" data-tone="ok">
-												Tools verified
+												Works
 											</span>
 										) : (
 											<button
 												type="button"
 												className="settings-secondary"
 												disabled={busy || !model}
-												title="Sends one small billable request to your provider"
+												title="Sends one small request that your provider bills"
 												onClick={() =>
 													model &&
 													verify.mutate({
@@ -247,8 +274,8 @@ export function ModelConnections({
 											>
 												{verify.isPending &&
 												verify.variables?.connectionId === connection.id
-													? "Checking…"
-													: "Check tool support"}
+													? "Testing…"
+													: "Test"}
 											</button>
 										)}
 									</div>
@@ -308,12 +335,19 @@ export function ModelConnections({
 								value={baseUrl}
 								placeholder="https://gateway.example.com/v1"
 								onChange={(event) => setBaseUrl(event.target.value)}
+								aria-invalid={Boolean(addressProblem)}
 							/>
+							{addressProblem ? (
+								<span role="alert" className="settings-field-hint">
+									{addressProblem}
+								</span>
+							) : null}
 						</label>
 					) : null}
 					<label className="settings-field settings-field-wide">
 						<span>API key</span>
 						<input
+							ref={keyField}
 							type="password"
 							required
 							minLength={8}
@@ -335,7 +369,7 @@ export function ModelConnections({
 						<button
 							type="submit"
 							className="settings-primary"
-							disabled={busy || !apiKey}
+							disabled={busy || !apiKey || Boolean(addressProblem)}
 						>
 							{save.isPending
 								? "Finding models…"

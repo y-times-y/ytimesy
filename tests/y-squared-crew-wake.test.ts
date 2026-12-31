@@ -7,19 +7,11 @@ const seen = vi.hoisted(() => ({
 	admitted: 0,
 	jobs: [] as unknown[],
 }));
-vi.mock("cloudflare:workers", () => ({
-	DurableObject: class {
-		constructor(
-			public ctx: unknown,
-			public env: unknown,
-		) {}
-	},
-}));
 vi.mock("../src/server/adapters/database-scope", () => ({
 	withDatabaseScope: async (_url: string, run: () => Promise<unknown>) => run(),
 }));
-vi.mock("../src/server/edge/y-squared-crew-store", () => ({
-	SqliteYSquaredCrew: class {},
+vi.mock("../src/server/adapters/local-devices", () => ({
+	chatPlacement: async () => ({ place: "cloud" }),
 }));
 vi.mock("../src/server/adapters/agent-sessions", () => ({
 	agentSessionMetadataForOwner: async () => ({
@@ -64,7 +56,7 @@ vi.mock("../src/server/edge/background-jobs", () => ({
 	},
 }));
 
-import { YSquaredCrew } from "../src/server/edge/y-squared-crew";
+import { runCrewDue } from "../src/server/edge/y-squared-crew-service";
 
 afterEach(() => {
 	seen.admitted = 0;
@@ -73,11 +65,11 @@ afterEach(() => {
 });
 
 it("admits the turn a crew wake queues in the same alarm", async () => {
-	const crew = new YSquaredCrew(
-		{ storage: { sql: {}, setAlarm: vi.fn() } } as never,
+	await runCrewDue(
 		{ HYPERDRIVE: { connectionString: "fixture" } } as never,
+		"00000000-0000-4000-8000-000000000003",
+		0,
 	);
-	await crew.alarm();
 	expect(seen.admitted).toBe(1);
 	// Admitted in place: no job runner object and alarm in between.
 	expect(seen.jobs).toEqual([]);

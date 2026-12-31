@@ -41,7 +41,10 @@ def in_view(text):
     """Text drawn between the header and the composer, not merely in the list."""
     def shown():
         items = screen()
-        composer = next((i["y"] for i in items if i["text"] == "Attach an image"), 0) - 120
+        # A thread on a computer has no attach button: its message field stands for it.
+        edge = [i["y"] - 120 for i in items if i["text"] == "Attach an image"]
+        edge += [i["y"] - 60 for i in items if i["text"] in ("Ask anything", "Add a follow-up")]
+        composer = edge[0] if edge else 0
         return any(text in i["text"] and 250 < i["y"] < composer for i in items)
     return until(shown, f"{text!r} in view")
 
@@ -75,6 +78,15 @@ def see(text, seconds=9):
 
 def gone(text):
     return until(lambda: not any(text in t for t in texts()), f"{text!r} gone")
+
+
+def sheet(title):
+    """A sheet is open and stands where it should: its title clear of the clock."""
+    see(title)
+    height = int(adb("shell", "wm", "size").decode().split("x")[-1])
+    def clear():
+        return any(i["text"] == title and i["y"] > height * 0.15 for i in screen())
+    until(clear, f"the sheet {title!r} in its place")
 
 
 def tap(text, last=False):
@@ -242,9 +254,15 @@ def failed_send():
 def model():
     tap("Fix flaky checkout test")
     tap("Model: GPT-6.1 Sol")
-    see("Reasoning")
-    tap("High")
+    see("Medium")  # The plan calls it "medium".
+    tap("Reasoning: High")
+    see("272K context")
     shot("models")
+    tap("OpenRouter")
+    see("Grok 4.7")
+    gone("Grok 4.7 ·")
+    tap("Claude, Your plan")
+    shot("models-claude")
     tap("Claude Opus 5.5")
     back()
     see("Claude Opus 5.5")
@@ -293,13 +311,22 @@ def new_thread():
 
 
 def sidebar():
-    """It opens by a swipe, closes by Back, finds threads, and holds Super agent."""
-    adb("shell", "input", "swipe", "180", "1200", "900", "1200", "200")
+    """It opens by a swipe from anywhere, closes by Back, finds threads, and holds Super agent."""
+    adb("shell", "input", "swipe", "540", "1000", "1000", "1000", "200")
     see("Needs you")
     time.sleep(0.5)
     shot("sidebar")
     back()
     see("What should we build?")
+    gone("Needs you")
+    # A small move is not a swipe; the way back is as short as the way in.
+    adb("shell", "input", "swipe", "540", "1000", "640", "1000", "600")
+    time.sleep(0.7)
+    assert not any("Needs you" in t for t in texts()), "a small move opened the sidebar"
+    adb("shell", "input", "swipe", "400", "1000", "860", "1000", "200")
+    see("Needs you")
+    time.sleep(0.5)
+    adb("shell", "input", "swipe", "860", "1000", "400", "1000", "200")
     gone("Needs you")
     open_sidebar()
     tap("Search")
@@ -313,6 +340,17 @@ def sidebar():
     tap("Super agent")
     see("Thread actions")
     shot("super-agent")
+    open_sidebar()
+    open_chat("Fix flaky checkout test")
+    # Wide code scrolls sideways under the finger, both ways: the sidebar stays shut.
+    code = until(lambda: next((i for i in screen() if "expect(cart.lines" in i["text"]), None), "the code")
+    y = str(int(code["y"]))
+    adb("shell", "input", "swipe", "800", y, "300", y, "300")
+    time.sleep(0.5)
+    shot("code-scrolled")
+    adb("shell", "input", "swipe", "300", y, "700", y, "300")
+    time.sleep(0.7)
+    assert not any("Needs you" in t for t in texts()), "scrolling code opened the sidebar"
 
 
 def merge():
@@ -327,6 +365,60 @@ def merge():
     tap("MERGE")
     until(lambda: server()["merged"] == [128], "merged")
     see("Merged")
+
+
+def preview():
+    """The app an agent built, seen on the phone: asked for, opened, shared."""
+    open_chat("Fix flaky checkout test")
+    tap("Thread actions")
+    tap("Preview")
+    see("Only reachable inside the machine")
+    shot("preview-none")
+    tap("Ask the agent to run it")
+    until(lambda: server()["app"]["running"], "the agent was asked")
+    see("You said")
+    tap("Thread actions")
+    tap("Preview")
+    see("Port 3000")
+    shot("preview")
+    tap("Share port 3000")
+    tap("Share a public link")
+    see("Anyone with the link can open the app.")
+    tap("SHARE", last=True)
+    until(lambda: server()["app"]["shareUrl"], "shared")
+    see("share.example.test")  # The system's share sheet.
+    back()
+    see("Anyone with the link")
+    tap("Open")
+    until(lambda: server()["app"]["opened"] > 0, "app opened", 40)
+
+
+def terminal():
+    """A shell on the thread's machine: typing, deleting, Ctrl and Enter."""
+    ran = lambda: (server().get("terminal") or {}).get("ran", [])
+    open_chat("Fix flaky checkout test")
+    tap("Thread actions")
+    tap("Terminal")
+    until(lambda: server().get("terminal"), "terminal connected", 30)
+    time.sleep(1.5)
+    write("echo hellp")
+    adb("shell", "input", "keyevent", "67")
+    write("o")
+    adb("shell", "input", "keyevent", "66")
+    until(lambda: ran() == ["echo hello"], "the line was run")
+    time.sleep(1.5)
+    shot("terminal")
+    assert b"mInputShown=true" in adb("shell", "dumpsys", "input_method"), "Enter closed the keyboard"
+    tap("Ctrl")
+    write("c")
+    until(lambda: ran() == ["echo hello", "^C"], "Ctrl and C")
+    tap("Control C")
+    until(lambda: ran()[-2:] == ["^C", "^C"], "the ^C key")
+    write("echo x")
+    adb("shell", "input", "keyevent", "67")
+    write("y")
+    adb("shell", "input", "keyevent", "66")
+    until(lambda: ran()[-1] == "echo y", "the next line was run")
 
 
 def older():
@@ -351,6 +443,248 @@ def archive():
     see("What should we build?")
     open_sidebar()
     gone("Upgrade dependencies")
+    # And back again.
+    tap("Settings")
+    tap("Archived")
+    see("api · 29 days left")
+    shot("archived")
+    tap("Restore")
+    until(lambda: chat("Upgrade dependencies") is not None, "restored")
+    see("Nothing archived")
+    back()
+    see("Upgrade dependencies")
+
+
+def queued():
+    """A message behind a running turn, taken back to be changed."""
+    tap("Add dark mode toggle")
+    compose("and in blue")
+    tap("Queue message")
+    see("Queued")
+    see("Send now")
+    shot("queued")
+    tap("Queued message actions")
+    tap("Edit")
+    gone("Queued")
+    see("and in blue")
+    tap("Queue message")
+    until(lambda: chat("Add dark mode toggle")["waiting"] == 1, "it waits")
+    tap("Send now")
+    shot("sending-now")
+    until(lambda: chat("Add dark mode toggle")["waiting"] == 0, "the agent took it")
+    # The working line counts seconds: the screen is read once it has gone.
+    server("finish")
+    gone("Sending now")
+    in_view("and in blue")
+
+
+def computer():
+    """Threads on the person's computer: allowed there, read, answered, begun."""
+    server("reset?computer=ask")
+    launch("What should we build?")
+    open_sidebar()
+    see("Allow this phone on your computer", 20)
+    shot("computer-asks")
+    server("computer?allow=yes")
+    see("Speed up the shop page", 20)
+    gone("Allow this phone on your computer")
+    see("Tidy my notes")
+    shot("computer-listed")
+    tap("Speed up the shop page")
+    in_view("It loads every product image at once")
+    assert not any("Attach an image" in t for t in texts()), "a computer takes text only"
+    shot("computer-thread")
+    see("shop · MacBook")
+    # Its terminal is on the computer: the menu says so, and opens nothing.
+    tap("Thread actions")
+    see("Open these in ytimesy on MacBook")
+    tap("Terminal")
+    see("Open these in ytimesy on MacBook")
+    shot("computer-menu")
+    back()
+    gone("Open these in ytimesy on MacBook")
+    adb("shell", "input", "tap", *composer_at())
+    time.sleep(0.8)
+    write("and the cart")
+    tap("Send")
+    see("and the cart", 4)
+    in_view("I ran the checks and they pass.")
+    shot("computer-replied")
+    tap("New thread")
+    see("What should we build?")
+    adb("shell", "input", "tap", *composer_at())
+    time.sleep(0.8)
+    write("make a banner")
+    tap("Send")
+    in_view("You said")
+    until(lambda: chat("make a banner"), "the thread is on the computer")
+
+
+def composer_at():
+    """Where to tap to type, on a thread with no attach button."""
+    def field():
+        return next((i for i in screen() if i["text"] in ("Ask anything", "Add a follow-up")), None)
+    item = until(field, "find the composer")
+    return str(int(item["x"])), str(int(item["y"]))
+
+
+def computer_off():
+    """It says so, its open thread stays, and it comes back by itself."""
+    server("reset?computer=on")
+    launch("What should we build?")
+    open_sidebar()
+    see("Speed up the shop page", 20)
+    tap("Tidy my notes")
+    see("Sorted by month.")
+    server("computer?mode=off")
+    see("Reconnecting", 25)
+    see("Sorted by month.")
+    tap("Open sidebar")
+    see("Off, or ytimesy is not open there", 30)
+    gone("Speed up the shop page")
+    shot("computer-off")
+    server("computer?mode=on")
+    see("Speed up the shop page", 45)
+
+
+def computer_denied():
+    server("reset?computer=ask")
+    launch("What should we build?")
+    open_sidebar()
+    see("Allow this phone on your computer", 20)
+    server("computer?allow=no")
+    see("Not allowed. Tap to ask again", 20)
+    server("computer?allow=ask")
+    tap("MacBook")
+    see("Allow this phone on your computer", 20)
+    server("computer?allow=yes")
+    see("Speed up the shop page", 20)
+
+
+def setup():
+    """A brand-new account, with no computer: GitHub, a new repository, a plan, and a first message."""
+    server("reset?account=new")
+    launch("No projects yet")
+    shot("setup-empty")
+    tap("New project")
+    see("You choose which ones.")
+    tap("Connect GitHub", last=True)
+    see("Or open a repository", 40)
+    assert server()["githubConnected"], "GitHub's answer did not reach the server"
+    shot("setup-repositories")
+    tap("Project name")
+    write("My first app")
+    see("Makes My-first-app, private")
+    shot("setup-create")
+    tap("Create")
+    until(lambda: server()["projects"] == ["test-person/My-first-app"], "repository made")
+    see("Project: My-first-app")
+    tap("Connect an AI plan to send")  # The keyboard is up.
+    sheet("AI plans")
+    shot("setup-plans")
+    tap("Connect ChatGPT")
+    see("WXYZ-1234")
+    shot("setup-code")
+    tap("Copy code and open ChatGPT")
+    until(lambda: server()["plans"] == ["codex"] or any("Code accepted" in t for t in texts()), "ChatGPT's page", 40)
+    back()
+    see("Connected", 20)
+    shot("setup-connected")
+    back()
+    gone("AI plans")
+    see("Model: GPT-6.1 Sol")
+    gone("Connect an AI plan to send")
+    compose("Build the first page")
+    tap("Send")
+    see("You said")
+    shot("setup-first-reply")
+
+
+def add_project():
+    """Another repository from a chat, and what is refused is said."""
+    tap("Project: web")
+    tap("New project")
+    see("Add acme/docs")
+    gone("Add acme/api")  # Already a project.
+    shot("add-project")
+    tap("Add test-person/notes")
+    see("Project: notes")
+    assert "test-person/notes" in server()["projects"], server()["projects"]
+    tap("Model:")
+    sheet("Model")
+    for _ in range(3):  # The first pulls the sheet up, the next scroll its list.
+        adb("shell", "input", "swipe", "540", "1900", "540", "700", "200")
+        time.sleep(0.6)
+    tap("Connect a plan")
+    see("AI plans")
+    until(lambda: sum("Connected" in t for t in texts()) == 2, "two plans connected")
+    tap("Connect Grok")
+    see("WXYZ-1234")
+    shot("plans")
+
+
+def files():
+    """A thread's files, from a folder and by name, on a machine that was asleep."""
+    server("reset?machine=asleep")
+    launch("What should we build?")
+    open_sidebar()
+    open_chat("Fix flaky checkout test")
+    tap("Thread actions")
+    tap("Files")
+    tap("src")
+    see("server/routes")
+    shot("files")
+    tap("src/cart.ts")
+    see("export const total", 15)  # The machine starts first.
+    shot("file")
+    tap("File actions")
+    tap("Mention in the thread")
+    see("`src/cart.ts`")
+    tap("Thread actions")
+    tap("Files")
+    tap("Find a file")
+    write("orders")
+    tap("src/server/routes/orders.ts")
+    see("listOrders")
+
+
+def refused_message():
+    """A message the server refuses inside its answer: said, kept, and nothing lost."""
+    server("reset")
+    launch("What should we build?")
+    open_sidebar()
+    open_chat("Fix flaky checkout test")
+    compose("please refuse this")
+    tap("Send")
+    see("A turn is already running.")
+    see("please refuse this")
+    see("Added an assertion on the total")
+
+
+def asleep_changes():
+    """What changed, on a machine that was asleep: it is started, never waited for in silence."""
+    server("reset?machine=asleep")
+    launch("What should we build?")
+    open_sidebar()
+    open_chat("Fix flaky checkout test")
+    tap("Thread actions")
+    tap("Changes")
+    see("checkout.test.ts", 15)
+
+
+def approve_creation():
+    """GitHub has yet to let ytimesy create repositories: asked once, then the project is made."""
+    server("reset?creation=ask")
+    launch("What should we build?")
+    tap("Project: web")
+    tap("New project")
+    tap("Project name")
+    write("Side idea")
+    tap("Create")
+    see("Permission approved", 40)
+    back()
+    until(lambda: "test-person/Side-idea" in server()["projects"], "project made on coming back", 20)
+    see("Project: Side-idea")
 
 
 def settings():
@@ -395,7 +729,7 @@ def delete_account():
     assert server()["deletions"] == 2, server()["deletions"]
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, sidebar, merge, older, archive, notifications, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, notifications, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]
@@ -403,7 +737,7 @@ if PACKAGE:
     JOURNEYS.insert(0, sign_in)
 only = [name for name in os.environ.get("ONLY", "").split(",") if name]
 # These begin on the first screen; the others on the sidebar's list.
-FROM_CHAT = (new_thread, sidebar)
+FROM_CHAT = (new_thread, sidebar, add_project)
 # These end signed out; an installed build then signs in through the browser again.
 SIGNS_OUT = (settings, delete_account)
 signed_out = False
@@ -418,7 +752,7 @@ for journey in JOURNEYS:
         if signed_out and PACKAGE:
             sign_in()
         signed_out = journey in SIGNS_OUT
-        if journey is not sign_in:
+        if journey not in (sign_in, setup):  # It starts from an account of its own.
             home()
         journey()
         print(f"PASS {journey.__name__} ({time.time() - started:.0f}s)", flush=True)

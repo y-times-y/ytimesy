@@ -9,7 +9,7 @@
 
 # ytimesy
 
-### Harness de agentes de IA de código aberto. Sua própria equipe de agentes de programação.
+### O app de agentes de programação que cria os próprios recursos.
 
 <a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="Baixar o app para macOS" width="180"></a>
 
@@ -19,9 +19,9 @@
 
 [**Site**](https://ytimesy.com) · [**Baixar para Mac**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Arquitetura**](docs/architecture.md) · [**Como contribuir**](CONTRIBUTING.md)
 
-**Cada projeto ganha um Super agent.** Ele divide o trabalho entre agentes de programação, acompanha cada um e pergunta a você quando algo precisa de uma decisão.
+**Nosso próprio harness, no plano do Claude, ChatGPT ou Grok que você já tem.** Rode uma equipe de agentes no seu Mac ou nas nossas máquinas na nuvem e controle os dois de qualquer navegador.
 
-Rode os agentes na sua própria máquina ou na nuvem e controle os dois remotamente, de qualquer navegador. Use o seu plano do Claude, ChatGPT ou Grok, ou uma chave de API. Não gostou de algo no app? É só pedir para mudar.
+Falta algum recurso? Peça, e o app cria. Cada projeto também ganha um **Super agent**, que divide o trabalho, acompanha cada parte e pergunta a você quando algo precisa de uma decisão.
 
 <img src="docs/images/hero.svg" alt="O app do ytimesy com o Super agent e suas threads. Um pedido é digitado e o app inteiro muda para aquele visual: planetas gigantes, uma página de mangá, uma tarde de verão, uma vila em 16 bits, e de volta ao clássico" width="900">
 
@@ -46,14 +46,6 @@ O que o app desktop acrescenta ao ytimesy:
 
 ## Por que o ytimesy
 
-### Falta alguma coisa? Peça, e o app cria.
-
-No app desktop, abra Configurações, Mods e diga o que você quer. Não há fork para manter atualizado nem nada para compilar.
-
-- **Mods mudam o app:** um visual novo, um painel, um botão ou uma página inteira. Eles rodam isolados, só acessam o que declaram e acompanham a sua conta na web.
-- **Plugins dão novas capacidades:** ler arquivos, executar comandos, usar as suas próprias ferramentas. Eles ficam no seu computador, e nenhum roda até você permitir.
-- **Nada é definitivo.** Desfaça qualquer mudança. Um mod que falha volta para a última versão que funcionava.
-
 ### Nosso próprio harness. A sua assinatura.
 
 O ytimesy é o agente, não uma janela para o agente de outra empresa. Ele roda com o plano do ChatGPT ou do Grok que você já paga, ou com as suas próprias chaves de API. Um plano do Claude roda pelo Claude Code, com as ferramentas do ytimesy adicionadas.
@@ -61,6 +53,20 @@ O ytimesy é o agente, não uma janela para o agente de outra empresa. Ele roda 
 <div align="center">
 <img src="docs/images/harness.svg" alt="Planos do ChatGPT, do Claude e do Grok e chaves de API alimentam o harness do ytimesy, que divide o trabalho, testa em um navegador, corrige verificações que falham e lembra como você trabalha" width="900">
 </div>
+
+**Uma ferramenta para arquivos: bash.** A maioria dos agentes de programação também dá ao modelo read, write e edit. Nós as removemos. No nosso teste, quatro modelos fizeram o mesmo trabalho só com bash e leram de 20 a 38% menos tokens de entrada. As 240 execuções passaram, com e sem as ferramentas de arquivo. [Veja o teste](https://ytimesy.com/blog/bash-only).
+
+<div align="center">
+<img src="docs/images/bash.svg" alt="Tokens de entrada por execução com read, write e edit e só com bash: GPT-6 Astra 24.091 e 14.899, GPT-6.3 Astra 18.360 e 12.368, Opus 5.5 25.674 e 20.398, Opus 5.6 21.064 e 16.945" width="900">
+</div>
+
+### Falta alguma coisa? Peça, e o app cria.
+
+No app desktop, abra Configurações, Mods e diga o que você quer. Não há fork para manter atualizado nem nada para compilar.
+
+- **Mods mudam o app:** um visual novo, um painel, um botão ou uma página inteira. Eles rodam isolados, só acessam o que declaram e acompanham a sua conta na web.
+- **Plugins dão novas capacidades:** ler arquivos, executar comandos, usar as suas próprias ferramentas. Eles ficam no seu computador, e nenhum roda até você permitir.
+- **Nada é definitivo.** Desfaça qualquer mudança. Um mod que falha volta para a última versão que funcionava.
 
 ### Cada projeto ganha um Super agent
 
@@ -91,10 +97,10 @@ Um único toggle move uma thread do seu Mac para a própria máquina dela na nuv
 O [T3 Code](https://github.com/pingdotgg/t3code) e o [Orca](https://github.com/stablyai/orca) são superfícies de controle para outros agentes: eles executam as CLIs de agentes que você já instalou e nas quais já fez login, como o Claude Code e o Codex, e dão a elas uma interface única. O ytimesy é o agente.
 
 - **Harness próprio.** O loop, as ferramentas, a memória e as verificações que transformam um modelo em um engenheiro de software são do próprio ytimesy. Eles rodam com a sua assinatura do ChatGPT ou do Grok, ou com as suas próprias chaves de API. Uma assinatura do Claude roda pelo Claude Code ou pelo Claude Agent SDK, com as ferramentas do ytimesy adicionadas.
-- **Super agent.** Um agente por projeto acompanha todas as threads, diz o que cada uma precisa e permite responder a todas a partir de um único chat.
-- **Seu computador ou a nuvem.** Uma thread roda no seu Mac ou em uma máquina na nuvem fornecida pelo ytimesy, e passa de um para o outro com um único toggle. As threads na nuvem continuam trabalhando com o seu computador desligado.
+- **Recursos novos é só pedir.** Diga no app o que você quer, e ele adiciona o painel, a página, o comando ou a ferramenta. No T3 Code, um agente pode mudar o visual do app, e mudanças maiores exigem rodar o seu próprio fork. O Orca tem plugins que você instala ou escreve.
+- **Máquinas na nuvem incluídas.** Um toggle leva uma thread do seu Mac para uma máquina fornecida pelo ytimesy, e ela continua trabalhando com o seu computador desligado. O T3 Code e o Orca também rodam agentes fora do seu notebook, em máquinas ou contas de nuvem que você configura.
 
-Se você quer uma interface única sobre agentes que já usa, os dois são boas escolhas. O ytimesy é para quando você quer o agente, a supervisão dele e as máquinas dele em um só produto. Comparação feita a partir do README de cada projeto em 10 de dezembro de 2026.
+Se você quer uma interface única sobre agentes que já usa, os dois são boas escolhas, e ambos têm apps para Windows, Linux e celular, que o ytimesy ainda não tem. Comparação feita a partir do README e da documentação de cada projeto em 27 de dezembro de 2026.
 
 ## Como funciona
 

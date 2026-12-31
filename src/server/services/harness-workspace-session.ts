@@ -19,17 +19,20 @@ import {
 	agentSessionForOwner,
 	agentSessionMetadataForOwner,
 	claimChatForSend,
+	descendantAgentSessionMetadata,
 	releaseChatClaim,
 	releasingChatClaimOnFailure,
 	selectAgentSessionHarness,
 } from "#/server/adapters/agent-sessions";
 import { warmCodexSubscriptionCatalog } from "../adapters/codex-subscription";
+import { endHelperWaits } from "../adapters/helper-waits";
 import { prepareAgentTaskStart } from "./agent-session-machine";
 import {
 	readApiWorkspaceSession,
 	sendApiWorkspaceTask,
 	stopApiWorkspaceTask,
 } from "./api-workspace-session";
+import type { StopOptions } from "./cancel-server-turn";
 import {
 	connectSubscriptionSession,
 	readSubscriptionLoginSession,
@@ -336,10 +339,33 @@ function taskScope(
 
 export function stopHarnessWorkspaceTurn(
 	scope: HarnessSessionScope,
+	options: StopOptions = {},
 ): Effect.Effect<void> {
-	return Effect.promise(() =>
-		scope.harnessId === "api"
-			? stopApiWorkspaceTask(scope)
-			: stopSubscriptionTask(scope),
+	return Effect.promise(async () => {
+		await (scope.harnessId === "api"
+			? stopApiWorkspaceTask(scope, options)
+			: stopSubscriptionTask(scope, options));
+		if (scope.sessionId)
+			await endStoppedWaits(scope.userId, scope.sessionId, options);
+	});
+}
+
+/** Stop on a chat ends what its helpers wait for, and on a helper its own; the chat's own waits stay, each with its Cancel. */
+async function endStoppedWaits(
+	userId: string,
+	sessionId: string,
+	options: StopOptions,
+) {
+	const [stopped, below] = await Promise.all([
+		agentSessionMetadataForOwner(userId, sessionId),
+		descendantAgentSessionMetadata(userId, sessionId),
+	]);
+	const own = stopped && !options.interrupting ? [stopped] : [];
+	await endHelperWaits(
+		userId,
+		[...own, ...below]
+			.filter((session) => session.agentRole)
+			.map((session) => session.id),
+		Date.now(),
 	);
 }

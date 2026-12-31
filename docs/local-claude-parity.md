@@ -61,8 +61,14 @@ launch config is `src/server/jobs/local-claude-config.ts`.
    already (`TodoWrite`); `run_code` batches calls to ytimesy's workspace tools,
    which a computer does not use.
    Also not served, though our own agent has them on a computer:
-   `save_project_secret`, `describe_secret`, `read_thread`, `message_thread`
-   and `goal`. A gap, not a decision (listed 2026-12-22).
+   `save_project_secret`, `describe_secret` and `goal`. A gap, not a decision
+   (listed 2026-12-22). `read_thread` and `message_thread` are served since
+   2026-12-26; for a chat this computer keeps, the app answers them from its own
+   store and queue (`store-chats/thread-peers.ts`).
+   Only a computer serves `stop_command`: a command an earlier turn left running
+   lives in that turn's CLI, which a later turn cannot reach. The app says which
+   commands run (`openCommands`), and ends them when it is gone, however it went
+   (`leftover-guard.ts`; on Windows at the next launch).
 
 4. **Version.** A computer's CLI cannot be pinned (see the table).
 5. **Account services** (`PushNotification`, `DesignSync`, `ClaudeDesign`) are

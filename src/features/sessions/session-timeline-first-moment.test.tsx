@@ -2,6 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { childTaskEventQueueText } from "#/domain/child-task-activity";
 import { SessionItemId } from "#/domain/ids";
+import type { SessionItem } from "#/domain/session-item";
+import { QueuedTray } from "./queued-tray";
 import { SessionTimeline } from "./session-timeline";
 
 const sent = {
@@ -88,26 +90,6 @@ it("does not show progress when the turn is idle", () => {
 	expect(html).not.toContain("Working on it…");
 });
 
-it("shows a queued message as stopping until the stopped turn settles", () => {
-	const queued = {
-		kind: "userMessage",
-		id: SessionItemId("u2"),
-		text: "Then run the tests",
-		queued: true,
-	} as const;
-	const render = (stopping: boolean) =>
-		renderToStaticMarkup(
-			<SessionTimeline
-				items={[sent, queued]}
-				turnStatus="idle"
-				stopping={stopping}
-			/>,
-		);
-	expect(render(false)).toContain("Queued in this chat");
-	expect(render(true)).toContain("Stopping…");
-	expect(render(true)).not.toContain("Queued in this chat");
-});
-
 it("names the workspace while the server is still preparing it", () => {
 	const html = renderToStaticMarkup(
 		<SessionTimeline
@@ -119,6 +101,31 @@ it("names the workspace while the server is still preparing it", () => {
 	expect(html).toMatch(/role="status">Preparing your workspace…<\/p>/);
 });
 
+it("says that the chat's machine is waking, also under a command that waits for it", () => {
+	const command = {
+		kind: "dynamicToolCall",
+		id: SessionItemId("c1"),
+		tool: "bash",
+		status: "inProgress",
+		arguments: { command: "git status" },
+	} as unknown as SessionItem;
+	const render = (
+		items: SessionItem[],
+		turnStatus: "running" | "completed" = "running",
+	) =>
+		renderToStaticMarkup(
+			<SessionTimeline
+				items={items}
+				turnStatus={turnStatus}
+				turnPhase="waking"
+			/>,
+		);
+	const said = /role="status">Waking this chat&#x27;s machine…<\/p>/;
+	expect(render([sent])).toMatch(said);
+	expect(render([sent, command])).toMatch(said);
+	expect(render([sent, command], "completed")).not.toMatch(said);
+});
+
 it("never shows a Super agent's wake waiting behind its answer as a queued message", () => {
 	const wake = {
 		kind: "userMessage",
@@ -127,8 +134,64 @@ it("never shows a Super agent's wake waiting behind its answer as a queued messa
 		queued: true,
 	} as const;
 	const html = renderToStaticMarkup(
-		<SessionTimeline items={[sent, wake]} turnStatus="running" />,
+		<>
+			<SessionTimeline items={[sent, wake]} turnStatus="running" />
+			<QueuedTray items={[sent, wake]} />
+		</>,
 	);
 	expect(html).not.toContain("Something changed");
 	expect(html).not.toContain("Queued in this chat");
+});
+
+it("says that the connection dropped in the place of Thinking", () => {
+	const html = (cloud: boolean) =>
+		renderToStaticMarkup(
+			<SessionTimeline
+				items={[
+					sent,
+					{
+						kind: "reasoning",
+						id: SessionItemId("t:step"),
+						summaries: [],
+						step: {
+							doing: "retrying",
+							why: "connection",
+							startedAt: 0,
+							...(cloud ? { cloud: true as const } : {}),
+						},
+					},
+				]}
+				turnStatus="running"
+			/>,
+		);
+	expect(html(false)).toContain(">Connection dropped, retrying<");
+	expect(html(true)).toContain(">Connection to Claude dropped, retrying<");
+	expect(html(false)).not.toContain("Thinking");
+	expect(html(false)).not.toContain("Working on it");
+});
+
+it("keeps a list of edited files folded until it is opened", () => {
+	const change = (path: string) => ({
+		path,
+		change: "modified" as const,
+		additions: 3,
+		deletions: 1,
+	});
+	const html = renderToStaticMarkup(
+		<SessionTimeline
+			items={[
+				sent,
+				{
+					kind: "fileChange",
+					id: SessionItemId("files"),
+					status: "completed",
+					changes: [change("src/a.ts"), change("src/b.ts")],
+				},
+			]}
+			turnStatus="idle"
+		/>,
+	);
+	expect(html).toContain("Edited 2 files");
+	expect(html).toMatch(/<details[^>]*data-kind="fileChange"/);
+	expect(html).not.toMatch(/<details[^>]*data-kind="fileChange"[^>]* open/);
 });

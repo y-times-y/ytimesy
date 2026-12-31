@@ -12,28 +12,8 @@ const fake = vi.hoisted(() => ({
 	open: vi.fn(),
 	commitBranch: vi.fn(async (): Promise<unknown> => undefined),
 }));
-vi.mock("#/server/adapters/agent-sessions", () => ({
-	agentSessionForOwner: fake.owner,
-	agentSessionMetadataForOwner: async (user: string, id: string) => {
-		const chat = (await (
-			fake.owner.getMockImplementation() ?? (async () => null)
-		)(user, id)) as { items?: unknown } | null;
-		return chat && { ...chat, items: null };
-	},
-	sessionHoldsUserMessage: async (
-		user: string,
-		id: string,
-		messageId?: string,
-	) => {
-		const chat = (await (
-			fake.owner.getMockImplementation() ?? (async () => null)
-		)(user, id)) as { items?: unknown } | null;
-		return (Array.isArray(chat?.items) ? chat.items : []).some(
-			(item: { kind?: string; id?: string }) =>
-				item.kind === "userMessage" && (!messageId || item.id === messageId),
-		);
-	},
-	agentSessionPageForOwner: async (user: string, id: string) => {
+vi.mock("#/server/adapters/agent-sessions", () => {
+	const page = async (user: string, id: string) => {
 		const chat = (await (
 			fake.owner.getMockImplementation() ?? (async () => null)
 		)(user, id)) as { items?: unknown } | null;
@@ -45,15 +25,42 @@ vi.mock("#/server/adapters/agent-sessions", () => ({
 				pageFound: true,
 			}
 		);
-	},
-	chatHoldingSend: fake.holding,
-	releasingChatClaimOnFailure: (
-		_user: string,
-		_session: string,
-		_text: string,
-		send: () => Promise<unknown>,
-	) => send(),
-	titleUntitledAgentSession: vi.fn(async () => undefined),
+	};
+	return {
+		agentSessionForOwner: fake.owner,
+		agentSessionMetadataForOwner: async (user: string, id: string) => {
+			const chat = (await (
+				fake.owner.getMockImplementation() ?? (async () => null)
+			)(user, id)) as { items?: unknown } | null;
+			return chat && { ...chat, items: null };
+		},
+		sessionHoldsUserMessage: async (
+			user: string,
+			id: string,
+			messageId?: string,
+		) => {
+			const chat = (await (
+				fake.owner.getMockImplementation() ?? (async () => null)
+			)(user, id)) as { items?: unknown } | null;
+			return (Array.isArray(chat?.items) ? chat.items : []).some(
+				(item: { kind?: string; id?: string }) =>
+					item.kind === "userMessage" && (!messageId || item.id === messageId),
+			);
+		},
+		agentSessionPageForOwner: page,
+		openPageForOwner: page,
+		chatHoldingSend: fake.holding,
+		releasingChatClaimOnFailure: (
+			_user: string,
+			_session: string,
+			_text: string,
+			send: () => Promise<unknown>,
+		) => send(),
+		titleUntitledAgentSession: vi.fn(async () => undefined),
+	};
+});
+vi.mock("#/server/adapters/thread-model", () => ({
+	threadModelSettings: vi.fn(async () => null),
 }));
 vi.mock("#/server/adapters/api-turns", () => ({
 	enqueueApiTurn: fake.enqueue,

@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import {
+	connectionLost,
 	HttpRequestError,
 	isUnreachableRead,
 	requestJson,
@@ -74,4 +75,21 @@ it("retains previously loaded projects when a refresh fails", async () => {
 	} finally {
 		client.clear();
 	}
+});
+
+it("tells a dropped connection from the page's own mistake", () => {
+	for (const said of [
+		"Failed to fetch",
+		"Load failed",
+		"The network connection was lost.",
+		"NetworkError when attempting to fetch resource.",
+		"The Internet connection appears to be offline.",
+	])
+		expect(connectionLost(new TypeError(said)), said).toBe(true);
+	expect(connectionLost(new TypeError("Cannot read properties of null"))).toBe(
+		false,
+	);
+	expect(connectionLost(new HttpRequestError("Failed to fetch", 500))).toBe(
+		false,
+	);
 });

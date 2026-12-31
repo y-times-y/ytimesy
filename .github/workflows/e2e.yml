@@ -46,6 +46,11 @@ on:
       - ".github/workflows/e2e.yml"
       - ".github/workflows/e2e-linux.yml"
   workflow_call:
+    inputs:
+      set:
+        description: "full: every journey. short: core-journeys.txt and release-journeys.txt."
+        type: string
+        default: full
   workflow_dispatch:
   # Nightly: the macOS journeys on main.
   schedule:
@@ -55,7 +60,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: e2e-${{ github.ref }}-${{ github.workflow }}
+  # The nightly run and one by hand have groups of their own: every push used
+  # to cancel them.
+  group: e2e-${{ github.ref }}-${{ github.workflow }}${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.run_id) || '' }}
   # A newer push to main supersedes an older one's run (the newer commit holds
   # everything the older had): nobody waits on 11 jobs of a commit already replaced.
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
@@ -87,8 +94,11 @@ jobs:
       set: linux
       files: ${{ needs.plan.outputs.files }}
       shards: ${{ needs.plan.outputs.shards }}
+      # A push to main leaves runners for the checks a deploy or a pull request
+      # waits for (2026-12-29: they sat in the queue for over 20 minutes).
+      parallel: ${{ github.event_name == 'push' && 4 || 8 }}
 
-  # About 66 minutes of journeys on a Mac (tests/slow-files.json), four shards of
+  # About 66 minutes of journeys on a Mac (tests/slow-files.json), five shards of
   # about 17 plus five of setup; a hosted Mac can take 27 for the same journeys. The job named e2e (the one people and scripts
   # read) passes only when all do.
   journeys:
@@ -99,7 +109,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(inputs.set == 'short' && '[1, 2]' || '[1, 2, 3, 4, 5]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -149,13 +159,37 @@ jobs:
           E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
           VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
           E2E_SET: all
-        run: pnpm e2e:desktop --shard=${{ matrix.shard }}/4
+          SHARDS: ${{ inputs.set == 'short' && '2' || '5' }}
+          SHORT: ${{ inputs.set == 'short' }}
+        run: |
+          files=()
+          if [ "$SHORT" = true ]; then
+            while read -r name; do
+              file="packages/desktop/e2e/journeys/$name.e2e.ts"
+              [ -f "$file" ] || { echo "::error::The short set names a missing journey: $name"; exit 1; }
+              files+=("$file")
+            done < <(grep -hvE '^(#|$)' packages/desktop/e2e/core-journeys.txt packages/desktop/e2e/release-journeys.txt)
+          fi
+          pnpm e2e:desktop ${files[@]+"${files[@]}"} "--shard=${{ matrix.shard }}/$SHARDS"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: e2e-failures-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-artifacts
           if-no-files-found: ignore
+  # The Linux journeys' own result: a hosted Mac that never starts turns `e2e`
+  # red without saying anything about the code. A deploy reads this one
+  # (scripts/release-preflight.ts).
+  linux-journeys:
+    needs: [plan, linux]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every Linux journey passed
+        run: |
+          for result in "${{ needs.plan.result }}" "${{ needs.linux.result }}"; do
+            case "$result" in success | skipped | cancelled) ;; *) exit 1 ;; esac
+          done
   e2e:
     needs: [plan, linux, journeys]
     if: always()

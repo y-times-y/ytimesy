@@ -62,7 +62,7 @@ type Parked = {
 };
 
 export type ClaudePids = {
-	/** Kept for the commands they left running. */
+	/** Kept for the commands they left running, or for their chat's next message. */
 	readonly parked: readonly number[];
 	/** Of turns that run now. */
 	readonly running: readonly number[];
@@ -142,7 +142,10 @@ export function createLocalClaudeBackground(
 	const now = options.now ?? Date.now;
 	const parked = new Set<Parked>();
 	/** The CLIs of turns that run now. */
-	const active = new Map<ChildProcess, { chatId: string; marker: string }>();
+	const active = new Map<
+		ChildProcess,
+		{ chatId: string; marker: string; resting?: true }
+	>();
 	/** Ends the chat has not been told of yet. */
 	const untold = new Map<string, BackgroundCommandExit[]>();
 
@@ -150,8 +153,15 @@ export function createLocalClaudeBackground(
 		const pidsOf = (children: readonly ChildProcess[]) =>
 			children.flatMap(({ pid }) => (pid ? [pid] : []));
 		options.onPids?.({
-			parked: pidsOf([...parked].map(({ child }) => child)),
-			running: pidsOf([...active.keys()]),
+			parked: pidsOf([
+				...[...parked].map(({ child }) => child),
+				...[...active].flatMap(([child, { resting }]) =>
+					resting ? [child] : [],
+				),
+			]),
+			running: pidsOf(
+				[...active].flatMap(([child, { resting }]) => (resting ? [] : [child])),
+			),
 		});
 		if (!options.stateFile) return;
 		const kept: Kept[] = [...parked].flatMap((entry) =>
@@ -265,10 +275,19 @@ export function createLocalClaudeBackground(
 			readonly child: ChildProcess;
 			readonly marker: string;
 		}) {
+			const known = active.has(input.child);
 			active.set(input.child, { chatId: input.chatId, marker: input.marker });
-			input.child.once("close", () => {
-				if (active.delete(input.child)) note();
-			});
+			if (!known)
+				input.child.once("close", () => {
+					if (active.delete(input.child)) note();
+				});
+			note();
+		},
+		/** A tracked CLI waits for its chat's next message (local-claude-kept.ts): it ends with the app too. */
+		rest(child: ChildProcess) {
+			const entry = active.get(child);
+			if (!entry) return;
+			active.set(child, { ...entry, resting: true });
 			note();
 		},
 		/** Keeps a turn's CLI while its commands run; the turn hands every later line of its output on. */

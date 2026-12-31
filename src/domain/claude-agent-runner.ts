@@ -1,5 +1,19 @@
 import { CLAUDE_BOX_TOOLS_ACTIVE } from "./claude-box-tools";
 import { CLAUDE_FEED_SENDER_SOURCE } from "./claude-feed-sender";
+import {
+	CLAUDE_ANSWERS_LINE,
+	CLAUDE_WORDS_SENDER_SOURCE,
+} from "./claude-streamed-words";
+
+/**
+ * Without comments and indentation: it goes to the machine with every run,
+ * and must fit one command with the run's other inputs (one round trip).
+ */
+function slim(source: string) {
+	return source
+		.replace(/^[ \t]*(\/\/.*|\/\*\*.*\*\/)?\n/gm, "")
+		.replace(/^[ \t]+/gm, "");
+}
 
 /**
  * The Node program that runs one Claude Code run through the Claude Agent
@@ -10,6 +24,9 @@ import { CLAUDE_FEED_SENDER_SOURCE } from "./claude-feed-sender";
  * stream-json output, so src/domain/claude-code-stream.ts reads either.
  * Claude Code's stderr goes to stderr, where failures are classified.
  * Exits 0 once a result message was printed, 1 otherwise.
+ *
+ * A message's pieces are not printed as the SDK gives them (one line a token):
+ * its words go out a few times a second (claude-streamed-words.ts).
  *
  * After each tool call, and before the run would end, its hooks ask ytimesy
  * (the MCP server's address, a method no tool list shows) for messages the
@@ -33,10 +50,14 @@ import { CLAUDE_FEED_SENDER_SOURCE } from "./claude-feed-sender";
  * It writes the served tools' names to box-tools-active for the step. If
  * they do not start, every tool stays on the edge, as without them.
  */
-export const CLAUDE_AGENT_RUNNER_SCRIPT = `import { readFileSync, rmSync, writeFileSync } from "node:fs";
+export const CLAUDE_AGENT_RUNNER_SCRIPT =
+	slim(`import { readFileSync, rmSync, writeFileSync } from "node:fs";
 ${CLAUDE_FEED_SENDER_SOURCE}
+${CLAUDE_WORDS_SENDER_SOURCE}
 const [sdkModule, inputs, cwd] = process.argv.slice(2);
 const { query } = await import(sdkModule);
+// How long this program, the SDK, the tools and Claude Code each took to come up (ms since it started).
+const start = { sdk: Math.round(performance.now()) };
 const read = (name) => readFileSync(inputs + "/" + name, "utf8");
 const settings = JSON.parse(read("options.json"));
 const { mcpServers } = JSON.parse(read("mcp.json"));
@@ -47,6 +68,7 @@ const options = {
 	allowDangerouslySkipPermissions: true,
 	mcpServers,
 	strictMcpConfig: true,
+	includePartialMessages: true,
 	disallowedTools: settings.disallowedTools,
 	// Without display "summarized" the API sends thinking blocks with their text omitted (only a signature), so the chat shows no reasoning.
 	thinking: { type: "adaptive", display: "summarized" },
@@ -76,6 +98,7 @@ if (settings.boxTools?.module && inboxServer?.url) {
 	// The grant file is never left behind, whether the module read it or not.
 	try { rmSync(inputs + "/" + settings.boxTools.config, { force: true }); } catch {}
 }
+start.tools = Math.round(performance.now());
 const inbox = async () => {
 	if (!inboxServer?.url) return "";
 	try {
@@ -119,13 +142,48 @@ feed = settings.feed?.url && feedGrant && typeof WebSocket === "function"
 	: null;
 let finished = false;
 let failed = false;
+const print = (message) => {
+	const line = JSON.stringify(message);
+	const written = write(line + "\\n");
+	feed?.push(line, message);
+	return written;
+};
+const words = createWords(print);
+/** Claude Code's own count of its context, asked while it works (after the result it no longer answers). */
+let askedAt = 0;
+let counted = Promise.resolve();
+const count = (run) => {
+	if (typeof run.getContextUsage !== "function") return;
+	askedAt = Date.now();
+	const asked = Promise.resolve()
+		.then(() => run.getContextUsage())
+		.then(async (usage) => {
+			const { totalTokens, maxTokens, autoCompactThreshold, isAutoCompactEnabled, categories, messageBreakdown } = usage;
+			await write(JSON.stringify({ type: "control_response", response: { response: { totalTokens, maxTokens, autoCompactThreshold, isAutoCompactEnabled, categories, messageBreakdown } } }) + "\\n");
+		})
+		.catch(() => {});
+	counted = Promise.all([counted, asked]);
+};
 try {
-	for await (const message of query({ prompt: read("prompt"), options })) {
+	const run = query({ prompt: read("prompt"), options });
+	let retrying = false;
+	for await (const given of run) {
+		// The first of an answer is not printed (words.piece): say that it came.
+		if (given.subtype === "api_retry") retrying = true;
+		else if (retrying && given.type === "stream_event") {
+			retrying = false;
+			await print({ type: ${JSON.stringify(CLAUDE_ANSWERS_LINE)} });
+		}
+		if (words.piece(given)) continue;
+		const message = words.whole(given);
+		// Before the result is read: it ends the run, and the answer must come first.
+		if (message.type === "result") await Promise.race([counted, new Promise((resolve) => setTimeout(resolve, 1500))]);
+		else if ((message.type === "assistant" && Date.now() - askedAt > 5000) || message.subtype === "compact_boundary") count(run);
 		if (message.type === "system" && message.subtype === "init" && /^[a-f0-9-]{36}$/i.test(message.session_id ?? ""))
 			writeFileSync(inputs + "/active-session", message.session_id, { mode: 0o600 });
-		const line = JSON.stringify(message);
-		await write(line + "\\n");
-		feed?.push(line, message);
+		const first = message.subtype === "init" && !start.init;
+		if (first) start.init = Math.round(performance.now());
+		await print(first ? { ...message, ytimesy_start: start } : message);
 		if (message.type === "result") finished = true;
 	}
 } catch (error) {
@@ -137,4 +195,4 @@ try {
 process.exitCode = finished && !failed ? 0 : 1;
 await feed?.finish(process.exitCode);
 await boxTools?.close().catch(() => {});
-`;
+`);

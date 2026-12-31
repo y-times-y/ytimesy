@@ -4,6 +4,7 @@ import {
 	ClaudeCodeRunFailure,
 	ClaudeRunnerRequired,
 } from "#/domain/api-turn-failure";
+import { WAKE_TOOL } from "#/domain/chat-wake";
 import type { ClaudeCodePlanStep } from "#/domain/claude-code-stream";
 import {
 	CLAUDE_RUNNER_FULL_SHARE,
@@ -15,6 +16,7 @@ import { CODE_MODE_TOOL } from "#/domain/code-mode";
 import { SHARED_WRITER_PLACE } from "#/domain/delegation-policy";
 import type { LeanToolShape } from "#/domain/harness-model-profile";
 import type { WorkspaceId } from "#/domain/ids";
+import { CHANGE_MODEL_TOOL, OWN_MODEL_GAIN } from "#/domain/own-model";
 import { isReaderRole, type SubagentRole } from "#/domain/subagent";
 import {
 	SUBAGENT_MODEL_GAIN,
@@ -66,6 +68,7 @@ import {
 	runClaudeCodeStep,
 	stopClaudeCodeRun,
 } from "./claude-code-runner";
+import { waitForClaudeRunnerRoom } from "./claude-runner-room";
 import {
 	claudeFeedStepMayPause,
 	claudeTurnFeed,
@@ -97,6 +100,9 @@ export function claudeCodeDelegation(
 			? [
 					`mcp__ytimesy__agent's ${SUBAGENT_MODEL_GAIN}. mcp__ytimesy__agent_models lists what can run now.`,
 				]
+			: []),
+		...(toolNames.includes(CHANGE_MODEL_TOOL)
+			? [`mcp__ytimesy__${CHANGE_MODEL_TOOL} ${OWN_MODEL_GAIN}`]
 			: []),
 		"Keep working while helpers run; stop them with agent_send once you have what you need. A report is a claim: verify it. A refused start means do the work yourself.",
 		...(agentRole
@@ -186,6 +192,13 @@ export async function runClaudeCodeTurnStep(input: {
 	 * so runs on a runner box alone.
 	 */
 	readonly workspace?: () => Promise<AgentToolWorkspace>;
+	/**
+	 * Start before `workspace` is ready: the repository's path as the chat
+	 * last reported it, all a run on a turn box's runner needs of the machine
+	 * to begin. Its tools wait for the workspace themselves. Ignored where the
+	 * machine itself is needed first (`claude` on it, box tools, a reader).
+	 */
+	readonly startIn?: string;
 	/** The machines before the session's scoping, to run as the default user. */
 	readonly machines?: WorkspaceMachines;
 	/**
@@ -203,6 +216,7 @@ export async function runClaudeCodeTurnStep(input: {
 	readonly redact: () => readonly string[];
 	readonly addRedaction: (value: string) => void;
 	readonly hasItem: (id: string) => boolean;
+	readonly itemText: (id: string) => string | undefined;
 	readonly toolName: (id: string) => string | undefined;
 	readonly onEvent: (event: ApiAgentEvent) => Promise<void>;
 	readonly onPlan: (plan: readonly ClaudeCodePlanStep[]) => void;
@@ -269,15 +283,18 @@ export async function runClaudeCodeTurnStep(input: {
 				.then((token) => {
 					if (token) input.addRedaction(token);
 				});
+	const reader = isReaderRole(input.agentRole);
+	const startIn =
+		workspace && host && input.runner && !reader ? input.startIn : undefined;
 	const [ready, definitions] = await Promise.all([
-		workspace?.() ?? Promise.resolve(null),
+		(startIn ? null : workspace?.()) ?? Promise.resolve(null),
 		mcpToolDefinitions(input.tools),
 		redactingToken,
 	]);
 	const vm = ready?.vm ?? null;
 	// Without a machine the CLI runs in its own directory on the box.
-	const cwd = ready
-		? input.runner
+	const cwd = workspace
+		? input.runner || !ready
 			? CLAUDE_RUNNER_WORKDIR
 			: ready.cwd
 		: claudeRunnerSessionWorkdir(input.sessionId);
@@ -312,7 +329,6 @@ export async function runClaudeCodeTurnStep(input: {
 	const directTranscript = direct ? { direct } : {};
 	const running = new Set<Promise<void>>();
 	let timedCalls = 0;
-	const reader = isReaderRole(input.agentRole);
 	let ended = true;
 	const feed = host ? undefined : claudeTurnFeed(input.turnId);
 	// The chat's object previews the run's text between steps, redacted alike.
@@ -405,15 +421,26 @@ export async function runClaudeCodeTurnStep(input: {
 			...(input.runner
 				? {
 						beforeLaunch: async () => {
-							const share = await (host?.diskShare ?? claudeRunnerDiskShare)(
-								(input.runner as { box: ClaudeRunnerBox }).box,
-							);
+							const [share, room] = await Promise.all([
+								(host?.diskShare ?? claudeRunnerDiskShare)(
+									(input.runner as { box: ClaudeRunnerBox }).box,
+								),
+								waitForClaudeRunnerRoom({
+									shell: (box as NonNullable<typeof box>).shell,
+									signal: input.signal,
+									deadline: input.deadline,
+								}),
+							]);
 							if (share !== null && share >= CLAUDE_RUNNER_FULL_SHARE)
 								throw new ClaudeCodeRunFailure(
 									"its runner is full (the disk is almost out of space), so it did not start.",
 								);
+							if (!room)
+								throw new ClaudeCodeRunFailure(
+									"its runner is busy with other chats, so it did not start. Try again in a minute.",
+								);
 							// Its own directory: Claude keys the session file by it.
-							if (!ready) {
+							if (!workspace) {
 								const made = await (box as NonNullable<typeof box>).shell(
 									`mkdir -p -- '${cwd}'`,
 									30_000,
@@ -429,7 +456,7 @@ export async function runClaudeCodeTurnStep(input: {
 			...(input.runner
 				? {
 						remote: {
-							repository: ready?.cwd ?? cwd,
+							repository: ready?.cwd ?? startIn ?? cwd,
 							workspaceTools: input.runner.workspaceTools,
 						},
 					}
@@ -490,6 +517,7 @@ export async function runClaudeCodeTurnStep(input: {
 				? { issueGrant: host.issueGrant, pollWaitMs: HOSTED_POLL_WAIT_MS }
 				: {}),
 			reader,
+			wakes: WAKE_TOOL in input.tools,
 			// The session's reader machines isolate the reader on first use.
 			...(ready
 				? {
@@ -503,6 +531,7 @@ export async function runClaudeCodeTurnStep(input: {
 			redact: input.redact,
 			addRedaction: input.addRedaction,
 			hasItem: input.hasItem,
+			itemText: input.itemText,
 			toolName: input.toolName,
 			onEvent: input.onEvent,
 			onPlan: input.onPlan,

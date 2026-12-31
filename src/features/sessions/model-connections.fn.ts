@@ -3,7 +3,9 @@ import { getRequest } from "@tanstack/react-start/server";
 import { Effect } from "effect";
 import { z } from "zod";
 import { modelProvider } from "#/domain/model-connection";
+import { modelConnectionProblem } from "#/domain/model-connection-problem";
 import { browseModels } from "#/server/adapters/browse-models";
+import { noteConnectStep } from "#/server/adapters/connect-steps";
 import {
 	listModelConnections,
 	removeModelConnection,
@@ -46,11 +48,16 @@ export const saveModelConnectionFn = createServerFn({ method: "POST" })
 		const request = getRequest();
 		requireSameOrigin(request);
 		const user = await requireUser(request.headers);
+		const source =
+			data.provider === "compatible" ? "custom_endpoint" : "api_key";
 		try {
 			await Effect.runPromise(connectApiModels(user.id, data));
-		} catch {
+			noteConnectStep(user.id, source, "connected");
+		} catch (error) {
+			noteConnectStep(user.id, source, "failed");
 			throw new Error(
-				"Could not connect. Check the API key, public HTTPS endpoint, and model-list permission.",
+				modelConnectionProblem(error) ??
+					"Could not connect. Check the address and the API key.",
 			);
 		}
 		return listModelConnections(user.id);
@@ -71,9 +78,10 @@ export const verifyModelConnectionFn = createServerFn({ method: "POST" })
 			await Effect.runPromise(
 				verifyApiModel(user.id, data.connectionId, data.modelId),
 			);
-		} catch {
+		} catch (error) {
 			throw new Error(
-				"Verification failed. Check model access, credit, and streaming tool support. Wait 30 seconds before retrying.",
+				modelConnectionProblem(error) ??
+					"The test failed. Check model access and credit, then try again in 30 seconds.",
 			);
 		}
 		return listModelConnections(user.id);

@@ -10,6 +10,7 @@ import {
 	shouldRetryStep,
 	stepRetryDelayMs,
 } from "#/domain/turn-interruption";
+import { withoutStartingMachine } from "#/domain/turn-machine-status";
 import type { ApiTurn } from "../adapters/api-turns";
 import {
 	isCutConnection,
@@ -29,6 +30,34 @@ import type { TurnPorts } from "./turn-ports";
 
 /** A step that throws is run again this many times before the turn is failed. */
 export const MAX_BOX_STEP_RETRIES = 3;
+
+/** The waits before a claimed turn's history is asked for again. */
+const HISTORY_RETRY_MS = [1_000, 3_000] as const;
+
+/**
+ * A claimed turn's history, asked for again when that fails: no step runs yet
+ * that would retry it, and letting go here leaves the chat "working" until the
+ * lease lapses. The last failure is thrown as it is, for the box's log.
+ */
+export async function loadTurnHistory(
+	session: Pick<TurnBoxTurnSession, "history">,
+	pause: (ms: number) => Promise<unknown> = (ms) =>
+		new Promise((done) => setTimeout(done, ms)),
+) {
+	for (const wait of HISTORY_RETRY_MS) {
+		try {
+			return await session.history();
+		} catch (error) {
+			if (
+				error instanceof TurnBoxLeaseLost ||
+				error instanceof ApiTurnCancelled
+			)
+				throw error;
+			await pause(wait);
+		}
+	}
+	return session.history();
+}
 
 /**
  * Runs one claimed turn to its end. `runApiTurn` returns "continue" when the
@@ -58,9 +87,18 @@ export async function runBoxTurn(
 			message: string,
 		) => Promise<boolean>;
 		readonly pause?: (ms: number) => Promise<void>;
+		/** Aborts when the person pressed Stop: the running step and any wait end at once. */
+		readonly stopped?: AbortSignal;
+		/** Ends a stopped turn no step is running for; false when this lease no longer held it. */
+		readonly settleStopped?: (turn: ApiTurn) => Promise<boolean>;
 	},
 ) {
 	const { run, reread, abandon } = deps;
+	const stopped = deps.stopped ?? new AbortController().signal;
+	const endStopped = async (last: ApiTurn) =>
+		(await deps.settleStopped?.(last).catch(() => false))
+			? "cancelled"
+			: "unavailable";
 	const pause =
 		deps.pause ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)));
 	const leaseId = claimed.lease_id;
@@ -74,7 +112,7 @@ export async function runBoxTurn(
 		try {
 			const outcome = await run(machines, turn, {
 				index,
-				signal: new AbortController().signal,
+				signal: stopped,
 				limitReached: index > MAX_WORKFLOW_MODEL_STEPS,
 				resumed,
 				startedAt: Date.now(),
@@ -87,9 +125,12 @@ export async function runBoxTurn(
 			resumed = false;
 		} catch (error) {
 			// The turn was lost to another owner, stopped, or finished: nothing to retry.
-			const current = await reread(turn.id, leaseId, "failed").catch(
-				() => null,
-			);
+			const current = stopped.aborted
+				? null
+				: await reread(turn.id, leaseId, "failed").catch(() => null);
+			// Stopped (reading it again may be how this box learned of it): no step
+			// is left to say so, and the chat would show it running.
+			if (stopped.aborted) return endStopped(turn);
 			if (!current) throw error;
 			// An infrastructure failure (the coordinator, the edge, a cut
 			// connection) is waited out with backoff, never settled as failed.
@@ -127,13 +168,29 @@ export async function runBoxTurn(
 				index,
 				cause: error instanceof Error ? error.name : "unknown",
 			});
-			await pause(transient ? stepRetryDelayMs(failures) : 5_000 * failures);
+			await untilStopped(
+				pause(transient ? stepRetryDelayMs(failures) : 5_000 * failures),
+				stopped,
+			);
 			resumed = true;
 		}
-		const next = await reread(turn.id, leaseId);
+		const next = stopped.aborted ? null : await reread(turn.id, leaseId);
+		if (stopped.aborted) return endStopped(turn);
 		if (!next) return "unavailable";
 		turn = next;
 	}
+}
+
+/** Resolves with `wait`, or as soon as the turn is stopped. */
+function untilStopped(wait: Promise<void>, stopped: AbortSignal) {
+	if (stopped.aborted) return Promise.resolve();
+	return new Promise<void>((resolve, reject) => {
+		const stop = () => resolve();
+		stopped.addEventListener("abort", stop, { once: true });
+		wait
+			.then(resolve, reject)
+			.finally(() => stopped.removeEventListener("abort", stop));
+	});
 }
 
 /** The turn row a step runs on, from the claim's identity and the edge's saved history. */
@@ -168,7 +225,21 @@ export function edgeTurnDeps(
 	ports: TurnPorts,
 	run: typeof runApiTurn = runApiTurn,
 ) {
+	// Stop reaches the session (pushed over its socket, or in a renewal's
+	// answer): the turn's step and waits hear it from here.
+	const stop = new AbortController();
+	session.onCancel = () => stop.abort(new ApiTurnCancelled());
+	if (session.wasStopped?.()) session.onCancel();
 	return {
+		stopped: stop.signal,
+		settleStopped: async (turn: ApiTurn) => {
+			// The edge may refuse a stopped turn its history: what this box holds is enough.
+			const { items } = session.savedHistory() ?? turn;
+			return (
+				(await session.finalize("cancelled", withoutStartingMachine(items))) !==
+				null
+			);
+		},
 		run: ((machines, turn, step) =>
 			run(machines, turn, step, ports)) as typeof runApiTurn,
 		reread: async (

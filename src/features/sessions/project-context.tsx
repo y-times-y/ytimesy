@@ -22,6 +22,7 @@ export function ProjectContext({
 	branchless = false,
 	children,
 	onComputer = false,
+	pickerInHeadline = false,
 }: {
 	projects: Project[];
 	selectedProject?: Project;
@@ -51,15 +52,23 @@ export function ProjectContext({
 	 * offered; the row is "Where it runs" and the folder.
 	 */
 	onComputer?: boolean;
+	/** The project is chosen in the headline over the box (new-chat-headline.tsx); this row sits under the box. */
+	pickerInHeadline?: boolean;
 }) {
 	return (
 		<div
 			className="session-context"
 			// No project yet: the picker's pill sits alone, centered over the composer.
-			data-empty={(!selectedProject && projects.length === 0) || undefined}
+			data-empty={
+				(!pickerInHeadline && !selectedProject && projects.length === 0) ||
+				undefined
+			}
+			data-under={pickerInHeadline || undefined}
 		>
 			{/* A computer draft hides the picker, except while New project asks for it. */}
-			{projectLocked || (onComputer && !projectPickerOpen) ? null : (
+			{pickerInHeadline ||
+			projectLocked ||
+			(onComputer && !projectPickerOpen) ? null : (
 				<ProjectPicker
 					projects={projects}
 					selectedProject={selectedProject}

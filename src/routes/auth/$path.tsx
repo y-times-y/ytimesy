@@ -7,6 +7,7 @@ import { authCallbackErrorMessage } from "#/domain/auth-callback";
 import { emailViewUnavailableMessage } from "#/domain/auth-email-views";
 import { isAuthEntryView } from "#/domain/auth-entry-views";
 import { safeReturnTo } from "#/domain/return-to";
+import { AuthForms } from "#/features/auth/auth-forms";
 import { authClient } from "#/features/auth/client";
 import { trackAuthFunnel } from "#/features/auth/funnel";
 import { useIdentityOptions } from "#/features/auth/identity-options";
@@ -83,7 +84,9 @@ function AuthPage() {
 						</a>
 					</>
 				) : (
-					<Auth path={path} />
+					<AuthForms>
+						<Auth path={path} />
+					</AuthForms>
 				)}
 			</div>
 		</OnboardingShell>

@@ -40,4 +40,7 @@ describe("diffLines", () => {
 			{ kind: "added", text: "++ new flag", number: 4 },
 		]);
 	});
+	it("leaves what the agent does right now to the working line", () => {
+		expect(timelineRows([{ kind: "reasoning", id: "now", summaries: [], step: { doing: "retrying", why: "busy", startedAt: 0 } } as unknown as SessionItem])).toEqual([]);
+	});
 });

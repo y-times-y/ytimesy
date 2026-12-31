@@ -2,6 +2,7 @@ import {
 	type FileChangeEntry,
 	liveActivityStatus,
 	type SessionItem,
+	type UserMessageItem,
 } from "#/domain/session-item";
 
 /** What the transcript draws: one item, or a run of tool steps under one line. */
@@ -29,6 +30,8 @@ export const isStepRunning = (item: SessionItem) =>
 /** Items that say nothing on a phone. */
 function isSilent(item: SessionItem) {
 	if (item.kind === "unknown") return true;
+	// What the agent does right now: the working line says it.
+	if (item.kind === "reasoning" && item.step) return true;
 	if (item.kind === "agentMessage") return !item.text.trim();
 	if (item.kind !== "notice") return false;
 	return Boolean(
@@ -37,6 +40,15 @@ function isSilent(item: SessionItem) {
 			!(item.message || item.pullRequest || item.stopped),
 	);
 }
+
+/**
+ * Behind the running turn: shown on the message box until the agent takes it.
+ * One held for the project's setup begins its thread, so it stays in it.
+ */
+export const isWaiting = (item: SessionItem): item is UserMessageItem =>
+	item.kind === "userMessage" &&
+	item.queued === true &&
+	item.heldForSetup !== true;
 
 export function timelineRows(items: readonly SessionItem[]): TimelineRow[] {
 	const rows: TimelineRow[] = [];
@@ -47,7 +59,7 @@ export function timelineRows(items: readonly SessionItem[]): TimelineRow[] {
 		run = [];
 	};
 	for (const item of items) {
-		if (isSilent(item)) continue;
+		if (isSilent(item) || isWaiting(item)) continue;
 		if (isStep(item)) run.push(item);
 		else {
 			flush();

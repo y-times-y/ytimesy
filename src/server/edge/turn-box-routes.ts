@@ -90,6 +90,10 @@ export interface TurnBoxEdgeOps {
 	/** A user's device (a local chat's computer) is the user's and not revoked (local_device). */
 	deviceActive(userId: string, deviceId: string): Promise<boolean>;
 	/** The device's heartbeat; false when it was revoked. */
+	/** The person's "Ask before using a paid key"; true when it cannot be read. */
+	askBeforePaid?(userId: string): Promise<boolean>;
+	/** The person's "Switch automatically during outages"; true when it cannot be read. */
+	switchesModels?(userId: string): Promise<boolean>;
 	registerDevice(
 		userId: string,
 		deviceId: string,
@@ -252,6 +256,8 @@ export type TurnBoxEdgeDeps = {
 	 * first): YTIMESY_ORIGIN_URLS. Absent or empty: boxes use the Worker.
 	 */
 	readonly origins?: () => readonly string[];
+	/** Where this box claims its turns (YTIMESY_CLAIM_ORIGIN_URLS); empty: where its other calls go. */
+	readonly claimOrigins?: (boxId: string) => readonly string[];
 	/** The box program to download (a short-lived link and its checksum); absent: none is served. */
 	readonly bundle?: () => Promise<TurnBoxBundle | null>;
 	readonly upstream?: typeof fetch;
@@ -392,7 +398,19 @@ export async function routeTurnBoxEdge(
 					device.deviceId,
 					input.data,
 				))
-					? json({ ok: true })
+					? json({
+							ok: true,
+							...(input.data.readPaidSetting && deps.ops.askBeforePaid
+								? { askBeforePaid: await deps.ops.askBeforePaid(device.userId) }
+								: {}),
+							...(input.data.readPaidSetting && deps.ops.switchesModels
+								? {
+										switchesModels: await deps.ops.switchesModels(
+											device.userId,
+										),
+									}
+								: {}),
+						})
 					: refuse("forbidden", 403);
 			}
 			if (path === TURN_BOX_PATHS.deviceMove) {
@@ -611,10 +629,13 @@ export async function routeTurnBoxEdge(
 					latestVersion?: string;
 					restartApproved?: boolean;
 					origins?: readonly string[];
+					claimOrigins?: readonly string[];
 				} = latest ? { latestVersion: latest } : {};
 				// Always present while configured, so a box holding an address that
 				// is gone is told the current one (or none) at its next heartbeat.
 				if (deps.origins) extra.origins = deps.origins();
+				if (deps.claimOrigins)
+					extra.claimOrigins = deps.claimOrigins(identity.boxId);
 				if (latest && heartbeat.version && heartbeat.version !== latest) {
 					// Bookkeeping never blocks: without an answer the box restarts as before.
 					const approved = await deps.ops
@@ -672,6 +693,13 @@ export async function routeTurnBoxEdge(
 			}
 			if (!turn) return new Response(null, { status: 204 });
 			const leaseId = turn.lease_id;
+			// The box went away while the queue was read: nobody would hear of this
+			// turn, and it would sit out its lease (45 s). Another box takes it now.
+			if (request.signal?.aborted) {
+				if (leaseId)
+					await deps.ops.releaseClaim(turn.id, leaseId).catch(() => undefined);
+				return new Response(null, { status: 204 });
+			}
 			if (
 				!leaseId ||
 				!(deps.boxUsers.has("*") || deps.boxUsers.has(turn.user_id))

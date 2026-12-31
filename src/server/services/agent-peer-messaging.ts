@@ -244,12 +244,16 @@ export async function interruptAgentWithMessage(
 	);
 	await restoreQueuedUserMessage(recipient.id, send);
 	await Effect.runPromise(
-		stopTurnKeepingQueue(machinesForAgentSession(machines, recipient), {
-			userId: sender.userId,
-			projectId: recipient.projectId,
-			sessionId: recipient.id,
-			harnessId: recipient.harness,
-			createNew: false,
-		}),
+		stopTurnKeepingQueue(
+			machinesForAgentSession(machines, recipient),
+			{
+				userId: sender.userId,
+				projectId: recipient.projectId,
+				sessionId: recipient.id,
+				harnessId: recipient.harness,
+				createNew: false,
+			},
+			{ interrupting: true },
+		),
 	);
 }

@@ -3,20 +3,21 @@ import { ArrowUpRight } from "lucide-react";
 import { Wordmark } from "#/components/brand/wordmark";
 import { YtimesyBrand } from "#/features/auth/onboarding-shell";
 import { GithubMark } from "#/features/workspace/github-mark";
-import { AppPreview } from "./app-preview";
 import { DISCORD_URL } from "./community-links";
 import { DiscordMark } from "./discord-mark";
-import { AppleMark, HeroDownloadButtons } from "./hero-download-buttons";
-import { LANDING_HERO_END } from "./landing-first-paint";
+import { AppleMark } from "./hero-download-buttons";
 import "./landing-page.css";
-import { LiveHero } from "./worlds/live-hero";
-import { Reasons } from "./worlds/reasons";
-import { WorldScene } from "./worlds/world-scene";
 
 /** The auth route's optional search parameters, all unset. */
 const NO_SEARCH = { error: undefined, redirectTo: undefined };
 
-function SignUp({ className, label }: { className: string; label: string }) {
+export function SignUp({
+	className,
+	label,
+}: {
+	className: string;
+	label: string;
+}) {
 	return (
 		<Link
 			to="/auth/$path"
@@ -121,53 +122,6 @@ export function NotFoundPage() {
 						</Link>
 					</div>
 				</section>
-			</main>
-			<SiteFooter />
-		</div>
-	);
-}
-
-export function LandingPage() {
-	return (
-		<div className="landing">
-			<LandingHeader />
-			<main>
-				<div className="landing-stage">
-					<section className="landing-hero" aria-labelledby="landing-title">
-						<h1 id="landing-title" className="landing-title">
-							AI Software Engineer in the Cloud
-						</h1>
-						<div className="landing-actions">
-							<HeroDownloadButtons />
-						</div>
-						<div className="landing-shot-frame">
-							<AppPreview />
-						</div>
-						{/* The first paint waits until the page is parsed up to here. */}
-						<span id={LANDING_HERO_END} hidden />
-					</section>
-					<LiveHero />
-				</div>
-				<Reasons />
-				<div className="landing-close-world">
-					<WorldScene id="golden-plain" />
-					<section className="landing-close" aria-labelledby="landing-close">
-						<h2 id="landing-close">What will you turn it into?</h2>
-						<div className="landing-close-actions">
-							<Link
-								className="landing-button landing-button-large"
-								to="/download"
-							>
-								<AppleMark />
-								Download
-							</Link>
-							<SignUp
-								className="landing-close-web"
-								label="Or use the web app"
-							/>
-						</div>
-					</section>
-				</div>
 			</main>
 			<SiteFooter />
 		</div>

@@ -15,8 +15,8 @@ vi.mock("../src/server/adapters/database", () => ({
 }));
 beforeAll(async () => {
 	db = new PGlite();
-	await db.exec(`create table agent_session(id text primary key,user_id text,project_id text,parent_session_id text,task_state text,turn_status text,updated_at timestamptz);
-	create table api_turn(session_id text,state text);`);
+	await db.exec(`create table agent_session(id text primary key,user_id text,project_id text,parent_session_id text,task_state text,turn_status text,updated_at timestamptz,created_at timestamptz default now());
+	create table api_turn(session_id text,state text,cancel_requested boolean not null default false,created_at timestamptz default now());`);
 });
 beforeEach(async () => {
 	await db.exec(`truncate agent_session,api_turn;

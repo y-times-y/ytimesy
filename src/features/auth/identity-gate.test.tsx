@@ -7,6 +7,9 @@ const state = vi.hoisted(() => ({
 	data: null as null | object,
 }));
 vi.mock("./client", () => ({ authClient: { useSession: () => state } }));
+vi.mock("./auth-forms", () => ({
+	AuthForms: ({ children }: { children: unknown }) => children,
+}));
 vi.mock("./onboarding-shell", () => ({
 	OnboardingShell: ({ children }: { children: unknown }) => children,
 }));

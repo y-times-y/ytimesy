@@ -2,6 +2,7 @@ import { edgeSigningSecret } from "#/domain/edge-signing-secret";
 import {
 	changesBlockingSwitch,
 	DIRTY_BRANCH_SWITCH_MESSAGE,
+	FETCHED_CHECKOUT_FAILED_MESSAGE,
 	fetchedBranchCommand,
 } from "#/domain/git-branch-switch";
 import { issueGitProxyGrant } from "#/domain/github-git-proxy";
@@ -262,7 +263,7 @@ ${fetchedBranchCommand({
 							: result.exitCode === CLONE_EXIT.checkout
 								? input.mode === "update"
 									? "Workspace Git could not fast-forward the checkout to its branch."
-									: "Workspace Git could not check out the fetched branch."
+									: FETCHED_CHECKOUT_FAILED_MESSAGE
 								: `Workspace Git could not fetch the repository (exit ${result.exitCode}).`;
 	console.warn("Workspace Git command failed", {
 		failure,
@@ -368,7 +369,7 @@ export async function receiveProxiedRepository(
 			})}`,
 			input.mode === "update"
 				? "Workspace Git could not fast-forward the checkout to its branch."
-				: "Workspace Git could not check out the fetched branch.",
+				: FETCHED_CHECKOUT_FAILED_MESSAGE,
 			// Writing a large repository's working tree on a slow VM can take as
 			// long as fetching it, which once shared this step's budget.
 			NETWORK_GIT_TIMEOUT_MS,

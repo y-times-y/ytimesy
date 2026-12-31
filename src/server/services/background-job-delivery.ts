@@ -57,6 +57,7 @@ import {
 	wakeChatForBackgroundCommands,
 	wakeChatsForBackgroundCommands,
 } from "./background-command-notices";
+import { deliverChatWakes } from "./chat-wakes";
 import { sweepClaudeBoxToolIdentities } from "./claude-box-tool-grant";
 import { prepareForkWorkspace } from "./conversation-recovery";
 import {
@@ -91,6 +92,7 @@ import {
 import {
 	CHECKPOINT_MAX_ACTIVE_RUNS,
 	captureSessionCheckpoint,
+	checkpointOrder,
 	pausingAgainAfterCapture,
 	runSessionCheckpoints,
 	runSessionCheckpointWaves,
@@ -110,7 +112,7 @@ import type { WorkspaceMachines } from "./workspace-machines";
 async function captureCheckpoints(
 	machines: WorkspaceMachines,
 	sessions: readonly { user_id: string; id: string }[],
-	/** The eviction pass: waves up to the fleet-wide cap, not the backstop's 2 per tick. */
+	/** The eviction pass: waves up to the fleet-wide cap, not the backstop's starts per tick. */
 	waves = false,
 ) {
 	const inWorker = process.env.YTIMESY_CHECKPOINT_IN_WORKER !== "false";
@@ -208,7 +210,7 @@ export async function deliverBackgroundJob(
 					if (checkpointStorageConfigured())
 						await captureCheckpoints(
 							machines,
-							await sessionsAwaitingCheckpoint(),
+							checkpointOrder(await sessionsAwaitingCheckpoint()),
 						);
 					break;
 				case "refresh":
@@ -418,6 +420,9 @@ export async function deliverBackgroundJob(
 			break;
 		case "pr-repair":
 			await deliverPrRepairEvents(machines);
+			break;
+		case "chat-wakes":
+			await deliverChatWakes(machines);
 			break;
 		case "background-wake":
 			// While the chat's turn runs, look again shortly (15 s, the job

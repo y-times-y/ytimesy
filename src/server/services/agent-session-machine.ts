@@ -91,11 +91,20 @@ import {
 	threadMachineSize,
 } from "../adapters/thread-machine-size";
 import { workspaceBootSnapshotId } from "../records/tools-snapshot-store";
+import {
+	BACKUP_MACHINE_AFTER_MS,
+	type BackupMachine,
+	wakeOrTakeOver,
+	wakeUntilItAnswers,
+} from "./backup-machine";
 import { cancelServerTurn } from "./cancel-server-turn";
 import { startEnvironmentServices } from "./environment-services";
 import { WorkspaceProvisionError } from "./errors";
 import { detachedFromTurn } from "./machine-call-signal";
-import { restoreSessionWorkspace } from "./session-checkpoint";
+import {
+	currentSavedWork,
+	restoreSessionWorkspace,
+} from "./session-checkpoint";
 import { baseWorkspaceMachines } from "./session-workspace-machines";
 import { ensureWriterWorktree } from "./subagent-worktree";
 import { forkWriterWorkspace } from "./subagent-writer";
@@ -546,6 +555,24 @@ export async function bindAgentSessionMachine(
 					);
 				}
 			: undefined,
+		// A root chat's own Freestyle machine: a subagent's shares its parent's.
+		...(checkpointStorageConfigured() &&
+		session.providerRef &&
+		!selectedSession.parentSessionId &&
+		(selectedSession.machineProvider ?? "freestyle") === "freestyle"
+			? {
+					backup: {
+						afterMs: BACKUP_MACHINE_AFTER_MS,
+						savedWork: () =>
+							currentSavedWork(
+								machines,
+								input.userId,
+								session.id,
+								session.providerRef as string,
+							),
+					},
+				}
+			: {}),
 		...(selectedSession.machineProvider === "ec2" && session.providerRef
 			? {
 					recreateEc2: async () => {
@@ -1099,6 +1126,8 @@ async function runSessionMachinePlan(input: {
 		readonly acquire: () => Promise<(() => Promise<void>) | null>;
 	};
 	readonly wait?: (ms: number) => Promise<void>;
+	/** A fresh machine to take over from one that is slow to wake (backup-machine.ts). */
+	readonly backup?: BackupMachine;
 	/**
 	 * A chat whose project has no template yet: the image it boots from, and
 	 * the record that it did (made before the machine is named on the chat,
@@ -1141,8 +1170,63 @@ async function runSessionMachinePlan(input: {
 		});
 	}
 	if (plan.kind === "resume") {
+		const old = WorkspaceId(plan.providerRef);
 		try {
-			await input.machines.ensureRunning(WorkspaceId(plan.providerRef));
+			if (!input.backup || !snapshotId) await input.machines.ensureRunning(old);
+			else {
+				const template = snapshotId;
+				const backup = await wakeOrTakeOver({
+					backup: input.backup,
+					wake: () => wakeUntilItAnswers(input.machines, old),
+					slot: input.replacementSlot?.acquire,
+					copy: async () => {
+						const slug = input.machines.replacementSessionSlug
+							? await input.machines.replacementSessionSlug(
+									input.sessionId,
+									old,
+								)
+							: nextAgentSessionMachineSlug(input.sessionId, null);
+						const made = await copyAgentSessionFromTemplate(
+							input,
+							template,
+							slug,
+						);
+						await resetCopiedSessionScratch(input.machines, made);
+						return made;
+					},
+					drop: async (made) => {
+						await input.machines.destroy?.(WorkspaceId(made));
+					},
+				});
+				if (backup) {
+					await input.machines.rebindRetainedSession?.(
+						input.sessionId,
+						plan.providerRef,
+						backup,
+					);
+					if (
+						input.swapSessionProviderRef &&
+						!(await input.swapSessionProviderRef(plan.providerRef, backup))
+					)
+						throw new Error(
+							"This chat's machine was just replaced by another turn; retrying.",
+						);
+					if (!input.swapSessionProviderRef)
+						await input.saveSessionProviderRef(backup);
+					void recordInterruption({
+						kind: "machine.start_fallback",
+						sessionId: input.sessionId,
+						cause: "slow to wake; the saved work moved to a fresh machine",
+						recovered: true,
+						userVisible: false,
+					}).catch(() => undefined);
+					return {
+						providerRef: backup,
+						planKind: "replace-unstartable",
+						replacedProviderRef: plan.providerRef,
+					};
+				}
+			}
 		} catch (cause) {
 			if (
 				input.restoreMissingWorkspace &&
@@ -1371,14 +1455,36 @@ async function runSessionMachinePlan(input: {
 	if (plan.kind !== "copy-snapshot") {
 		throw new Error("Could not copy the project snapshot.");
 	}
-	const copied = await copyAgentSessionFromTemplate(input, plan.snapshotId);
+	// The project's image can turn out to be gone: the chat then booted plain.
+	let bootedPlain = false;
+	const { freshBoot } = input;
+	const copied = await copyAgentSessionFromTemplate(
+		{
+			...input,
+			...(freshBoot
+				? {
+						freshBoot: {
+							...freshBoot,
+							record: async () => {
+								bootedPlain = true;
+								await freshBoot.record();
+							},
+						},
+					}
+				: {}),
+		},
+		plan.snapshotId,
+	);
 	// Independent: the chat's row names its copy while the copy's scratch
 	// files are cleared (the copy is slug-keyed, so a retry finds it either way).
 	await Promise.all([
 		input.saveSessionProviderRef(copied),
 		resetCopiedSessionScratch(input.machines, copied),
 	]);
-	return { providerRef: copied, planKind: plan.kind };
+	return {
+		providerRef: copied,
+		planKind: bootedPlain ? "boot-fresh" : plan.kind,
+	};
 }
 
 /** The spending check could not read a snapshot's size (usage-admission.ts), looking through causes. */
@@ -1403,6 +1509,10 @@ async function copyAgentSessionFromTemplate(
 		readonly saveTemplateSnapshot: (snapshotId: string) => Promise<void>;
 		readonly templateSnapshotId?: string | null;
 		readonly rebuildMissingTemplate?: () => Promise<void>;
+		readonly freshBoot?: {
+			readonly snapshotId: () => Promise<string>;
+			readonly record: () => Promise<void>;
+		};
 		readonly wait?: (ms: number) => Promise<void>;
 		readonly machineSize?: MachineSizeId;
 	},
@@ -1442,7 +1552,7 @@ async function copyAgentSessionFromTemplate(
 				// The VM it was built from is gone, so the snapshot (if it is still
 				// there) cannot be started from or sealed again.
 				if (rebuildable && workspaceLooksGone(failureMessage(resealCause)))
-					return await rebuildTemplateAndWait(input, snapshotId);
+					return await startPlainWhileRebuilding(input, slug, snapshotId);
 				throw resealCause;
 			}
 			await input.saveTemplateSnapshot(nextSnapshotId);
@@ -1454,7 +1564,7 @@ async function copyAgentSessionFromTemplate(
 		}
 		// The snapshot is gone and nothing remains to reseal it from.
 		if (rebuildable && templateLost && !input.templateProviderRef)
-			return await rebuildTemplateAndWait(input, snapshotId);
+			return await startPlainWhileRebuilding(input, slug, snapshotId);
 		return await retryCopyAfterCapacityLag(input.machines, slug, snapshotId, {
 			cause,
 			wait: input.wait,
@@ -1465,14 +1575,35 @@ async function copyAgentSessionFromTemplate(
 
 /**
  * Requests the project's environment rebuild (deduplicated by the caller) and
- * fails this start with the retryable "being rebuilt" error: the turn waits
- * with a calm status and its next attempt copies the new template.
+ * starts the chat now on a plain machine, as for a project whose first build
+ * is still running: its turn clones the repository and installs in the
+ * background. Never waits for the rebuild, which can fail every time
+ * (production 2026-12-29: a chat waited 25 minutes for one, then failed).
+ * Without a plain image it fails with the retryable "being rebuilt" error.
  */
-async function rebuildTemplateAndWait(
-	input: { readonly rebuildMissingTemplate?: () => Promise<void> },
+async function startPlainWhileRebuilding(
+	input: {
+		readonly machines: Pick<WorkspaceMachines, "provisionSession">;
+		readonly rebuildMissingTemplate?: () => Promise<void>;
+		readonly freshBoot?: {
+			readonly snapshotId: () => Promise<string>;
+			readonly record: () => Promise<void>;
+		};
+		readonly machineSize?: MachineSizeId;
+	},
+	slug: string,
 	snapshotId: string,
-): Promise<never> {
+) {
 	await input.rebuildMissingTemplate?.().catch(() => undefined);
+	if (input.freshBoot) {
+		const booted = await input.machines.provisionSession(
+			slug,
+			await input.freshBoot.snapshotId(),
+			input.machineSize,
+		);
+		await input.freshBoot.record();
+		return booted;
+	}
 	throw new WorkspaceProvisionError({
 		operation: "create",
 		message: TEMPLATE_REBUILDING_MESSAGE,

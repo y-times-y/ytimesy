@@ -50,7 +50,11 @@ import {
 } from "./local-chat-visibility";
 import { heldForSetupSql } from "./queued-user-messages";
 import { requestMemo } from "./request-memo";
-import { sessionItemsColumn, sessionItemsSql } from "./session-items-sql";
+import {
+	sessionItemsColumn,
+	sessionItemsSql,
+	sessionUnchangedSql,
+} from "./session-items-sql";
 import {
 	boundedPageStartSql,
 	LATEST_CONTEXT_USAGE_SQL,
@@ -559,16 +563,18 @@ async function readPage(
 	  })
 	| null
 > {
+	// Materialized: the page's start is worked out once. Inlined, PostgreSQL
+	// works it out again at every place it is used.
 	const result = await database().query(
 		`/* agentSessionPageForOwner */ with s as (select ${SESSION_COLUMNS.replace(",items,", ",")} from agent_session where id=$1 and user_id=$2),
-		 st as (select case when $3::text is null
+		 st as materialized (select case when $3::text is null
 		   then (select coalesce(max(i.position)+1,0) from agent_session_item i where i.session_id=$1)
 		   else (select min(i.position) from agent_session_item i where i.session_id=$1 and i.item_id=$3::text) end as stop),
-		 turn_bounds as (select st.stop, (select case when count(*) < $4 then 0 else min(t.position) end
+		 turn_bounds as materialized (select st.stop, (select case when count(*) < $4 then 0 else min(t.position) end
 		  from (select i.position from agent_session_item i
 		   where i.session_id=$1 and ${visibleTurnStartSql("i")} and i.position < st.stop
 		   order by i.position desc limit $4) t) as first from st),
-		 b as (select stop,case when stop is null then 0 else ${boundedPageStartSql("$1", "turn_bounds.first", "turn_bounds.stop")} end as first from turn_bounds)
+		 b as materialized (select stop,case when stop is null then 0 else ${boundedPageStartSql("$1", "turn_bounds.first", "turn_bounds.stop")} end as first from turn_bounds)
 		 select s.*, ${LATEST_CONTEXT_USAGE_SQL} as context_usage,
 		  case when b.stop is null or b.stop <= b.first then '[]'::jsonb
 		  else (select jsonb_agg(${pageItemSql("i")} order by i.position) from agent_session_item i
@@ -619,6 +625,7 @@ export async function backgroundCommandItemsForOwner(
 	const item = options.records
 		? `jsonb_build_object('kind',i.kind,'background',
 		   jsonb_build_object('id',i.item->'background'->'id','label',i.item->'background'->'label','startedAt',i.item->'background'->'startedAt')
+		   || case when i.item #>> '{background,wake}'='true' then '{"wake":true}'::jsonb else '{}'::jsonb end
 		   || case when jsonb_exists(i.item->'background','exitCode') then jsonb_build_object('exitCode',i.item->'background'->'exitCode') else '{}'::jsonb end)`
 		: // The card's tool output (a command's captured lines) is read by no caller.
 			"i.item - 'output'";
@@ -1637,7 +1644,7 @@ export async function saveAgentSessionItems(
 		       else 'idle'
 		     end,
 		     updated_at=now()
-		 where id=$1 and ($6::jsonb is null or (turn_status='running' and ${sessionItemsSql()}=$6::jsonb))
+		 where id=$1 and ($6::jsonb is null or (turn_status='running' and ${sessionUnchangedSql()} and ${sessionItemsSql()}=$6::jsonb))
 		 returning ${sessionColumns()}`,
 		[
 			sessionId,
@@ -1706,17 +1713,22 @@ function toSession(row: AgentSessionRow): AgentSessionRecord {
 }
 
 /**
- * Helpers left in `draft` (created, never started: the start request failed
- * before its turn was queued) for over 15 minutes, with no turn: marked
- * failed, so their card stops showing "Starting" with nothing behind it.
+ * Helpers with no turn 15 minutes after they were last touched: created and
+ * never started (`draft`), or marked working by a start that ended before it
+ * queued the turn (Stop pressed on the lead in that moment). Marked failed, so
+ * their card stops showing "Starting" or "Working" with nothing behind it.
+ * Production, 2026-12-29: one was "working" for 16 hours, and kept an EC2
+ * host up all that time. A chat on a computer has no turn rows here.
  */
-export async function failAbandonedHelperDrafts() {
-	const result = await database().query(
-		`/* failAbandonedHelperDrafts */ update agent_session s set task_state='failed', updated_at=now()
-		 where s.agent_role is not null and s.task_state='draft'
-		 and s.turn_status is distinct from 'running'
+export const FAIL_UNSTARTED_HELPERS_SQL = `/* failAbandonedHelperDrafts */ update agent_session s
+		 set task_state='failed', turn_status='idle', updated_at=now()
+		 where s.agent_role is not null and s.execution_place is distinct from 'device'
+		 and ((s.task_state='draft' and s.turn_status is distinct from 'running')
+		  or (s.task_state='working' and s.turn_status='running'))
 		 and s.updated_at < now() - interval '15 minutes'
-		 and not exists (select 1 from api_turn t where t.session_id=s.id)`,
-	);
+		 and not exists (select 1 from api_turn t where t.session_id=s.id)`;
+
+export async function failAbandonedHelperDrafts() {
+	const result = await database().query(FAIL_UNSTARTED_HELPERS_SQL);
 	return result.rowCount ?? 0;
 }

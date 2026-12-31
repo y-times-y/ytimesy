@@ -273,7 +273,7 @@ export function canonicalModelId(
 }
 
 /** Same-tier models nearest first: the same maker, then the tier's preference order. */
-function closestModels(canonical: string): string[] {
+export function closestModels(canonical: string): string[] {
 	const tier = modelTier(canonical);
 	if (!tier) return [];
 	const author = canonical.split("/")[0];
@@ -351,7 +351,7 @@ export function failoverCandidates(input: {
 	/** Connections that cannot serve this turn at all (refused, out of credit). */
 	readonly excludedConnections?: readonly string[];
 	readonly sameModelOnly?: boolean;
-	/** Custom endpoints are unreachable from the Cloudflare executor. */
+	/** Whether a person's own endpoint may take over; the edge does not offer it. */
 	readonly allowCustom?: boolean;
 }): FailoverCandidate[] {
 	const originalKey = routeConnectionKey(input.original);
@@ -434,10 +434,15 @@ export function fallbackAccountFailure(reason: FailoverReason) {
 	return reason === "out-of-credit" || reason === "key-refused";
 }
 
-/** Failures that rule out every model on the connection, not just this one. */
+/**
+ * Failures that rule out every model on the connection, not just this one. A
+ * spent plan is one: its models share the limit, and trying them used up the
+ * turn's switches before the person's other plan was asked (2026-12-29).
+ */
 export function connectionWideFailure(reason: FailoverReason) {
 	return (
 		fallbackAccountFailure(reason) ||
+		reason === "usage-limit" ||
 		reason === "signed-out" ||
 		reason === "plan-access" ||
 		reason === "plan-refused"

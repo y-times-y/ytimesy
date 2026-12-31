@@ -12,6 +12,7 @@ import {
 	LOCAL_PROVIDERS,
 	type LocalProvider,
 } from "../../../src/domain/local-route.ts";
+import type { MemoryLoad } from "../../../src/domain/low-memory.ts";
 import type { RecoveryDialogs } from "./local/store-chats/setup.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -57,6 +58,24 @@ export function devHoldSends(input: { packaged: boolean; env: Env }) {
 	const file = input.env.YTIMESY_DEV_HOLD_SENDS_FILE || undefined;
 	if (!file) return undefined;
 	return () => fs.existsSync(file);
+}
+
+/** That file's path, for the runner, which cannot be handed a function. */
+export function devMemoryLoadFile(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	return input.env.YTIMESY_DEV_MEMORY_LOAD_FILE || undefined;
+}
+
+/**
+ * A driven run's low memory: what the page reads of this computer's memory
+ * while this file exists (its JSON), so no journey has to fill a computer
+ * (journeys/low-memory-card.e2e.ts). Never in an installed build.
+ */
+export function devMemoryLoad(input: { packaged: boolean; env: Env }) {
+	const file = devMemoryLoadFile(input);
+	if (!file) return undefined;
+	return (): MemoryLoad | null =>
+		fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
 }
 
 /**
@@ -277,20 +296,17 @@ export function localModelBaseUrl(env: Env) {
 
 /** Where ChatGPT's Codex backend is (a ChatGPT plan login's model requests and catalog). */
 const CODEX_BACKEND = "https://chatgpt.com/backend-api";
+/** Where a Grok plan's (or an xAI key's) model requests go. */
+const XAI_API = "https://api.x.ai/v1";
 
 /**
- * The ChatGPT plan's Codex backend at another base URL on this computer (the
- * end-to-end harness's scripted backend). The plan's login goes to it, so
- * anything that is not this computer is ignored, and an installed build never
- * reads it.
+ * A plan's backend at another base URL on this computer (the end-to-end
+ * harness's scripted one). The plan's login goes to it, so anything that is
+ * not this computer is ignored, and an installed build never reads it.
  */
-export function devCodexBackend(input: {
-	packaged: boolean;
-	env: Env;
-}): string | undefined {
-	if (input.packaged) return undefined;
-	const value = input.env.YTIMESY_DEV_CODEX_BACKEND?.trim();
-	if (!value) return undefined;
+function devBackend(packaged: boolean, set: string | undefined) {
+	const value = set?.trim();
+	if (packaged || !value) return undefined;
 	try {
 		const url = new URL(value);
 		if (
@@ -304,18 +320,29 @@ export function devCodexBackend(input: {
 	}
 }
 
-/** A fetch that sends what is for ChatGPT's Codex backend to `base` instead; everything else as is. */
-export function codexBackendFetch(
-	base: string,
-	inner: typeof fetch = fetch,
-): typeof fetch {
-	return (target, init) => {
+/** The ChatGPT plan's Codex backend in a development run. */
+export const devCodexBackend = (input: { packaged: boolean; env: Env }) =>
+	devBackend(input.packaged, input.env.YTIMESY_DEV_CODEX_BACKEND);
+
+/** The Grok plan's API in a development run. */
+export const devXaiBackend = (input: { packaged: boolean; env: Env }) =>
+	devBackend(input.packaged, input.env.YTIMESY_DEV_XAI_BACKEND);
+
+/** A fetch that sends what is for `from` to `base` instead; everything else as is. */
+const redirected =
+	(from: string) =>
+	(base: string, inner: typeof fetch = fetch): typeof fetch =>
+	(target, init) => {
 		const url = String(target instanceof Request ? target.url : target);
-		return url.startsWith(CODEX_BACKEND)
-			? inner(`${base}${url.slice(CODEX_BACKEND.length)}`, init)
+		return url.startsWith(from)
+			? inner(`${base}${url.slice(from.length)}`, init)
 			: inner(target, init);
 	};
-}
+
+/** What is for ChatGPT's Codex backend goes to `base`. */
+export const codexBackendFetch = redirected(CODEX_BACKEND);
+/** What is for xAI's API goes to `base`. */
+export const xaiBackendFetch = redirected(XAI_API);
 
 /**
  * A development run (mock keychain: keys are not OS-protected anyway) saves the

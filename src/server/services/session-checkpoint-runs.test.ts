@@ -3,11 +3,12 @@ import type { CheckpointRunClaim } from "../adapters/checkpoints/records";
 import {
 	CHECKPOINT_MAX_ACTIVE_RUNS,
 	CHECKPOINT_STARTS_PER_TICK,
+	checkpointOrder,
 	runSessionCheckpoints,
 	runSessionCheckpointWaves,
 } from "./session-checkpoint";
 
-const sessions = ["a", "b", "c", "d", "e"].map((id) => ({
+const sessions = ["a", "b", "c", "d", "e", "f", "g", "h"].map((id) => ({
 	user_id: "u1",
 	id,
 }));
@@ -129,12 +130,12 @@ it("releases the lease when a capture fails, and reports sessions it could not l
 it("starts captures in the order given, so storage eviction's oldest machines are captured first", async () => {
 	const table = leases();
 	const started: string[] = [];
+	const oldestFirst = Array.from(
+		{ length: CHECKPOINT_STARTS_PER_TICK + 1 },
+		(_, i) => `s${i}`,
+	);
 	await runSessionCheckpoints(
-		[
-			{ user_id: "u1", id: "oldest" },
-			{ user_id: "u1", id: "older" },
-			{ user_id: "u1", id: "newest" },
-		],
+		oldestFirst.map((id) => ({ user_id: "u1", id })),
 		{
 			...table,
 			capture: async (_user, sessionId) => {
@@ -143,9 +144,7 @@ it("starts captures in the order given, so storage eviction's oldest machines ar
 			recordFailure: async () => {},
 		},
 	);
-	expect(started).toEqual(
-		["oldest", "older"].slice(0, CHECKPOINT_STARTS_PER_TICK),
-	);
+	expect(started).toEqual(oldestFirst.slice(0, CHECKPOINT_STARTS_PER_TICK));
 });
 
 it("eviction captures run in waves of the fleet-wide limit until every session is handled", async () => {
@@ -176,10 +175,13 @@ it("eviction captures run in waves of the fleet-wide limit until every session i
 
 it("eviction waves stop starting new waves past the time budget", async () => {
 	const table = leases();
-	const many = Array.from({ length: 10 }, (_, i) => ({
-		user_id: "u1",
-		id: `s${i}`,
-	}));
+	const many = Array.from(
+		{ length: CHECKPOINT_MAX_ACTIVE_RUNS * 3 },
+		(_, i) => ({
+			user_id: "u1",
+			id: `s${i}`,
+		}),
+	);
 	const started: string[] = [];
 	const run = runSessionCheckpointWaves(
 		many,
@@ -195,6 +197,12 @@ it("eviction waves stop starting new waves past the time budget", async () => {
 	);
 	await vi.advanceTimersByTimeAsync(1_000_000);
 	await run;
-	// Wave 1 (3) at 0 s, wave 2 (3) at 100 s; at 200 s the budget is spent.
-	expect(started).toHaveLength(6);
+	// Wave 1 at 0 s, wave 2 at 100 s; at 200 s the budget is spent.
+	expect(started).toHaveLength(CHECKPOINT_MAX_ACTIVE_RUNS * 2);
+});
+
+it("a backlog's oldest chats are reached while new ones keep finishing", () => {
+	expect(checkpointOrder([1, 2, 3, 4, 5])).toEqual([1, 5, 2, 4, 3]);
+	expect(checkpointOrder([1])).toEqual([1]);
+	expect(checkpointOrder([])).toEqual([]);
 });

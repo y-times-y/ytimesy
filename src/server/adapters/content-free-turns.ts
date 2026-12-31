@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { neutralChatLabel } from "#/domain/content-home";
 import { localRevision, parseLocalRouteId } from "#/domain/local-route";
 import type { TurnUsageFact } from "#/domain/usage-report";
+import { restUnstartedHelpers } from "./agent-capacity";
 import { apiReasoningEffort } from "./api-reasoning-effort";
 import type { ApiTurn } from "./api-turns";
 import { database } from "./database";
@@ -289,6 +290,8 @@ export async function finalizeContentFreeTurn(
 			...usage,
 			known: usage !== undefined,
 		});
+		if (row.state === "cancelled")
+			await restUnstartedHelpers(row.user_id, [row.session_id]).catch(() => {});
 	}
 	return row?.state ?? null;
 }

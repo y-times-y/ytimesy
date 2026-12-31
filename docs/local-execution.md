@@ -221,13 +221,18 @@ only; omitting both changes nothing.
   model even if a list says otherwise, and the enqueue gate
   (`localTurnExecutor`) refuses any other pairing.
 - **Paid keys.** While "Ask before using a paid key" is on (the default, and
-  what an unreadable setting counts as), a lead on a plan cannot choose a model
-  that bills an API key: nobody can be asked while a helper starts, the same
-  rule as for a helper's failover (`withheldPaidModels`). A lead already on a
-  key may. A chat whose content stays on the computer does not know the
-  account's setting, so it counts as on. A computer reports only that it has a
-  Grok login, not whether it is a plan or a key, so it counts as a key except
-  for a lead on Grok.
+  what an unreadable setting counts as), choosing a model that bills an API key
+  asks the person first with the `ask_user` card, and the turn ends there
+  (`paid-model.ts`, `withheldPaidModels`). The server (the app, for a chat kept
+  on the computer) writes that card and checks the yes itself: the person's own
+  message, answering that card, naming that model. The yes covers that model in
+  that chat, for the main agent and its helpers. The model the agent already
+  runs on needs none. A helper cannot ask, so it is refused and told that the
+  main agent can. With the setting off nothing is asked. A chat kept on the
+  computer reads the setting with a heartbeat each time; offline it counts as
+  on. A computer reports only that it has a Grok login, not whether it is a
+  plan or a key, so the server counts it as a key; a chat kept on the computer
+  knows which it is (`grokPlan`).
 - **Refusals.** An unknown or unusable model, or a level the model lacks, is
   refused in one line with the reason, and nothing starts. The usage-window
   check and failover rules apply as for any helper.
@@ -236,6 +241,18 @@ only; omitting both changes nothing.
   show it.
 
 Not offered: a checker's model and the persistent fusion writer's.
+
+**An agent's own model.** `change_model` (`own-model.ts`) moves the agent that
+calls it, main or helper, to another model or reasoning level from the same
+list and under the same paid-key rule. It counts from the next turn, because
+private reasoning and the prompt cache belong to a model and a turn's tools and
+instructions are made for it. A main agent can pass `continue`: the turn ends
+and a hidden message starts the next one on the new model; Stop removes that
+message. At most three changes count per message of the person. The chat shows
+one quiet line, the composer follows it, and what the person picks or sends
+afterwards wins. A chat on a computer is decided in the app
+(`local-own-model.ts`); one the server also holds there cannot start its next
+turn by itself, so the change waits for the next message.
 
 **Y² and local chats.** A project has two kinds of Super agent (Y²) and they
 never move between places. The cloud Y² is a cloud chat on a cloud model: it
@@ -285,7 +302,18 @@ box's, unchanged, because they are already scoped by the grant. A gate,
 **Model access.** `TurnPorts.modelAccess` (already how a box reaches the
 model) is filled in by the desktop with the provider's own URL, the user's
 key from the keychain and a local `fetch`. `loadConnection` answers from the
-local route. Failover is off, as on a box.
+local route. Failover to the cloud's connections is off, as on a box.
+
+**A used-up subscription.** The same turn goes on with the next subscription
+signed in on this computer (Claude Code, the ChatGPT plan or the Grok plan), on
+the closest model of the same class, with the reasoning level kept where that model has it
+(`src/domain/plan-switch.ts`, `local-plan-switch.ts`). The turn is not settled
+in between; the chat shows the line cloud chats show, the composer follows, and
+what waits behind the turn moves along. Helpers do the same. It never moves
+onto a paid API key, nor when "Switch automatically during outages" is off
+(read with a heartbeat; offline it counts as on). Claude's own session is
+dropped at a switch, since it misses what the other model did: a later Claude
+turn starts from the chat's history. Only chats this computer keeps alone move.
 
 **Logins.** API keys (Anthropic, OpenAI, Google, OpenRouter, xAI) are pasted
 in Settings › This computer and kept in the keychain. Grok with an xAI key is
@@ -361,12 +389,12 @@ branch, with the same chat history.
    *This computer* choice; move to the cloud. Verified end to end with the
    real `runApiTurn`, the real box routes over the fake edge
    (`turn-box-fake-edge.ts`), a real git worktree and a fake model server.
-2. **Logins on the computer:** Grok (an xAI key) and the ChatGPT plan (signed
+2. **Logins on the computer:** Grok (its plan or an xAI key) and the ChatGPT plan (signed
    in from the app) are done, as is Claude Code through the user's installed
    `claude` CLI and its own login (offered when the CLI is found,
-   `device-claude-code.ts`). A Codex CLI login can be taken with "Use it"; a
-   Grok CLI login cannot be reused yet (an xAI key is needed). Windows runs on
-   Git Bash.
+   `device-claude-code.ts`). A Codex CLI login and a Grok CLI
+   login (the Grok plan, `device-xai.ts`) are taken into use by themselves.
+   Windows runs on Git Bash.
 
 ## In the app
 
@@ -994,6 +1022,7 @@ All behind `YTIMESY_LOCAL_FIRST`; the local store gets migration 3 (tables `outb
 - **Queue.** A send behind a running turn (`turn-running`), or behind messages already waiting, is kept sealed on the computer and started one turn at a time, in order (`local-queue.ts`, pump after each turn end and every 2 s, resumed at start). The page reads the waiting messages from the store (`chats.queued`) next to the server's queue. A queued message that can no longer start (route changed, last turn did not complete) is dropped with a visible "Send it again" error. Content the computer cannot reproduce (pasted secrets, setup prompt, bad files) is still the server's, even behind a running turn.
 - **Send now, Edit and Remove on a waiting message.** The queue holds the message, so the app that holds it takes the change (`changeQueued` in `device-runner.ts`; from a browser, the computer op `queued`, new text sealed like a send). Send now marks the entry `released`: the running turn takes it at its next step (our harness reads it with its peer inbox, `turn-box-client.ts` `port`; Claude Code gets it on its open stdin and it leaves the queue once the CLI replays it), and if no turn takes it, it starts first when the turn ends. The waiting item says `changeable: true` when the app takes these; an older app says nothing and its message keeps only Remove; a message still on its way has no buttons. **Stop keeps the queue**, by the rule of a cloud chat (`stopTurnKeepingQueue`): Stop ends the running turn only, and once that turn has ended the oldest waiting message (one sent now first) starts the next turn, then the others in order, one turn each; a message sent after the Stop goes behind them. Nothing is held, so nothing extra is stored: the entries stay sealed in the queue until their turn starts, across a reload and a restart. To drop one, Remove it. This holds for every stop (the app, a browser, a stop while the turn starts); Stop on a background command's row does not touch the turn or the queue. The page sends this computer's pairing again on every load; the runner takes a renewed identity of the same computer in place (`samePairing`, `renewIdentity`), because a new runner would not know the running turn and Stop could not reach it.
 - **Commands Claude Code leaves running** (`local-claude-background.ts`). A turn ends with its answer, also when a command it started in the background (a dev server) runs on: the CLI is kept for it and the chat is free. While it is kept, the next message runs in a fork of the Claude session and is told what still runs. The command is a row in the agents list with a Stop; its own end wakes the chat like any background command. The CLI ends with its last command, on Stop, on quit, and, if the app was killed, at the next launch (`claude-background.json`, checked against the process's command line). A helper's turn keeps none: it waits up to 10 minutes. A session resumed after a command was cut off first reports a run about that command (`origin.kind: "task-notification"`, usually empty): it never counts as the turn's answer, and a turn with nothing said or done ends as failed, not as done.
+- **Claude Code stays between messages** (`local-claude-kept.ts`). Claude Code connects to every tool server the person set up before it asks the model anything, once per process. So after an answer that left nothing running, the chat's CLI stays and the next message is written to it. A turn works out how it would start its CLI (binary, arguments, ytimesy's prompt and tools, folder, environment, the person's settings, instructions, tool servers and account) and takes the kept one only when all of it is the same (`claudeKey`) and nobody else wrote to the session; anything else ends it and starts one with `--resume`, as before. The loopback MCP server stays with the CLI and answers with the running turn's tools (`serve`, `rest`). Memory notes that changed are told in the message. At most two wait, for five minutes, none while macOS reports memory pressure, and none after Stop, a failed turn, a command left running, a move or an archive; a helper's, a Super agent's and the mods folder's CLI never stay. When the person types in a Claude Code chat here, one is started ahead (`startClaudeAhead`, bridge `chats.ready`) the way the chat's last turn started its own (kept beside the session id, `*.start.json`): it connects and waits, no message is sent and no model asked. A new chat has no earlier start, so its first message is not sped up. They are noted in `claude-background.json` like every CLI, so none outlives the app. A server that does not answer is given up on after 10 s (`MCP_TIMEOUT`; the person's own value wins) and tried again once the chat was quiet for 30 s (Claude Code reads no message while it tries). While a message waits, the working line names the servers Claude Code itself reports as pending ("Connecting to PostHog"). Proof: `claude-stays-running.e2e.ts`.
 - **Attachments.** A send with files goes to the computer: files are written under the agent's attachment directory, the model gets the same attachment note as on the server, the message item carries the tiles. The server's registration carries the text only: file bytes and tiles never reach it (another device sees the text without tiles; image previews of such a message do not load there).
 - **Sidebar.** The page tells the store which project lists each chat; while a project's server list cannot be read (`isError`), the sidebar adds this computer's complete chats of that project from the store (title from the first message). An answered server list always wins (an archived or deleted chat does not come back). Titles overlay as before. The server-rendered first paint is untouched (the store is read after hydration; bundle and first-paint checks pass).
 

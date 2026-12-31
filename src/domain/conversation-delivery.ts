@@ -33,6 +33,8 @@ export const conversationSnapshotSchema = z.object({
 		turnStatus: turnStatusSchema,
 		/** What the running turn waits on, when the server knows (turn-phase.ts). */
 		phase: turnPhaseSchema.optional(),
+		/** That workspace is the chat's own machine, asleep until now (turnPhaseOf). */
+		waking: z.boolean().optional(),
 		usage: z.unknown().optional(),
 	}),
 	/** Absent from snapshots of servers that predate deltas: such a copy only takes full snapshots. */
@@ -67,6 +69,7 @@ export const conversationDeltaBodySchema = z.object({
 	hasOlderItems: z.boolean(),
 	turnStatus: turnStatusSchema,
 	phase: turnPhaseSchema.optional(),
+	waking: z.boolean().optional(),
 	usage: z.unknown().optional(),
 });
 export type ConversationDeltaBody = z.infer<typeof conversationDeltaBodySchema>;
@@ -144,6 +147,7 @@ export function applyConversationDelta(
 			hasOlderItems: delta.hasOlderItems,
 			turnStatus: delta.turnStatus,
 			...(delta.phase === undefined ? {} : { phase: delta.phase }),
+			...(delta.waking === undefined ? {} : { waking: delta.waking }),
 			...(delta.usage === undefined ? {} : { usage: delta.usage }),
 		},
 		window: { ...delta.window, hidden: nextHidden },

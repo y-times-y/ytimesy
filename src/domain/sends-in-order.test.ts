@@ -110,3 +110,28 @@ it("Stop with nothing on its way does nothing more", async () => {
 	await settled();
 	expect(log).toEqual(["answered"]);
 });
+
+it("a send waiting for the connection keeps its place, and hears Stop", async () => {
+	const inOrder = createSendsInOrder({ maxWaitMs: 30_000 });
+	const log: string[] = [];
+	const first = held();
+	let stopped = false;
+	void inOrder.send("a", async (turn) => {
+		turn.hold();
+		turn.stopped.addEventListener("abort", () => {
+			stopped = true;
+		});
+		await first.promise;
+		log.push("first");
+	});
+	const second = inOrder.send("a", async () => void log.push("second"));
+	const given = expect(second).rejects.toBeInstanceOf(SendStoppedError);
+	await vi.advanceTimersByTimeAsync(120_000);
+	expect(log).toEqual([]);
+	inOrder.stop("a", async () => void log.push("stop"));
+	expect(stopped).toBe(true);
+	first.answer();
+	await settled();
+	await given;
+	expect(log).toEqual(["first", "stop"]);
+});

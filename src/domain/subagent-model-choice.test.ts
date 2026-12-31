@@ -223,15 +223,51 @@ describe("withheldPaidModels: a paid API key is never spent unasked", () => {
 	it("keeps every key from a lead on a plan while the person is asked first", () => {
 		const held = withheldPaidModels(all, plan.id, true);
 		expect(usable(held)).toEqual([plan.id, grokPlan.id]);
-		expect(pickSubagentModel({ request: key.id, pool: held })).toEqual({
+		expect(
+			pickSubagentModel({ request: key.id, reasoning: "low", pool: held }),
+		).toEqual({
 			ok: false,
 			error:
 				"Claude Opus 5.5 is not usable now: it bills an API key, and this person is asked before one is used. See agent_models.",
+			// What to ask about, and what a yes lets run.
+			asksFirst: {
+				model: expect.objectContaining({ id: key.id, usable: false }),
+				picked: {
+					harness: "api",
+					listedModelId: key.id,
+					reasoning: "low",
+					label: "Claude Opus 5.5 · low",
+				},
+			},
 		});
 	});
-	it("lets them through when the person turned that off, or the lead already bills a key", () => {
+	it("lets them through when the person turned that off", () => {
 		expect(usable(withheldPaidModels(all, plan.id, false))).toHaveLength(4);
-		expect(usable(withheldPaidModels(all, key.id, true))).toHaveLength(4);
+	});
+	it("a chat already on one paid model may use that one, not the rest of the key", () => {
+		expect(usable(withheldPaidModels(all, key.id, true))).toEqual([
+			plan.id,
+			grokPlan.id,
+			key.id,
+		]);
+	});
+	it("lists a held model with what it takes, and never one that is down", () => {
+		const text = subagentModelListText(
+			withheldPaidModels([...all, used], plan.id, true),
+			false,
+			plan.id,
+		);
+		expect(text).toContain("the person is asked first");
+		expect(text).not.toContain("Spent");
+	});
+	it("prefers a plan's route to the same model on a key", () => {
+		const onPlan = model({ id: "p", label: "Twin", billing: "plan" });
+		const onKey = model({ id: "k", label: "Twin", billing: "key" });
+		const picked = pickSubagentModel({
+			request: "Twin",
+			pool: withheldPaidModels([onKey, onPlan], plan.id, true),
+		});
+		expect(picked).toMatchObject({ ok: true, model: { listedModelId: "p" } });
 	});
 	it("treats a lead it does not know as one on a plan", () => {
 		expect(usable(withheldPaidModels(all, "gone", true))).toEqual([
@@ -239,7 +275,7 @@ describe("withheldPaidModels: a paid API key is never spent unasked", () => {
 			grokPlan.id,
 		]);
 	});
-	it("holds back a login that may be a key, except for a lead on that same login", () => {
+	it("holds back a login that may be a key, except the model the lead runs on", () => {
 		const grok = model({ id: "local/xai/grok-5" });
 		const grokMini = model({ id: "local/xai/grok-5-mini" });
 		const paid = model({ id: "local/openai/gpt-6-luna", billing: "key" });
@@ -250,7 +286,6 @@ describe("withheldPaidModels: a paid API key is never spent unasked", () => {
 		]);
 		expect(usable(withheldPaidModels(here, grok.id, true))).toEqual([
 			grok.id,
-			grokMini.id,
 			codex.id,
 		]);
 	});

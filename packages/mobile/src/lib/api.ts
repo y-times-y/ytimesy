@@ -19,12 +19,23 @@ export class ApiError extends Error {
 	constructor(
 		readonly kind: ApiErrorKind,
 		message: string,
+		/** The HTTP status of a refusal, where a screen acts on it. */
+		readonly status?: number,
 	) {
 		super(message);
 	}
 }
 
 const REQUEST_TIMEOUT_MS = 60_000;
+/** Some of these start a sleeping machine before they answer. */
+const SLOW_TIMEOUT_MS = 180_000;
+const SLOW: ReadonlySet<keyof typeof SERVER_FUNCTIONS> = new Set([
+	"send",
+	"wakeMachine",
+	"openPreview",
+	"sharePreview",
+	"push",
+]);
 /** The server stops turns and removes every file of the account first. */
 const DELETION_TIMEOUT_MS = 300_000;
 
@@ -48,7 +59,8 @@ export function watchSession(listener: (session: string | null) => void) {
 export function requestHeaders(): Record<string, string> {
 	return {
 		Origin: BASE_URL,
-		"User-Agent": `ytimesy-mobile/${APP_VERSION} (${Platform.OS})`,
+		// A computer names the device by this when it asks to show its threads.
+		"User-Agent": `ytimesy-mobile/${APP_VERSION} (${Platform.OS === "ios" ? "iPhone" : "Android"})`,
 		...(session ? { Cookie: session } : {}),
 	};
 }
@@ -68,7 +80,11 @@ async function request(
 ) {
 	const sentWith = session;
 	const abort = new AbortController();
-	const timeout = setTimeout(() => abort.abort(), patience);
+	let late = false;
+	const timeout = setTimeout(() => {
+		late = true;
+		abort.abort();
+	}, patience);
 	let response: Response;
 	try {
 		response = await fetch(`${BASE_URL}${path}`, {
@@ -84,7 +100,9 @@ async function request(
 	} catch {
 		throw new ApiError(
 			"offline",
-			"No connection. Check your network and try again.",
+			late
+				? "This is taking longer than usual. Try again in a moment."
+				: "No connection. Check your network and try again.",
 		);
 	} finally {
 		clearTimeout(timeout);
@@ -102,13 +120,15 @@ async function request(
 }
 
 const answered = (status: number) =>
-	new ApiError("server", `The server answered ${status}.`);
+	new ApiError("server", `The server answered ${status}.`, status);
 
 async function readJson<T>(response: Response): Promise<T> {
 	const text = await response.text();
 	if (!response.ok) {
 		const said = refusalText(text);
-		throw said ? new ApiError("server", said) : answered(response.status);
+		throw said
+			? new ApiError("server", said, response.status)
+			: answered(response.status);
 	}
 	try {
 		return JSON.parse(text) as T;
@@ -148,6 +168,35 @@ async function sendJson<T>(
 	);
 }
 
+/** The first question to a computer waits there for a person to allow it. */
+const COMPUTER_TIMEOUT_MS = 90_000;
+
+/** An answer relayed from a computer, line by line; a refusal has a code. */
+export async function postLines(
+	path: string,
+	body: unknown,
+	refused: (code: string) => Error,
+) {
+	const response = await request(
+		path,
+		{
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		},
+		COMPUTER_TIMEOUT_MS,
+	);
+	const text = await response.text();
+	if (response.ok) return text;
+	let code: unknown;
+	try {
+		code = (JSON.parse(text) as { error?: unknown }).error;
+	} catch {
+		// Not the server's own words.
+	}
+	throw typeof code === "string" ? refused(code) : answered(response.status);
+}
+
 /** Deletes the signed-in account; `confirmation` is what the person typed. */
 export async function deleteAccountCall(confirmation: string) {
 	await readJson(
@@ -184,16 +233,23 @@ export async function call<T>(
 	const [id, payload] = await Promise.all([functionId(fn), encodeCall(data)]);
 	const path = `/_serverFn/${id}`;
 	const headers = { "x-tsr-serverFn": "true" };
+	const patience = SLOW.has(name) ? SLOW_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
 	const response =
 		fn.method === "GET"
-			? await request(`${path}?payload=${encodeURIComponent(payload)}`, {
-					headers,
-				})
-			: await request(path, {
-					method: "POST",
-					headers: { ...headers, "Content-Type": "application/json" },
-					body: payload,
-				});
+			? await request(
+					`${path}?payload=${encodeURIComponent(payload)}`,
+					{ headers },
+					patience,
+				)
+			: await request(
+					path,
+					{
+						method: "POST",
+						headers: { ...headers, "Content-Type": "application/json" },
+						body: payload,
+					},
+					patience,
+				);
 	const text = await response.text();
 	if (response.headers.get("x-tss-raw"))
 		throw text.trim()

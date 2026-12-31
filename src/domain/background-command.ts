@@ -17,6 +17,8 @@ export type BackgroundCommandRecord = {
 	readonly label: string;
 	/** Epoch ms. */
 	readonly startedAt: number;
+	/** The agent waits for it (wake_me): the chat shows what for, with Cancel. */
+	readonly wake?: true;
 	/** Set once it exited: its exit status, or "interrupted" when none was recorded. */
 	readonly exitCode?: number | "interrupted";
 	/** Epoch ms; set with exitCode. */
@@ -36,21 +38,47 @@ export type BackgroundCommandStatus = "running" | "exited" | "failed";
 
 const LABEL_MAX_CHARACTERS = 60;
 
-/** A short label for a command: its first meaningful line, without a leading `cd … &&`. */
+/** A short label for a command: its first meaningful line, without a leading `cd …`. */
 export function backgroundCommandLabel(command: string): string {
 	const line =
 		command
 			.split("\n")
 			.map((part) => part.trim())
-			.find((part) => part && !part.startsWith("#")) ?? "";
+			.find(
+				(part) => part && !part.startsWith("#") && !/^cd\s+[^;&|]+$/.test(part),
+			) ?? "";
 	const text = line
-		.replace(/^(cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*&&\s*)+/, "")
+		.replace(/^(cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*)+/, "")
 		.replace(/\s+/g, " ")
 		.trim();
 	if (!text) return "command";
 	return text.length > LABEL_MAX_CHARACTERS
 		? `${text.slice(0, LABEL_MAX_CHARACTERS - 1)}…`
 		: text;
+}
+
+/** The record of a tool result that started a background command, by itself (lean-engine.ts) or to wait for it (chat-wake-tool.ts). */
+export function startedBackgroundRecord(
+	value: unknown,
+	now: number,
+): BackgroundCommandRecord | null {
+	const output = value as Record<string, unknown> | null;
+	if (
+		output?.background !== true ||
+		output.status !== "running" ||
+		typeof output.id !== "string" ||
+		typeof output.command !== "string"
+	)
+		return null;
+	return {
+		id: output.id,
+		label:
+			typeof output.label === "string"
+				? output.label
+				: backgroundCommandLabel(output.command),
+		startedAt: now,
+		...(output.wake === true ? { wake: true as const } : {}),
+	};
 }
 
 export function backgroundCommandStatus(
@@ -90,6 +118,7 @@ export type RunningBackgroundCommand = {
 	readonly id: string;
 	readonly label: string;
 	readonly startedAt: number;
+	readonly wake?: true;
 	readonly status: "running";
 };
 
@@ -120,10 +149,63 @@ export function runningBackgroundCommands(
 			id: record.id,
 			label: record.label,
 			startedAt: record.startedAt,
+			...(record.wake ? { wake: true as const } : {}),
 			status: "running",
 		});
 	}
 	return [...running.values()].sort((a, b) => a.startedAt - b.startedAt);
+}
+
+/**
+ * What the computer that keeps a chat says runs in it: every command its
+ * timeline left open when `at` was read. The open chat keeps older turns as
+ * they were when they were read, so their cards alone do not say an end.
+ */
+export type OpenCommands = {
+	/** Epoch ms. A command started later (by the turn that runs now) is not judged by this. */
+	readonly at: number;
+	readonly running: readonly BackgroundCommandRecord[];
+};
+
+/** The commands that run, by the computer's word, and by the cards for what started after it. */
+export function runningCommandsOfHeldChat(
+	items: readonly SessionItem[],
+	open: OpenCommands | undefined,
+	now: number,
+	maxSeconds: number,
+): RunningBackgroundCommand[] {
+	const shown = runningBackgroundCommands(items, now, maxSeconds);
+	if (!open) return shown;
+	const said = open.running
+		.filter(
+			(record) =>
+				isClaudeCommandId(record.id) ||
+				now - record.startedAt <= maxSeconds * 1000,
+		)
+		.map(
+			({ id, label, startedAt, wake }): RunningBackgroundCommand => ({
+				id,
+				label,
+				startedAt,
+				...(wake ? { wake } : {}),
+				status: "running",
+			}),
+		);
+	// A card shown here may already say the end of one the word still names.
+	const ended = new Set(
+		items.flatMap((item) =>
+			item.kind === "dynamicToolCall" && item.background?.exitCode !== undefined
+				? [item.background.id]
+				: [],
+		),
+	);
+	const known = new Set(said.map(({ id }) => id));
+	return [
+		...said.filter(({ id }) => !ended.has(id)),
+		...shown.filter(
+			({ id, startedAt }) => startedAt > open.at && !known.has(id),
+		),
+	].sort((a, b) => a.startedAt - b.startedAt);
 }
 
 /** Whether the timeline records a background command that has not exited yet. */

@@ -1,4 +1,5 @@
 import { guestMemoryPolicyScript } from "./guest-memory-policy";
+import { guestWakePolicyScript } from "./guest-wake-policy";
 
 /**
  * Cloud metadata endpoints a guest must never reach: the provider answers on
@@ -49,10 +50,11 @@ done`;
 
 /**
  * Runs the block as root from the builder's user (passwordless sudo). The
- * memory policy goes in the same call: it too needs root on every machine.
+ * memory and wake policies go in the same call: they too need root on every
+ * machine. The wake policy is for later wakes, so nothing waits for it.
  */
 export function guestMetadataBlockCommand() {
-	return `sudo -n bash -c "$(printf %s ${Buffer.from(`${GUEST_METADATA_BLOCK_SCRIPT}\n${guestMemoryPolicyScript()}`, "utf8").toString("base64")} | base64 -d)"`;
+	return `sudo -n bash -c "$(printf %s ${Buffer.from(`${GUEST_METADATA_BLOCK_SCRIPT}\n${guestMemoryPolicyScript()}\n{\n${guestWakePolicyScript()}\n} </dev/null >/dev/null 2>&1 &`, "utf8").toString("base64")} | base64 -d)"`;
 }
 
 /**
@@ -62,11 +64,14 @@ export function guestMetadataBlockCommand() {
  * (no-new-privileges), so the root block above always failed there and the
  * turn never started (2026-11-30). Its guard verifies instead, as the
  * workspace user: every destination must be unreachable, or it fails closed.
- * A probe that hangs (a DROP) or is refused counts as blocked; all run at once, 2 s at most.
+ * A probe that hangs (a DROP) or is refused counts as blocked. The host drops,
+ * so every probe runs to its limit and every step of an EC2 chat waits for it:
+ * half a second, where an address on the same machine answers in about a
+ * millisecond. It was 2 s, the largest wait of those steps (2026-12-30).
  */
 export const GUEST_METADATA_PROBE_SCRIPT = `set -u
 probe() {
-  if timeout 2 bash -c 'exec 3<>"/dev/tcp/$1/80"' _ "$1" 2>/dev/null; then
+  if timeout 0.5 bash -c 'exec 3<>"/dev/tcp/$1/80"' _ "$1" 2>/dev/null; then
     echo "ytimesy: cloud metadata at $1 is reachable from this workspace" >&2; return 1
   fi
 }

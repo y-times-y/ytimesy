@@ -1,9 +1,10 @@
 import type { ModelMessage } from "ai";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	CONTEXT_SUMMARY_INSTRUCTIONS,
 	compactApiHistory,
 	contextMeasurement,
+	contextParts,
 	contextTokenPressure,
 	EMPTY_SUMMARY_NOTICE,
 	estimateContextTokens,
@@ -601,4 +602,48 @@ it("replaces the history with a notice pointing at the archive when the summary 
 	const summary = long.messages.find((message) => message.role === "assistant");
 	expect(String(summary?.content).length).toBeLessThan(17_000);
 	expect(String(summary?.content)).toContain("cut by the runtime");
+});
+
+describe("what fills the context", () => {
+	const history = [
+		{ role: "user", content: "a".repeat(3_000) },
+		{
+			role: "assistant",
+			content: [
+				{ type: "text", text: "b".repeat(3_000) },
+				{
+					type: "tool-call",
+					toolCallId: "1",
+					toolName: "bash",
+					input: { command: "ls" },
+				},
+			],
+		},
+		{
+			role: "tool",
+			content: [
+				{
+					type: "tool-result",
+					toolCallId: "1",
+					toolName: "bash",
+					output: { type: "text", value: "c".repeat(30_000) },
+				},
+			],
+		},
+	] as ModelMessage[];
+
+	it("shares the measured total out between instructions, messages and work", () => {
+		const parts = contextParts(history, 2_000, 8_000);
+		expect(parts.instructions + parts.messages + parts.work).toBe(8_000);
+		expect(parts.work).toBeGreaterThan(parts.messages * 3);
+		expect(parts.messages).toBeGreaterThan(800);
+		expect(parts.instructions).toBeGreaterThan(800);
+	});
+	it("is all instructions before anything was said", () => {
+		expect(contextParts([], 2_000, 1_500)).toEqual({
+			instructions: 1_500,
+			messages: 0,
+			work: 0,
+		});
+	});
 });

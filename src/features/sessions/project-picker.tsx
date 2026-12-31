@@ -1,4 +1,4 @@
-import { ChevronDown, Folder, GitBranch, Plus, Search } from "lucide-react";
+import { Check, ChevronDown, Folder } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
 import {
 	Popover,
@@ -6,8 +6,9 @@ import {
 	PopoverTrigger,
 } from "#/components/ui/popover";
 import { projectChoices } from "#/domain/add-project";
-import type { Project } from "#/domain/projects";
+import { type Project, projectFolderName } from "#/domain/projects";
 import { AddProjectPanel } from "../projects/add-project-panel";
+import { useMenuPlace } from "./menu-shift";
 
 export function ProjectPicker({
 	projects,
@@ -17,6 +18,7 @@ export function ProjectPicker({
 	onOpenChange,
 	adding: addingRequested,
 	onAddingChange,
+	headline = false,
 }: {
 	projects: Project[];
 	selectedProject?: Project;
@@ -26,6 +28,8 @@ export function ProjectPicker({
 	/** The picker shows the add-project flow (folder, GitHub, new repository, several) instead of the list. */
 	adding?: boolean;
 	onAddingChange?: (adding: boolean) => void;
+	/** The picker is the project's name in the new chat's headline (new-chat-headline.tsx). */
+	headline?: boolean;
 }) {
 	const listId = useId();
 	const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
@@ -43,6 +47,7 @@ export function ProjectPicker({
 	const [query, setQuery] = useState("");
 	const [activeIndex, setActiveIndex] = useState(0);
 	const input = useRef<HTMLInputElement>(null);
+	const { trigger, side, shift, edges } = useMenuPlace(pickerOpen, 380);
 	const choices = useMemo(
 		() =>
 			projectChoices({
@@ -58,6 +63,11 @@ export function ProjectPicker({
 		selectedProject?.name ||
 		selectedProject?.fullName ||
 		(firstProject ? FIRST_PROJECT_LABEL : CHOOSE_PROJECT_LABEL);
+
+	const shownLabel =
+		headline && selectedProject
+			? projectFolderName(triggerLabel)
+			: triggerLabel;
 
 	function reset() {
 		setQuery("");
@@ -81,23 +91,27 @@ export function ProjectPicker({
 			}}
 		>
 			<PopoverTrigger
+				ref={trigger}
 				className="context-select project-select"
 				aria-label="Project"
 				// No project yet: the workspace's one call to action, drawn as a pill.
-				data-empty={firstProject || undefined}
+				data-empty={firstProject || (headline && !selectedProject) || undefined}
 				title={triggerLabel}
 			>
-				<Folder size={14} aria-hidden="true" />
-				<span>{triggerLabel}</span>
+				{headline && selectedProject ? null : (
+					<Folder size={14} aria-hidden="true" />
+				)}
+				<span>{shownLabel}</span>
 				<ChevronDown className="size-3" />
 			</PopoverTrigger>
 			<PopoverContent
-				side="bottom"
+				side={side}
 				align="start"
-				collisionPadding={12}
-				// Always opens below the trigger and scrolls within the space there.
+				alignOffset={shift}
+				collisionPadding={edges}
+				// Placed by useMenuPlace; it scrolls within the space there.
 				avoidCollisions={false}
-				className="project-picker"
+				className="project-picker project-picker-plain"
 				data-adding={showAdding || undefined}
 				onOpenAutoFocus={(event) => {
 					event.preventDefault();
@@ -114,7 +128,6 @@ export function ProjectPicker({
 				{showAdding ? null : (
 					<>
 						<label className="model-picker-search project-picker-search">
-							<Search size={16} aria-hidden="true" />
 							<input
 								ref={input}
 								type="search"
@@ -146,7 +159,6 @@ export function ProjectPicker({
 								}
 							/>
 						</label>
-						<hr className="project-picker-divider" />
 						<div
 							id={listId}
 							className="project-picker-list"
@@ -178,8 +190,7 @@ export function ProjectPicker({
 							className="project-picker-new"
 							onClick={() => setAddingProject(true)}
 						>
-							<Plus size={16} aria-hidden="true" />
-							New project
+							New project…
 						</button>
 					</>
 				)}
@@ -188,10 +199,13 @@ export function ProjectPicker({
 	);
 }
 
+/** What a folder's row says where a repository's row names its owner, so the two read differently. */
+export const LOCAL_FOLDER_LABEL = "This computer";
+
 /**
- * One project: its name, the owner small beside it for a repository. A
- * repository (kept in the cloud) has the branch icon, a folder on this
- * computer the folder icon, so the two read differently.
+ * One project: its name, and quietly at the end the owner of a repository or
+ * that it is a folder on this computer. The same plain row as every other
+ * menu (menu-select.tsx): words, and a check on the chosen one.
  */
 export function ProjectRow({
 	id,
@@ -227,15 +241,13 @@ export function ProjectRow({
 			onMouseMove={onHover}
 			title={owner ? `${owner}/${name}` : name}
 		>
-			{local ? (
-				<Folder size={16} aria-hidden="true" />
-			) : (
-				<GitBranch size={16} aria-hidden="true" />
-			)}
 			<span className="project-picker-name">
 				<strong>{name}</strong>
-				{owner ? <small>{owner}</small> : null}
+				{local || owner ? (
+					<small>{local ? LOCAL_FOLDER_LABEL : owner}</small>
+				) : null}
 			</span>
+			{selected ? <Check size={12} aria-hidden="true" /> : null}
 		</button>
 	);
 }

@@ -958,6 +958,17 @@ describe("predictFreestyleSkipped", () => {
 		expect(await predict({ running: running({ platformRunning: 16 }) })).toBe(
 			true,
 		);
+		// Where the first turn runs is decided at placement's own cap.
+		const exact = (platformRunning: number) =>
+			predictFreestyleSkipped({
+				userId: "user",
+				ec2: ec2On,
+				reads: reads({ running: running({ platformRunning }) }),
+				now: NOW,
+				exact: true,
+			});
+		expect(await exact(24)).toBe(false);
+		expect(await exact(36)).toBe(true);
 	});
 
 	it("says yes at the estimated storage overflow line", async () => {

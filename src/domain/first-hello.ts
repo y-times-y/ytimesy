@@ -26,7 +26,8 @@ export type RepositoryAttention = {
 };
 
 export type HelloFinding = {
-	readonly line: string;
+	/** Null when there is nothing worth saying. */
+	readonly line: string | null;
 	/** What the button says and the message it sends; null when nothing needs doing. */
 	readonly action: { readonly label: string; readonly request: string } | null;
 };
@@ -42,7 +43,6 @@ export function showFirstHello(input: {
 	return input.projectCount === 1 && input.chatCount === 0;
 }
 
-const NEXT = "What would you like to work on?";
 const MAX_CHECK_NAME = 60;
 
 /** A check's name is written by whoever set up the repository's CI: one short plain line. */
@@ -58,11 +58,9 @@ function checkName(name: string) {
 
 /** The one thing worth saying about a repository: a broken default branch first, then pull requests. */
 export function repositoryFinding(
-	repositoryName: string,
 	attention: RepositoryAttention | null,
 ): HelloFinding {
-	if (!attention)
-		return { line: `${repositoryName} is ready. ${NEXT}`, action: null };
+	if (!attention) return { line: null, action: null };
 	const { failed, passed, pending } = attention.checks;
 	const branch = attention.defaultBranch;
 	const first = failed[0];
@@ -100,11 +98,8 @@ export function repositoryFinding(
 			},
 		};
 	if (passed > 0 && pending === 0)
-		return {
-			line: `${repositoryName} is in good shape: every check passes on ${branch}. ${NEXT}`,
-			action: null,
-		};
-	return { line: `${repositoryName} is ready. ${NEXT}`, action: null };
+		return { line: `Every check passes on ${branch}.`, action: null };
+	return { line: null, action: null };
 }
 
 /** "Hi Maya." from the account's name, or "Hi." when it has none worth saying. */

@@ -103,6 +103,14 @@ function routeTurnBox(
 			: {}),
 		replay: host.replay,
 		origins: () => parseEdgeUrls(host.config.YTIMESY_ORIGIN_URLS),
+		claimOrigins: (boxId) => {
+			const boxes = String(host.config.YTIMESY_CLAIM_ORIGIN_BOXES ?? "")
+				.split(",")
+				.map((id) => id.trim());
+			return boxes.includes("*") || boxes.includes(boxId)
+				? parseEdgeUrls(host.config.YTIMESY_CLAIM_ORIGIN_URLS)
+				: [];
+		},
 		// Every box socket ends HERE, so a turn's progress, renewals and
 		// Claude tool relay never wake the chat's Durable Object. The socket
 		// holds one database scope for its life (host.socketScope).

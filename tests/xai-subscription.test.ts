@@ -73,6 +73,9 @@ beforeAll(async () => {
 		"20261102150000_xai_plan_usage.sql",
 	])
 		await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
+	await db.exec(
+		"alter table model_connection add column limited_until timestamptz",
+	);
 }, 120_000);
 afterAll(() => db.close());
 

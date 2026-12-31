@@ -438,7 +438,7 @@ export async function agentMessageDeps(
 				: null;
 		},
 		superAgent: superAgentById,
-		sendsLastHour: sends.agentSendsLastHour,
+		sentTo: sends.agentSendsTo,
 		recordSend: sends.recordAgentSend,
 		send: async (scope, message) => {
 			if (!machines)
@@ -584,8 +584,6 @@ export function ySquaredTools(input: {
 			.then((place) => (place?.place === "device" ? place.deviceId : null))
 			.catch(() => null));
 	let starts = 0;
-	/** Messages to other agents in this turn (AGENT_SENDS_PER_TURN). */
-	let agentSends = 0;
 	/**
 	 * The crew this Y² reads and wakes by: the project's for the cloud Y²; a
 	 * computer's Y² has its own, keyed by its chat id (so a thread on that
@@ -1675,14 +1673,10 @@ export function ySquaredTools(input: {
 					exchange: exchangeOfTurn(items),
 					askFirst: self?.askFirst ?? false,
 					startedByWake: Boolean(lastAsk && "wake" in lastAsk && lastAsk.wake),
-					sentThisTurn: agentSends,
-					// The hourly cap is counted where the database is.
-					sentLastHour: 0,
 				});
 				if (!decided.ok) return decided.reason;
 				if (!deps.messageAgent)
 					return "Other Super agents cannot be reached from here.";
-				agentSends++;
 				const exchangeId =
 					decided.exchangeId ?? randomUUID().replace(/-/g, "").slice(0, 10);
 				return deps.messageAgent({

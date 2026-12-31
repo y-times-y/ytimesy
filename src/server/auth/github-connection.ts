@@ -1,6 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { isTestAccountId } from "#/domain/test-account";
-import type { GithubConnectionFailureReason } from "../../domain/github-connection-callback";
+import {
+	appGithubState,
+	type GithubConnectionFailureReason,
+} from "../../domain/github-connection-callback";
 import { githubAppIdentityMatchesSignIn } from "../../domain/github-sign-in";
 import { database } from "../adapters/database";
 import { exchangeGithubToken, githubClient } from "../adapters/github";
@@ -19,8 +22,13 @@ export class GithubConnectionFailure extends Error {
 const hash = (value: string) =>
 	createHash("sha256").update(value).digest("hex");
 const callbackUrl = () => `${serverConfig().APP_URL}/api/github/callback`;
-export async function startGithubConnection(userId: string) {
-	const state = randomBytes(32).toString("base64url");
+export async function startGithubConnection(
+	userId: string,
+	/** The phone app: GitHub's answer goes back to it, and it finishes. */
+	options: { readonly fromApp?: boolean } = {},
+) {
+	const random = randomBytes(32).toString("base64url");
+	const state = options.fromApp ? appGithubState(random) : random;
 	const verifier = randomBytes(32).toString("base64url");
 	await database().query(
 		"delete from github_oauth_state where expires_at < now()",

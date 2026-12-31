@@ -139,9 +139,11 @@ describe("the plugin host", () => {
 		host.hook("turn.started", {});
 		host.hook("turn.finished", { chatId: "c1" });
 		const { readFileSync, existsSync } = await import("node:fs");
-		for (let i = 0; i < 50 && !existsSync(marker); i++)
+		// The file exists, empty, a moment before its text is written.
+		const seen = () => (existsSync(marker) ? readFileSync(marker, "utf8") : "");
+		for (let i = 0; i < 50 && !seen(); i++)
 			await new Promise((r) => setTimeout(r, 100));
-		expect(readFileSync(marker, "utf8")).toBe("c1");
+		expect(seen()).toBe("c1");
 		expect(host.state("listener")).toMatchObject({ state: "running" });
 		host.stopAll();
 	}, 90_000);

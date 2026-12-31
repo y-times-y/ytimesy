@@ -4,6 +4,7 @@
 // the scripted leads write [rehearsal:<role>] into their briefs.
 import { HARNESS_EXPLORE_HEADING } from "../../src/domain/sidekick";
 import type { AgentScript, Reply, ScriptContext } from "./fake-codex";
+import { DIES_AT, type MachineTrouble } from "./vm";
 
 export type Check = { name: string; ok: boolean; detail?: string };
 
@@ -20,7 +21,10 @@ export type ScenarioId =
 	| "subagents"
 	| "share"
 	| "rigor"
-	| "fork";
+	| "fork"
+	| "machine-slow-wake"
+	| "machine-refused-start"
+	| "machine-dies-mid-turn";
 
 export type Scenario = {
 	readonly id: ScenarioId;
@@ -29,6 +33,8 @@ export type Scenario = {
 	/** The chat's reasoning effort (the model's default when unset). */
 	readonly reasoning?: string;
 	readonly scripts: AgentScript[];
+	/** What goes wrong with the chat's machine (vm.ts). */
+	readonly trouble?: MachineTrouble;
 	/** Later user messages, each sent once the chat settled after the one before. */
 	readonly followUps?: readonly string[];
 	/** Memory on (full mode) for the scenario's user, with this repo content. */
@@ -376,10 +382,12 @@ return JSON.stringify({ who, copy, write });`);
 
 /** Reports from writers arrive as user-role messages naming the patch. */
 function reports(context: ScriptContext) {
-	return context.userTexts
-		.slice(1)
-		.map((text) => /[^\s`'"()]+\.patch\b/.exec(text)?.[0])
-		.filter((path): path is string => Boolean(path));
+	return context.userTexts.slice(1).flatMap((text) => [
+		// Helpers that finish together report in one message.
+		...new Set(
+			[...text.matchAll(/[^\s`'"()]+\.patch\b/g)].map(([path]) => path),
+		),
+	]);
 }
 
 function leadScript(tag: string): AgentScript {
@@ -1122,8 +1130,50 @@ function forkBuilderScript(tag: string): AgentScript {
 	};
 }
 
+// ---------------------------------------------------------------------------
+// Machine trouble: the person's message is answered all the same.
+
+/** What the machine prints once the command really ran. */
+export const MACHINE_ANSWER = "machine-answered-42";
+
+function machineScript(tag: string): AgentScript {
+	return {
+		name: tag,
+		match: (first) => first.includes(`[rehearsal:${tag}]`),
+		reply: ({ step, last }) => {
+			if (step === 0) return bash("echo first-command");
+			if (last.some((call) => call.output.includes(MACHINE_ANSWER)))
+				return { text: "The machine answered." };
+			// Asked again when the machine went away under it, as a model does.
+			if (step < 6)
+				return bash(`echo machine-answered-$((40 + 2)) # ${DIES_AT}`);
+			return { text: "The machine never answered." };
+		},
+	};
+}
+
+const machineScenario = (trouble: MachineTrouble, title: string): Scenario => ({
+	id: `machine-${trouble}`,
+	title,
+	trouble,
+	variant: "codeMode=off",
+	scripts: [machineScript(`machine-${trouble}`)],
+});
+
 export function scenarios(): Scenario[] {
 	return [
+		machineScenario(
+			"slow-wake",
+			"m1. the chat's machine takes 25 s to wake: the message is answered",
+		),
+		machineScenario(
+			"refused-start",
+			"m2. the provider has no room for the machine twice: the message waits, then is answered",
+		),
+		machineScenario(
+			"dies-mid-turn",
+			"m3. the machine goes away under a command: it is started again and the message is answered",
+		),
 		{
 			id: "builder",
 			title:

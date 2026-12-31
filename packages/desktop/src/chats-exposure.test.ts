@@ -31,6 +31,8 @@ const READ_CHANNELS = [
 	"chatsSend",
 	"chatsQueued",
 	"chatsStop",
+	"chatsWakes",
+	"chatsReady",
 	"chatsUsage",
 ] as const;
 

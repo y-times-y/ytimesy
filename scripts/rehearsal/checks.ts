@@ -242,6 +242,30 @@ export async function checkScenario(
 			.filter((child) => child.agent_role === role)
 			.flatMap((child) => child.items);
 
+	if (id.startsWith("machine-")) {
+		check(
+			"the machine's trouble really happened",
+			(data.vms.troubles.get(data.vm)?.struck ?? 0) > 0,
+		);
+		check(
+			"the message was answered with what the machine printed",
+			items.some(
+				(item) =>
+					item.kind === "agentMessage" &&
+					has(item.text, "The machine answered."),
+			),
+			clip(JSON.stringify(items.slice(-3)), 900),
+		);
+		check("one turn, never started twice", data.rootTurns.length === 1);
+		check(
+			"nothing is left saying that the machine is being recovered",
+			!items.some(
+				(item) =>
+					item.kind === "notice" && item.id?.endsWith(":machine-recovery"),
+			),
+		);
+	}
+
 	if (id === "builder") {
 		check(
 			"builder made its scripted model calls",
@@ -1571,19 +1595,10 @@ export async function checkScenario(
 			);
 		}
 		const saves = data.memoryJobs.filter((job) => job.action === "save");
-		const children = new Set(data.children.map((child) => child.id));
+		// The main agent writes memory itself, during its turn (turn-memory.ts).
 		check(
-			"memory: the root chat's save hook was queued",
-			saves.some((job) => job.sessionId === data.sessionId),
-			JSON.stringify(data.memoryJobs),
-		);
-		check(
-			"memory: no save hook ran for a subagent",
-			saves.every(
-				(job) =>
-					job.sessionId === data.sessionId &&
-					!(job.sessionId && children.has(job.sessionId)),
-			),
+			"memory: no separate save job was queued",
+			saves.length === 0,
 			JSON.stringify(saves),
 		);
 	}

@@ -1,0 +1,51 @@
+# Whole cloud messages, offline (scripts/rehearsal): the real server code, a
+# local database with every migration, Docker containers in place of the
+# machines and a scripted model in place of the provider. No secret, no spend.
+name: Cloud rehearsal
+
+on:
+  pull_request:
+    paths:
+      - "src/server/**"
+      - "src/domain/**"
+      - "scripts/rehearsal/**"
+      - "supabase/migrations/**"
+      - ".github/workflows/cloud-rehearsal.yml"
+  schedule:
+    - cron: "40 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Git identity
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+      - name: Cloud messages, and a machine in trouble
+        run: pnpm rehearsal --scenario machine-slow-wake,machine-refused-start,machine-dies-mid-turn,builder,subagents,share
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rehearsal
+          path: .ytimesy/rehearsal
+          include-hidden-files: true
+          if-no-files-found: ignore

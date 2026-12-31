@@ -181,6 +181,20 @@ export function createTurnBoxEdgeOps(
 			scope(() => localDeviceActive(userId, deviceId)),
 		registerDevice: (userId, deviceId, input) =>
 			scope(() => touchLocalDevice(userId, deviceId, input)),
+		askBeforePaid: (userId) =>
+			scope(async () => {
+				const { loadModelFailoverPreferences } = await import(
+					"./model-failover-preferences"
+				);
+				return (await loadModelFailoverPreferences(userId)).askBeforePaid;
+			}).catch(() => true),
+		switchesModels: (userId) =>
+			scope(async () => {
+				const { loadModelFailoverPreferences } = await import(
+					"./model-failover-preferences"
+				);
+				return (await loadModelFailoverPreferences(userId)).enabled;
+			}).catch(() => true),
 		// Moving a local-only chat (docs/design/local-only-chats.md, 4.6).
 		deviceMove: async (userId, _deviceId, request) => {
 			const [{ deviceMove }, { liveDeviceMovePorts }] = await Promise.all([
@@ -356,11 +370,9 @@ export function createTurnBoxEdgeOps(
 				const machines = options.machines;
 				// A local chat's work stays in its worktree on the user's
 				// computer: nothing to push from here (docs/local-execution.md).
-				if (
-					machines &&
-					turn.executor !== "device" &&
-					(saved === "completed" || (saved === "cancelled" && input.publish))
-				)
+				// However it ended: a stopped or failed turn's next message starts
+				// too, and a failed helper is reported to its lead.
+				if (machines && turn.executor !== "device" && saved)
 					await afterBoxTurnSettled(
 						turn,
 						{

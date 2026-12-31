@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import { type Freestyle, FreestyleApiError, type VmData } from "freestyle";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { utcUsageMonth } from "../src/domain/infrastructure-usage";
@@ -18,8 +17,17 @@ import {
 	assertUsageWindowsOpen,
 	reserveInfrastructureUsage,
 	settleInfrastructureUsage,
+	spendReferralResetNow,
 	userInfrastructureUsage,
+	withUsageLock,
 } from "../src/server/adapters/infrastructure-usage";
+import {
+	defaultChatProject,
+	MIGRATED_DATABASE_TIMEOUT,
+	migratedDatabase,
+	seedProject,
+	seedUsers,
+} from "./support/migrated-database";
 
 let db: PGlite;
 const query = async (sql: string, params: unknown[] = []) => {
@@ -30,63 +38,21 @@ vi.mock("../src/server/adapters/database", () => ({
 	database: () => ({ query, connect: async () => ({ query, release() {} }) }),
 }));
 beforeAll(async () => {
-	db = new PGlite();
-	await db.exec(
-		"create role anon; create role authenticated; create table auth_user(id text primary key); insert into auth_user values('alice'),('bob'),('admin'); create table workspace(id uuid,user_id text); create table agent_session(id uuid,user_id text); create table environment_build(id uuid,workspace_id uuid); create table api_turn(id text,user_id text,state text,session_id text); insert into workspace values('00000000-0000-4000-8000-0000000000a1','alice'),('00000000-0000-4000-8000-0000000000a2','alice'); insert into environment_build values('00000000-0000-4000-8000-0000000000b1','00000000-0000-4000-8000-0000000000a1');",
+	db = await migratedDatabase();
+	await seedUsers(db, "alice", "bob", "admin");
+	await seedProject(db, "alice", {
+		workspaceId: "00000000-0000-4000-8000-0000000000a1",
+	});
+	await defaultChatProject(
+		db,
+		await seedProject(db, "alice", {
+			workspaceId: "00000000-0000-4000-8000-0000000000a2",
+		}),
 	);
-	await db.exec(
-		readFileSync(
-			"supabase/migrations/20261003020000_infrastructure_usage.sql",
-			"utf8",
-		),
+	await db.query(
+		"insert into environment_build(id,workspace_id,input_hash,sources,status) values('00000000-0000-4000-8000-0000000000b1','00000000-0000-4000-8000-0000000000a1','hash','[]','ready')",
 	);
-	await db.exec(
-		readFileSync(
-			"supabase/migrations/20261003021000_infrastructure_vm_identity.sql",
-			"utf8",
-		),
-	);
-	await db.exec(
-		readFileSync(
-			"supabase/migrations/20261003024000_infrastructure_zero_runtime.sql",
-			"utf8",
-		),
-	);
-	await db.exec(
-		readFileSync(
-			"supabase/migrations/20261013060000_infrastructure_vm_lease.sql",
-			"utf8",
-		),
-	);
-	await db.exec(
-		readFileSync(
-			"supabase/migrations/20261020130000_infrastructure_usage_windows.sql",
-			"utf8",
-		),
-	);
-	await db.exec(
-		readFileSync(
-			"supabase/migrations/20261026120000_infrastructure_usage_total.sql",
-			"utf8",
-		),
-	);
-	await db.exec(
-		readFileSync(
-			"supabase/migrations/20261110120000_infrastructure_usage_window_start.sql",
-			"utf8",
-		),
-	);
-	await db.exec(
-		readFileSync(
-			"supabase/migrations/20261114180000_infrastructure_usage_auto_reset.sql",
-			"utf8",
-		),
-	);
-	await db.exec(
-		`alter table auth_user add column email text, add column "emailVerified" boolean;` +
-			readFileSync("supabase/migrations/20261125150000_referral.sql", "utf8"),
-	);
-});
+}, MIGRATED_DATABASE_TIMEOUT);
 beforeEach(async () => {
 	vi.stubEnv("YTIMESY_ADMIN_USER_IDS", "admin");
 	vi.stubEnv("YTIMESY_USER_5H_MICRO_USD", "100");
@@ -95,7 +61,7 @@ beforeEach(async () => {
 	vi.stubEnv("YTIMESY_FLEET_LIFETIME_MICRO_USD", "1000");
 	vi.stubEnv("YTIMESY_INFRASTRUCTURE_ADMISSION", "false");
 	await db.exec(
-		"truncate referral_reward,referral,infrastructure_usage_window,infrastructure_vm_lease,infrastructure_vm_admission,infrastructure_usage_reservation,infrastructure_usage_adjustment,infrastructure_usage_policy,api_turn;",
+		"truncate referral_reward,referral,infrastructure_usage_window,infrastructure_vm_lease,infrastructure_vm_admission,infrastructure_usage_reservation,infrastructure_usage_adjustment,infrastructure_usage_policy,agent_session cascade;",
 	);
 });
 afterAll(async () => {
@@ -534,13 +500,21 @@ it("refuses new holds once a window is exhausted, but never work already running
 		resourceKey: "vm:ytimesy-ag-aaaaaaaabbbb4ccc",
 		hourlyMicroUsd: 200,
 	};
-	await query("insert into api_turn values('t0','alice','running','other')");
+	const runTurn = (id: string) =>
+		query(
+			"insert into api_turn(id,session_id,user_id,model_id,connection_revision,state) values(gen_random_uuid(),$1,'alice','fixture','fixture','running')",
+			[id],
+		);
+	const other = "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+	await query(
+		"insert into agent_session(id,user_id,harness) values($1,'alice','api'),($2,'alice','api')",
+		[session, other],
+	);
+	await runTurn(other);
 	await expect(
 		reserveInfrastructureUsage({ ...reservation(), ...own }),
 	).rejects.toThrow(/reached your weekly cloud usage limit/);
-	await query("insert into api_turn values('t1','alice','running',$1)", [
-		session,
-	]);
+	await runTurn(session);
 	await reserveInfrastructureUsage({ ...reservation(), ...own });
 	expect((await userInfrastructureUsage("alice")).reservedMicroUsd).toBe(240);
 	// Past the ceiling nothing extends, running or not; a hold that may shrink
@@ -901,32 +875,44 @@ async function earnReferralReset(userId: string, referredId = "bob") {
 	);
 }
 
-it("spends an earned referral reset once, when a new turn would be held back", async () => {
+const redeemedRewards = async () =>
+	(
+		await db.query(
+			"select 1 from referral_reward where redeemed_at is not null",
+		)
+	).rows.length;
+/** The person's "Use reset now". */
+const useResetNow = () =>
+	withUsageLock((client) => spendReferralResetNow(client, "alice", true));
+
+it("offers an earned referral reset to a held-back turn, and spends it once, only when the person chooses", async () => {
 	vi.stubEnv("YTIMESY_FLEET_MONTHLY_MICRO_USD", "1000");
 	await reserveInfrastructureUsage(reservation("alice", 100));
 	await earnReferralReset("alice");
+	// The refusal says one is ready and leaves it banked.
+	await expect(assertUsageWindowsOpen("alice")).rejects.toThrow(
+		/You have a reset ready\./,
+	);
+	expect(await redeemedRewards()).toBe(0);
+	expect(await useResetNow()).toEqual({ used: true });
 	await assertUsageWindowsOpen("alice");
+	expect(await useResetNow()).toEqual({ used: false, reason: "not_blocked" });
 	const reset = await db.query<{ reason: string }>(
 		"select reason from infrastructure_usage_adjustment where user_id='alice' and kind='window_reset'",
 	);
 	expect(reset.rows.length).toBeGreaterThan(0);
 	expect(reset.rows.every((row) => row.reason === "referral reset")).toBe(true);
-	expect(
-		(
-			await db.query<{ redeemed_at: Date | null }>(
-				"select redeemed_at from referral_reward",
-			)
-		).rows[0].redeemed_at,
-	).not.toBeNull();
+	expect(await redeemedRewards()).toBe(1);
 	// The reward is spent: the next time the window fills, the turn is held back as before.
 	await reserveInfrastructureUsage({
 		...reservation("alice", 100),
 		resourceKey: "vm:two",
 	});
 	await expect(assertUsageWindowsOpen("alice")).rejects.toThrow(/reached your/);
+	expect(await useResetNow()).toEqual({ used: false, reason: "none_ready" });
 });
 
-it("spends an earned referral reset when a machine start would be refused", async () => {
+it("offers an earned referral reset to a refused machine start, which goes ahead once it is used", async () => {
 	vi.stubEnv("YTIMESY_FLEET_MONTHLY_MICRO_USD", "1000");
 	await reserveInfrastructureUsage(reservation("alice", 100));
 	await expect(
@@ -936,19 +922,16 @@ it("spends an earned referral reset when a machine start would be refused", asyn
 		}),
 	).rejects.toThrow(/reached your/);
 	await earnReferralReset("alice");
-	await reserveInfrastructureUsage({
-		...reservation("alice", 50),
-		resourceKey: "vm:two",
-	});
-	expect(
-		Number(
-			(
-				await db.query<{ count: string }>(
-					"select count(*) from referral_reward where redeemed_at is not null",
-				)
-			).rows[0].count,
-		),
-	).toBe(1);
+	const start = () =>
+		reserveInfrastructureUsage({
+			...reservation("alice", 50),
+			resourceKey: "vm:two",
+		});
+	await expect(start()).rejects.toThrow(/You have a reset ready\./);
+	expect(await redeemedRewards()).toBe(0);
+	expect(await useResetNow()).toEqual({ used: true });
+	await start();
+	expect(await redeemedRewards()).toBe(1);
 });
 
 it("does not spend a referral reset while no window is exhausted", async () => {

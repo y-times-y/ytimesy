@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { desktopErrorMessage } from "#/domain/desktop-errors";
+import type { WorkspaceFilePreview } from "#/domain/file-preview";
 import type { FileChangeEntry } from "#/domain/session-item";
 import type {
 	WorkspaceExplorerListing,
@@ -25,8 +26,26 @@ export type LocalSaveResult =
 	| { conflict: true; version: string };
 
 /** The app's own words, without Electron's "Error invoking remote method" wrapper. */
-function bridgeReason(error: unknown) {
-	return new Error(desktopErrorMessage(error, "Could not save that file."));
+function bridgeReason(error: unknown, fallback = "Could not save that file.") {
+	return new Error(desktopErrorMessage(error, fallback));
+}
+
+/** Whether this app can open a file of the worktree (an older app cannot). */
+export function canOpenLocalFiles() {
+	return Boolean(desktopBridge()?.local?.openChatFile);
+}
+
+/** Opens a worktree file outside the page: media in its own app, anything else in its folder. */
+export async function openLocalFile(local: LocalChatFiles, path: string) {
+	try {
+		await desktopBridge()?.local?.openChatFile?.(
+			local.folder,
+			local.sessionId,
+			path,
+		);
+	} catch (error) {
+		throw bridgeReason(error, "Could not open that file.");
+	}
 }
 
 /** Saves the page's text over a worktree file, on this computer only; nothing goes to the server. */
@@ -92,6 +111,34 @@ export function localSourceQuery(local: LocalChatFiles, path?: string) {
 			if ("tooLarge" in file)
 				throw new Error("This file is too large to show.");
 			return { path, text: file.text, version: file.version };
+		},
+		staleTime: 0,
+		retry: false,
+	});
+}
+
+/** An image the chat names, read from this computer for its preview. */
+export function localImageQuery(local: LocalChatFiles, path: string) {
+	return queryOptions({
+		queryKey: ["local-chat-image", local.folder, local.sessionId, path],
+		queryFn: async (): Promise<WorkspaceFilePreview> => {
+			const read = desktopBridge()?.local?.readChatImage;
+			if (!read)
+				return {
+					kind: "unavailable",
+					reason: "Update the ytimesy app to see images here.",
+				};
+			try {
+				const image = await read(local.folder, local.sessionId, path);
+				return "tooLarge" in image
+					? { kind: "unavailable", reason: "This image is too large to show." }
+					: { kind: "image", dataUrl: image.dataUrl };
+			} catch (error) {
+				return {
+					kind: "unavailable",
+					reason: desktopErrorMessage(error, "Could not open that image."),
+				};
+			}
 		},
 		staleTime: 0,
 		retry: false,

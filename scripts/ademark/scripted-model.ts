@@ -26,8 +26,14 @@ export type Decision =
 			/** What the model says before the call, in the same answer (Messages API only). */
 			text?: string;
 			delayMs?: number;
+			/** The second half of the call's input is written once this is done. */
+			rest?: Promise<unknown>;
 	  }
-	| { status: number }
+	| {
+			status: number;
+			/** The plan's usage is used up, in the words each provider uses. */
+			spent?: true;
+	  }
 	| {
 			text: string;
 			delayMs?: number;
@@ -72,7 +78,20 @@ const delta = (text: string) =>
 	});
 
 type Block = { type?: string; text?: string; content?: unknown };
-const toolUse = (id: string, name: string, input: unknown, said = "") =>
+/** A text cut into `parts` pieces. */
+const pieces = (text: string, parts: number) => {
+	const size = Math.ceil(text.length / parts);
+	return Array.from({ length: parts }, (_, part) =>
+		text.slice(part * size, (part + 1) * size),
+	);
+};
+const toolUse = (
+	id: string,
+	name: string,
+	input: unknown,
+	said = "",
+	parts = 1,
+) =>
 	sse("message_start", {
 		message: {
 			id,
@@ -97,10 +116,14 @@ const toolUse = (id: string, name: string, input: unknown, said = "") =>
 		index: said ? 1 : 0,
 		content_block: { type: "tool_use", id: `toolu_${id}`, name, input: {} },
 	}) +
-	sse("content_block_delta", {
-		index: said ? 1 : 0,
-		delta: { type: "input_json_delta", partial_json: JSON.stringify(input) },
-	}) +
+	pieces(JSON.stringify(input), parts)
+		.map((partial_json) =>
+			sse("content_block_delta", {
+				index: said ? 1 : 0,
+				delta: { type: "input_json_delta", partial_json },
+			}),
+		)
+		.join("") +
 	sse("content_block_stop", { index: said ? 1 : 0 }) +
 	sse("message_delta", {
 		delta: { stop_reason: "tool_use", stop_sequence: null },
@@ -410,7 +433,9 @@ export async function startScriptedModel(
 				response.setHeader("content-type", "application/json");
 				return response.end(JSON.stringify({ rate_limit: null }));
 			}
-			if (url.includes("/codex/responses")) {
+			// xAI's API (a Grok plan) speaks the same Responses format.
+			const xai = url.startsWith("/xai/responses");
+			if (xai || url.includes("/codex/responses")) {
 				calls++;
 				const body = Buffer.concat(chunks).toString();
 				const facts = codexRequestFacts(body);
@@ -436,11 +461,24 @@ export async function startScriptedModel(
 				if (decision && "until" in decision && decision.until)
 					await decision.until;
 				if (decision && "status" in decision) {
-					response.writeHead(decision.status, {
+					response.writeHead(xai && decision.spent ? 403 : decision.status, {
 						"content-type": "application/json",
 					});
+					// xAI's own words for a used-up plan (a 403 that names the subscription).
+					if (xai && decision.spent)
+						return response.end(
+							JSON.stringify({
+								code: "personal-team-blocked:spending-limit",
+								error:
+									"You have run out of credits or need a Grok subscription. Add credits at https://grok.com/?_s=usage",
+							}),
+						);
 					return response.end(
-						JSON.stringify({ error: { message: "scripted outage" } }),
+						JSON.stringify({
+							error: decision.spent
+								? { type: "usage_limit_reached", resets_in_seconds: 3600 }
+								: { message: "scripted outage" },
+						}),
 					);
 				}
 				response.setHeader("content-type", "text/event-stream");
@@ -519,11 +557,26 @@ export async function startScriptedModel(
 						return response.end(
 							JSON.stringify({
 								type: "error",
-								error: { type: "overloaded_error", message: "scripted outage" },
+								error: decision.spent
+									? { type: "rate_limit_error", message: "scripted-spent" }
+									: { type: "overloaded_error", message: "scripted outage" },
 							}),
 						);
 					}
 					response.setHeader("content-type", "text/event-stream");
+					if (decision && "tool" in decision && decision.rest) {
+						const call = toolUse(
+							`msg_${calls}`,
+							decision.tool.name,
+							decision.tool.input,
+							decision.text,
+							2,
+						);
+						const half = call.lastIndexOf("event: content_block_delta");
+						response.write(call.slice(0, half));
+						await decision.rest;
+						return response.end(call.slice(half));
+					}
 					if (decision && "tool" in decision)
 						return response.end(
 							toolUse(
@@ -573,6 +626,8 @@ export async function startScriptedModel(
 		url: `http://127.0.0.1:${port}/v1`,
 		/** Where ChatGPT's Codex backend (https://chatgpt.com/backend-api) is answered. */
 		codexBackend: `http://127.0.0.1:${port}/codex-backend`,
+		/** Where xAI's API (https://api.x.ai/v1) is answered. */
+		xaiBackend: `http://127.0.0.1:${port}/xai`,
 		requests,
 		stop: () =>
 			new Promise<void>((resolve) => {

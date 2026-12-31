@@ -1,11 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { parsePeerMessage } from "../src/domain/thread-peer";
+import { NO_PEER_THREAD, parsePeerMessage } from "../src/domain/thread-peer";
 import { insertAgentSession } from "../src/server/adapters/agent-sessions";
 import { saveProject } from "../src/server/adapters/projects";
 import {
-	NO_PEER_THREAD,
 	readPeerThread,
 	sendPeerMessage,
 } from "../src/server/services/thread-peer-read";
@@ -58,20 +57,29 @@ const MIGRATIONS = [
 	"20261003020000_infrastructure_usage.sql",
 	"20261003021000_infrastructure_vm_identity.sql",
 	"20261026100000_agent_session_item.sql",
+	"20261026110000_agent_session_waiting_on.sql",
+	"20261105100000_agent_session_items_rev.sql",
 	"20261112120000_y_mode.sql",
 	"20261118120000_thread_number.sql",
+	"20261124150000_y_default_on.sql",
+	"20261129180000_machine_provider.sql",
+	"20261129240000_agent_session_items_tail.sql",
+	"20261130090000_transcript_rows_source.sql",
+	"20261205020000_chat_creation_rate.sql",
+	"20261212130000_agent_exchange_send.sql",
+	"20261226120000_agent_exchange_receiver.sql",
 ];
 
 beforeAll(async () => {
 	db = new PGlite();
 	await db.exec("create role anon; create role authenticated;");
 	await db.exec(
-		"create table api_turn(session_id uuid,state text); create table agent_peer_inbox(id text primary key,recipient_id uuid,message text,queued_send jsonb,accepted boolean not null default false,created_at timestamptz default now())",
+		"create table api_turn(session_id uuid,state text,executor text); create table agent_peer_inbox(id text primary key,recipient_id uuid,message text,queued_send jsonb,accepted boolean not null default false,created_at timestamptz default now())",
 	);
 	for (const file of MIGRATIONS)
 		await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
 	await db.exec(
-		"alter table agent_session drop constraint agent_session_harness_check; alter table agent_session add constraint agent_session_harness_check check (harness in ('codex','claude','opencode','api'))",
+		"alter table agent_session add column if not exists execution_place text; alter table agent_session drop constraint agent_session_harness_check; alter table agent_session add constraint agent_session_harness_check check (harness in ('codex','claude','opencode','api'))",
 	);
 	await db.exec(
 		`insert into auth_user(id,name,email,"emailVerified") values('alice','Alice','alice@example.test',true),('bob','Bob','bob@example.test',true)`,
@@ -159,11 +167,11 @@ it("reads and messages threads against the real schema, refusing everything else
 	).rows[0]?.thread_number;
 	expect(number).toBeGreaterThan(0);
 	expect(await read(`peer-main-${number}`)).toContain("PR #12 is ready");
-	expect(await read("not-a-thread")).toBe(NO_PEER_THREAD);
+	expect(await read("not-a-thread")).toContain(NO_PEER_THREAD);
 	for (const id of [elsewhere, helper, y2, a, crypto.randomUUID()])
-		expect(await read(id)).toBe(NO_PEER_THREAD);
-	expect(await read(bobThread)).toBe(NO_PEER_THREAD);
-	expect(await read(b, "bob")).toBe(NO_PEER_THREAD);
+		expect(await read(id)).toContain(NO_PEER_THREAD);
+	expect(await read(bobThread)).toContain(NO_PEER_THREAD);
+	expect(await read(b, "bob")).toContain(NO_PEER_THREAD);
 
 	const sent: { text: string }[] = [];
 	const send = async (...args: unknown[]) => {
@@ -177,6 +185,8 @@ it("reads and messages threads against the real schema, refusing everything else
 				id,
 				text: "Please rebase",
 				mode: "queue",
+				exchangeId: "x1",
+				hop: 1,
 				turnId: "turn-1",
 				machines: {} as never,
 			},
@@ -188,7 +198,10 @@ it("reads and messages threads against the real schema, refusing everything else
 		from: "Reader",
 		body: "Please rebase",
 	});
+	// The same words again at once are a loop, seen in the real table.
+	expect(await message(b)).toContain("Not sent again");
+	expect(sent).toHaveLength(1);
 	for (const id of [elsewhere, helper, y2, bobThread])
-		expect(await message(id)).toBe(NO_PEER_THREAD);
+		expect(await message(id)).toContain(NO_PEER_THREAD);
 	expect(sent).toHaveLength(1);
 });

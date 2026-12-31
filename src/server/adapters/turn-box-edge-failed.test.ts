@@ -9,6 +9,7 @@ import type { ApiTurn } from "./api-turns";
 const world = vi.hoisted(() => ({
 	settles: [] as (string | null)[],
 	reports: [] as unknown[],
+	after: [] as unknown[],
 }));
 vi.mock("./api-turns", async (original) => ({
 	...(await original<typeof import("./api-turns")>()),
@@ -18,7 +19,9 @@ vi.mock("./content-free-turns", () => ({
 	finalizeContentFreeTurn: async () => "failed",
 }));
 vi.mock("./turn-box-edge-work", () => ({
-	afterBoxTurnSettled: async () => undefined,
+	afterBoxTurnSettled: async (_turn: unknown, input: { state: string }) => {
+		world.after.push(input.state);
+	},
 	afterDeviceTurnSettled: async () => undefined,
 }));
 vi.mock("../services/interruption-monitoring", () => ({
@@ -48,6 +51,7 @@ const edge = createTurnBoxEdgeOps((run) => run());
 beforeEach(() => {
 	world.settles = [];
 	world.reports = [];
+	world.after = [];
 });
 
 describe("a failed turn of a turn server", () => {
@@ -93,6 +97,18 @@ describe("a failed turn of a turn server", () => {
 			failed("x"),
 		);
 		expect(world.reports).toEqual([]);
+	});
+
+	it("goes on however it ended: a waiting message starts, a subagent's failure is told", async () => {
+		// Left out, a message sent after Stop waited 72 s for the minute's sweep
+		// (2026-12-30), and a lead was not told that its subagent had failed.
+		const withMachines = createTurnBoxEdgeOps((run) => run(), {
+			machines: () => ({}) as never,
+		});
+		world.settles = ["failed", "cancelled", "completed", null];
+		for (let n = 0; n < 4; n += 1)
+			await withMachines.finalize(turn(), failed("x"));
+		expect(world.after).toEqual(["failed", "cancelled", "completed"]);
 	});
 
 	it("still settles when the cause is not one: only a short plain word list is kept", () => {

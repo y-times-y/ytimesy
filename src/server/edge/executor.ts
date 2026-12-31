@@ -182,6 +182,7 @@ import {
 	runQueuedJobs,
 	startBackgroundJob,
 	startClaimedTurn,
+	startJobFromChat,
 } from "./background-jobs";
 import {
 	answerClaudeCodeMcp,
@@ -1228,6 +1229,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		if (ended) this.endClaudeFeed(ended.turnId);
 		if (ended) takeClaudeTurnQuiet(ended.turnId);
 		this.vmQuiet.write(null);
+		this.forgetStepFailures();
 		this.ctx.storage.sql.exec("delete from turn_loop");
 		// A turn whose start found no crew scope still settles to its crew.
 		if (ended && !this.crewScope()) await this.resolveCrewScope(ended);
@@ -1362,6 +1364,13 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 	private stepWaitMessage: string | null = null;
 	/** Start refusals in a row whose cause waiting does not change (CERTAIN_START_ATTEMPTS). */
 	private certainRefusals = 0;
+	/** A step finished, or its turn ended: the next failure starts a new run. Kept, an abandoned turn failed the next message before its first step. */
+	private forgetStepFailures() {
+		this.stepFailureTransient = null;
+		this.stepFailuresSince = null;
+		this.stepWaitMessage = null;
+		this.certainRefusals = 0;
+	}
 	private async advanceTurn(alarmDelayMs = 0) {
 		const active = this.activeTurn();
 		if (!active) return this.wake("turn", null);
@@ -1453,7 +1462,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 							this.withLocalConversation(active, () =>
 								withBackgroundJobDispatcher(
 									async (job) => {
-										await startBackgroundJob(this.env, job);
+										await startJobFromChat(this.env, job, this.ctx);
 									},
 									() =>
 										withConversationProgressWake(
@@ -1529,10 +1538,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			this.settleVmQuiet(step.turnId);
 			this.stepEndedAt = Date.now();
 		}
-		this.stepFailureTransient = null;
-		this.stepFailuresSince = null;
-		this.stepWaitMessage = null;
-		this.certainRefusals = 0;
+		this.forgetStepFailures();
 		// The step's checkpoint is saved: so is where it read the run's feed.
 		feed?.commit();
 		// The lines that arrived during the step were read: the next batch's
@@ -1702,7 +1708,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				}
 			>(
 				`select t.id,t.session_id,t.user_id,t.connection_id,t.connection_revision,t.model_id,t.settings,t.failover,
-			 t.state,t.lease_id,t.cancel_requested,t.updated_at::text as version,t.items->>'from' as items_from,
+			 t.state,t.lease_id,t.cancel_requested,t.run_attempts,t.updated_at::text as version,t.items->>'from' as items_from,
 			 jsonb_typeof(t.items)='array' as items_whole,
 			 (extract(epoch from t.created_at)*1000)::float8 as queued_at_ms,
 			 ${apiTurnLeaseFreshSql("t")} as fresh,
@@ -1776,7 +1782,12 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		if (turn.cancel_requested) return { kind: "cancelled", turn };
 		// No await between reading and inserting: concurrent requests cannot claim the same step.
 		const claimed = claimConversationStep(this.steps, step, Date.now(), resume);
-		return claimed.kind === "claimed" ? { ...claimed, turn } : claimed;
+		if (claimed.kind !== "claimed") return claimed;
+		// Boxes ran this turn before it came here: its first step closes the
+		// calls they left open, as another box's would (box-turn-loop.ts).
+		return step.index === 1 && (row.run_attempts ?? 0) > 0
+			? { ...claimed, resumed: true, turn }
+			: { ...claimed, turn };
 	}
 	/**
 	 * The step's view of its run's feed. Where it read to is kept only once
@@ -2243,7 +2254,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 								async (job) => {
 									if (process.env.BACKGROUND_EXECUTION_ENABLED !== "1")
 										throw new Error("Background execution is disabled.");
-									await startBackgroundJob(this.env, job);
+									await startJobFromChat(this.env, job, this.ctx);
 								},
 								() =>
 									withConversationProgressWake(
@@ -2443,7 +2454,7 @@ const edgeExecutorWorker = {
 					action,
 				}),
 			),
-			...(["task-event", "pr-repair"] as const).map((kind) =>
+			...(["task-event", "pr-repair", "chat-wakes"] as const).map((kind) =>
 				backgroundJob.parse({
 					id: backgroundJobId(`cron:${minute}:${kind}`),
 					kind,

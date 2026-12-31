@@ -2106,6 +2106,15 @@ const starting = app.whenReady().then(async () => {
 					? { errorClass: errorClass ?? "TurnFailedError" }
 					: { error }),
 			}),
+		reportFolderCheck: (folder) =>
+			reporter.record("desktop-runner", {
+				type: "runner-failed",
+				errorClass:
+					folder.outcome === "opened"
+						? "FolderLookRetriedError"
+						: "FolderRefusedError",
+				folder,
+			}),
 		reportStoreReset: (restored) =>
 			reporter.record("desktop-runner", {
 				type: "runner-failed",

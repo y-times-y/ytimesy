@@ -174,8 +174,12 @@ describe("Saving changes…", () => {
 		expect(shown).not.toHaveProperty("queued");
 		expect(shown).toMatchObject({ text: "and then?" });
 		expect(kept).toBe(held);
-		// The send is still waiting server-side: the status stays settled.
+		// The person waits for an answer again: the chat works, at once.
 		expect(displayTurnStatus([user, answer, saving, next], "running")).toBe(
+			"running",
+		);
+		// Held for setup, it starts nothing yet.
+		expect(displayTurnStatus([user, answer, saving, held], "running")).toBe(
 			"completed",
 		);
 	});

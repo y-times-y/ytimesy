@@ -557,6 +557,70 @@ html[data-suggestions="off"] .composer-suggestion,
 	color: var(--list-text);
 	box-shadow: var(--menu-shadow);
 }
+/* The project menu and New project inside it: the size and rows of every other
+   menu (menu-select.css), so the two never look like different apps. */
+.project-picker-plain {
+	--list-row-height: 28px;
+	--list-row-height-tall: 28px;
+	--list-row-radius: 5px;
+	--list-row-pad-x: 8px;
+	--list-row-gap: 6px;
+	--list-font-size: 12px;
+	--list-meta-size: 11px;
+	--menu-pad: 3px;
+	--menu-radius: 8px;
+	width: min(260px, calc(100vw - 24px));
+	box-shadow: 0 6px 16px #00000066;
+}
+/* A finger needs more room than a pointer. */
+@media (pointer: coarse) {
+	.project-picker-plain {
+		--list-row-height: 40px;
+		--list-row-height-tall: 40px;
+		--list-font-size: 14px;
+		--list-meta-size: 12px;
+	}
+}
+.project-picker-plain .project-picker-list,
+.project-picker-plain .project-picker-skeleton {
+	gap: 0;
+}
+.project-picker-plain .project-picker-name {
+	flex-direction: row;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+}
+.project-picker-plain .project-picker-name strong {
+	flex: 0 1 auto;
+	min-width: 0;
+	font-weight: 400;
+}
+.project-picker-plain .project-picker-name small {
+	flex: 0 1 auto;
+	max-width: 45%;
+}
+.project-picker-plain .project-picker-search {
+	min-height: 32px;
+	margin: 0;
+	padding: 0 calc(var(--menu-pad) + var(--list-row-pad-x));
+}
+.project-picker-plain .project-picker-search input {
+	font-size: var(--list-font-size);
+}
+.project-picker-plain .project-picker-heading-row {
+	margin-top: 0;
+	padding: 0 var(--menu-pad);
+}
+.project-picker-plain .project-picker-refresh {
+	margin-right: 0;
+}
+.project-picker-plain .project-picker-create input,
+.project-picker-plain .project-picker-create button {
+	min-height: 28px;
+	border-radius: 5px;
+	font-size: var(--list-font-size);
+}
 .project-picker-search {
 	flex-shrink: 0;
 }
@@ -893,6 +957,10 @@ html[data-suggestions="off"] .composer-suggestion,
 .session-timeline li[data-kind="agentMessage"][data-follows="agentMessage"] {
 	margin-top: 2px;
 }
+/* A quiet line right under a question card. */
+.session-timeline li[data-kind="notice"][data-follows="userQuestion"] {
+	margin-top: 8px;
+}
 .session-message {
 	min-width: 0;
 	max-width: 100%;
@@ -1192,6 +1260,150 @@ button.attachment-tile-body[data-state="open"] {
 	font-size: 13px;
 	line-height: 18px;
 	min-height: 36px;
+}
+/* Waiting messages: a tray whose lower edge is tucked under the message box. */
+.queued-tray {
+	--queued-tuck: 16px;
+	--queued-row: 38px;
+	margin: 0 12px calc(-1 * var(--queued-tuck));
+	padding-bottom: var(--queued-tuck);
+	border-radius: 16px 16px 0 0;
+	background: rgba(255, 255, 255, 0.035);
+	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+	animation: queued-tray-in 160ms ease-out;
+}
+.queued-tray ul {
+	list-style: none;
+	margin: 0;
+	padding: 3px 4px 3px 14px;
+	/* Three and a half: the cut row says there are more. */
+	max-height: calc(3.5 * var(--queued-row));
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: none;
+	mask-image: linear-gradient(to bottom, transparent 1px, #000 12px);
+}
+.queued-tray:has(textarea) ul {
+	max-height: 40dvh;
+}
+@keyframes queued-tray-in {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+}
+.queued-tray li {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: var(--queued-row);
+}
+.queued-tray li[data-editing] {
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 4px 12px;
+	padding-block: 6px;
+}
+.queued-tray-text {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+	overflow: hidden;
+	color: rgba(255, 255, 255, 0.7);
+	font-size: 13px;
+	line-height: 20px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.queued-tray-from {
+	margin-right: 8px;
+	color: rgba(255, 255, 255, 0.45);
+	font-weight: 500;
+}
+.queued-tray-text > svg {
+	display: inline;
+	margin-right: 6px;
+	vertical-align: -2px;
+}
+.queued-tray .session-queued-note {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 4px;
+	color: rgba(255, 255, 255, 0.5);
+	font-size: 12px;
+}
+.queued-tray .session-queued-note > span:last-child {
+	padding-right: 10px;
+}
+.queued-tray .session-queued-note button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	height: 26px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: 13px;
+	background: none;
+	color: inherit;
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+}
+.queued-tray .session-queued-note button:hover {
+	color: #fff;
+	background: rgba(255, 255, 255, 0.08);
+}
+.queued-tray .session-queued-note button.session-queued-send {
+	padding: 0 12px;
+	background: rgba(255, 255, 255, 0.1);
+	color: #f2f2f2;
+}
+.queued-tray .session-queued-note button.session-queued-send:hover {
+	background: rgba(255, 255, 255, 0.16);
+}
+.queued-tray .session-queued-note button.session-queued-remove {
+	width: 26px;
+	padding: 0;
+}
+.queued-tray .session-queued-note button:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+@media (pointer: coarse) {
+	.queued-tray {
+		--queued-row: 46px;
+	}
+	.queued-tray .session-queued-note button {
+		height: 34px;
+		border-radius: 17px;
+	}
+	.queued-tray .session-queued-note button.session-queued-remove {
+		width: 34px;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.queued-tray {
+		animation: none;
+	}
+}
+.queued-tray textarea.session-queued-edit {
+	display: block;
+	box-sizing: border-box;
+	flex: 1 0 100%;
+	width: 100%;
+	max-height: 26dvh;
+	min-height: 20px;
+	margin: 0;
+	padding: 2px 0;
+	resize: none;
+	border: 0;
+	outline: none;
+	background: none;
+	color: #fff;
+	font: inherit;
+	font-size: 13px;
+	line-height: 20px;
 }
 .session-message[data-role="assistant"] {
 	max-width: 42em;
@@ -2312,6 +2524,131 @@ details[open] > summary .session-activity-chevron {
 	}
 	.session-launcher[data-layout="chat"] .publication-action {
 		margin-left: auto;
+	}
+}
+
+/* A new chat (new-chat-headline.tsx): the project's name ends the sentence and
+   is the picker, a cloud project or a folder on the computer alike. */
+.new-chat-headline {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 14px;
+	padding-bottom: 24px;
+	text-align: center;
+}
+.new-chat-headline h2 {
+	max-width: 100%;
+	margin: 0;
+	color: var(--list-text-strong);
+	font-size: 28px;
+	font-weight: 500;
+	line-height: 36px;
+	letter-spacing: -0.022em;
+	text-wrap: balance;
+}
+.new-chat-headline h2 > span {
+	white-space: nowrap;
+}
+.new-chat-headline h2 .local-folder-chip {
+	display: inline-flex;
+	max-width: 100%;
+	margin: 0;
+	padding: 0;
+	vertical-align: bottom;
+}
+.new-chat-headline .local-folder-chip > svg {
+	display: none;
+}
+.new-chat-headline h2 .local-folder-chip,
+.new-chat-headline h2 .local-folder-chip .menu-select-value {
+	color: inherit;
+	font: inherit;
+}
+.new-chat-headline h2 .project-select,
+.new-chat-headline h2 .local-folder-chip .menu-select-trigger {
+	position: relative;
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 5px;
+	width: auto;
+	max-width: 100%;
+	height: 36px;
+	min-height: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: inset 0 -1px 0
+		color-mix(in srgb, var(--list-text-strong) 28%, transparent);
+	color: inherit;
+	font: inherit;
+	letter-spacing: inherit;
+	vertical-align: bottom;
+	cursor: pointer;
+	transition: box-shadow 0.15s;
+}
+.new-chat-headline h2 .project-select:hover,
+.new-chat-headline h2 .project-select[data-state="open"],
+.new-chat-headline h2 .menu-select-trigger:hover,
+.new-chat-headline h2 .menu-select-trigger[data-state="open"] {
+	box-shadow: inset 0 -1px 0 currentColor;
+}
+.new-chat-headline h2 .project-select:focus-visible,
+.new-chat-headline h2 .menu-select-trigger:focus-visible {
+	outline: 2px solid
+		color-mix(in srgb, var(--list-text-strong) 60%, transparent);
+	outline-offset: 3px;
+}
+/* A finger's target, without making the line taller. */
+.new-chat-headline h2 .project-select::after,
+.new-chat-headline h2 .menu-select-trigger::after {
+	position: absolute;
+	inset: -5px -8px;
+	content: "";
+}
+.new-chat-headline h2 .project-select > svg,
+.new-chat-headline h2 .menu-select-trigger > svg {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	margin-top: 3px;
+	opacity: 0.55;
+}
+/* No folder chosen on the computer: the same pill as Choose project. */
+.new-chat-headline > .local-folder-chip .menu-select-trigger {
+	height: 34px;
+	padding: 0 12px 0 14px;
+	border: 1px solid #ffffff1f;
+	border-radius: 999px;
+	background: #ffffff0a;
+	color: #ededed;
+	font-size: 13px;
+	font-weight: 500;
+}
+.session-context[data-under] {
+	gap: 4px 18px;
+	min-height: 30px;
+	padding: 8px 14px 0;
+}
+.session-context[data-under] .where-it-runs {
+	order: -1;
+}
+.session-context[data-under] .workspace-status {
+	margin-left: auto;
+}
+@media (max-width: 600px), (max-width: 900px) and (max-height: 500px) {
+	.new-chat-headline h2 {
+		font-size: 23px;
+		line-height: 31px;
+	}
+	.new-chat-headline h2 .project-select,
+	.new-chat-headline h2 .menu-select-trigger {
+		height: 31px;
+	}
+	.session-context[data-under] .workspace-status {
+		margin-left: 0;
 	}
 }
 

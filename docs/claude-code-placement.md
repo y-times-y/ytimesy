@@ -111,6 +111,9 @@ with `sudo`. Nothing is enabled or provisioned until the settings below exist.
   shrink, one change per 6 hours) and the box's root `ytimesy-grow-root` timer
   grows the partition and filesystem within 15 minutes. Nothing pages anyone
   yet: the warning is in the box's journal.
+- **If memory runs short.** Before a new run the step reads the box's free memory and its `claude` processes over
+  `/exec` (`claude-runner-room.ts`). Without room for one more it waits up to 90 s for a run to finish, then does not
+  start and says so, so a rush cannot end runs that already work. The boxes averaged 0.5% CPU in the week to 2026-12-29.
 - **Changing the box list moves chats to other boxes** (the box is a hash of
   the chat id over the list). Persist each chat's box before ADDING a box
   (scale-out). For a move to another backend it can be backfilled then, by
@@ -502,3 +505,14 @@ Y² (the project's super agent) has no machine, so the Claude Code route used to
 - **Working directory and transcript.** `/var/lib/ytimesy-runner/work/<sessionId>` (`claudeRunnerSessionWorkdir`; created with `mkdir -p` before each launch), because Claude keys its session file by the working directory (`claudeCodeProjectDirectory(cwd)`). Saving and resuming use the same stores as any runner-box run (DB record + R2 upload, the `direct` store for large files; both run their commands on the box, so no VM is involved). Stop uses the box (`stopClaudeCodeTurnRun` with a null VM).
 - **Prompt and tools.** The system prompt is Y²'s instructions plus one line naming the six `mcp__ytimesy__*` tools: none of the repository, `run_code`, browser, job, canvas, `agent` or `request_project_secret` lines. `options.json` carries `builtInTools: []` (the runner script sets the SDK's `tools: []`, switching every native tool off) and `disallowedTools` = the shared list plus WebFetch, WebSearch, TodoWrite, Skill, SlashCommand, ToolSearch, plan-mode and similar. Only the MCP tools remain, and over the bridge those run at the edge (`ySquaredTools` need no machine).
 - **Failure.** A runner transport failure in a Y² turn becomes `YSquaredClaudeRunnerUnreachable` ("The Claude runner is unreachable right now; try again or pick another model for Y².", failover reason `outage`).
+
+## Update 2026-12-28: words as they are written
+
+The SDK prints a block only once it is complete, so a cloud chat's first word
+waited for the whole first paragraph or thought (about 2 s of it for a short
+answer, more for a long thought). The runner program now asks for partial
+messages and passes the words on as its own lines, at most four a second
+(`src/domain/claude-streamed-words.ts`); the raw pieces are never printed. A
+tail that may be the start of a secret waits for the rest. A step that takes
+over in the middle of a block shows nothing twice: the finished block adds what
+the chat does not show yet.

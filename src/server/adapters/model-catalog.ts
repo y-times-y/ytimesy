@@ -1,4 +1,8 @@
 import type { ConnectedModel, ModelProvider } from "#/domain/model-connection";
+import {
+	ModelConnectionProblem,
+	modelListProblem,
+} from "#/domain/model-connection-problem";
 
 /** What a key can access; API_MODEL_LIST alone decides what is offered from it. */
 export function parseConnectedModels(
@@ -68,8 +72,8 @@ export async function discoverConnectionModels(
 			signal: AbortSignal.timeout(15_000),
 		});
 		if (!response.ok)
-			throw new Error(
-				`Model listing failed (HTTP ${response.status}). Check the key and endpoint.`,
+			throw new ModelConnectionProblem(
+				modelListProblem(response.status, url.hostname),
 			);
 		const body = await readModelCatalogBody(response);
 		for (const model of parseConnectedModels(input.provider, body))

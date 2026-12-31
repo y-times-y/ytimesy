@@ -1,4 +1,4 @@
-import { useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import {
 	type ComponentRef,
 	useCallback,
@@ -19,17 +19,12 @@ import DrawerLayout, {
 } from "react-native-gesture-handler/ReanimatedDrawerLayout";
 import { Bar, SidebarProgress } from "@/components/bar";
 import { ChatView } from "@/components/chat-view";
-import { openLink } from "@/components/markdown";
 import { Sidebar } from "@/components/sidebar";
 import { Empty, Loading } from "@/components/ui";
-import { BASE_URL } from "@/lib/config";
 import { showApp } from "@/lib/splash";
 import { color } from "@/lib/theme";
 import { refresh, useApp } from "@/stores/app";
 import { sidebar, startingProject, useHere } from "@/stores/here";
-
-/** Wide enough to start past the system's own back gesture on Android. */
-const EDGE = 100;
 
 /** Always in a thread: a new one at first. The others are in the sidebar. */
 export default function HomeScreen() {
@@ -53,9 +48,11 @@ export default function HomeScreen() {
 			drawerBackgroundColor={color.background}
 			drawerType={DrawerType.SLIDE}
 			drawerWidth={Math.min(width * 0.86, 360)}
-			edgeWidth={EDGE}
+			// A swipe opens it from anywhere: Android keeps the edge for Back.
+			edgeWidth={width}
 			keyboardDismissMode={DrawerKeyboardDismissMode.ON_DRAG}
-			minSwipeDistance={12}
+			// Code and tables scroll sideways first: they start sooner than this.
+			minSwipeDistance={20}
 			onDrawerClose={() => {
 				setOpen(false);
 				search.current?.blur();
@@ -100,10 +97,10 @@ function Current() {
 			) : loaded ? (
 				<Empty
 					action={{
-						title: "Open ytimesy.com",
-						onPress: () => openLink(BASE_URL),
+						title: "New project",
+						onPress: () => router.push("/add-project"),
 					}}
-					detail="Add a repository on the web, then start threads here."
+					detail="Start a new one, or open a repository."
 					title="No projects yet"
 				/>
 			) : (

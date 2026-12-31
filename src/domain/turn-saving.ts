@@ -128,13 +128,19 @@ export function turnSavingChanges(
 /**
  * The status the chat shows. While only the commit remains the answer is
  * done, so the chat reads as settled (no working spinner, clock or Stop)
- * even though the turn is still `running` in the database.
+ * even though the turn is still `running` in the database. Not once the
+ * person has sent the next message: that one is being worked on, and a chat
+ * that still read as settled seemed to ignore it (11 s seen, 2026-12-30).
  */
 export function displayTurnStatus(
 	items: readonly SessionItem[],
 	turnStatus: SessionTurnStatus,
 ): SessionTurnStatus {
-	return turnSavingChanges(items, turnStatus) ? "completed" : turnStatus;
+	if (!turnSavingChanges(items, turnStatus)) return turnStatus;
+	const last = items.at(-1);
+	return last?.kind === "userMessage" && !last.heldForSetup
+		? turnStatus
+		: "completed";
 }
 
 /**

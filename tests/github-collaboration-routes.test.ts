@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
 	issueAction: vi.fn(),
 	pull: vi.fn(),
 	pulls: vi.fn(),
+	repositoryPulls: vi.fn(),
 	pullAction: vi.fn(),
 	ready: vi.fn(),
 	merge: vi.fn(),
@@ -45,7 +46,7 @@ vi.mock("../src/server/adapters/github", () => ({
 	mergePullRequest: api.merge,
 }));
 vi.mock("../src/server/adapters/github/pull-request-list", () => ({
-	listRepositoryPullRequests: api.pulls,
+	listRepositoryPullRequests: api.repositoryPulls,
 }));
 vi.mock("../src/server/adapters/github/pull-request-actions", () => ({
 	repositoryChoices: api.choices,
@@ -174,4 +175,20 @@ it("rejects invalid input and denied identities without a write", async () => {
 		).status,
 	).toBe(401);
 	expect(api.issueAction).not.toHaveBeenCalled();
+});
+
+// 2026-12-28: both lists shared one 5-second answer. The page that sorts by
+// date got rows without one and replaced the whole app with an error.
+it("never answers one pull request list with the other's rows", async () => {
+	api.pulls.mockResolvedValue([{ number: 1 }]);
+	api.repositoryPulls.mockResolvedValue([
+		{ number: 1, updatedAt: "2026-12-28T00:00:00Z" },
+	]);
+	const url =
+		"https://app.example/api/github/pull-request?installationId=11&repositoryId=22";
+	await pull.GET({ request: new Request(url) });
+	const open = await pull.GET({ request: new Request(`${url}&state=open`) });
+	expect((await open.json()).pullRequests[0].updatedAt).toBe(
+		"2026-12-28T00:00:00Z",
+	);
 });

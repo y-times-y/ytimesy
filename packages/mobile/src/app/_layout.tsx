@@ -80,6 +80,19 @@ export default function RootLayout() {
 								options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
 							/>
 							<Stack.Screen
+								name="add-project"
+								options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }}
+							/>
+							<Stack.Screen
+								name="preview"
+								options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
+							/>
+							<Stack.Screen
+								name="plans"
+								options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }}
+							/>
+							<Stack.Screen name="archived" options={{ title: "Archived" }} />
+							<Stack.Screen
 								name="settings"
 								options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }}
 							/>
@@ -98,6 +111,18 @@ export default function RootLayout() {
 							<Stack.Screen
 								name="step"
 								options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }}
+							/>
+							<Stack.Screen name="files" options={{ title: "Files" }} />
+							<Stack.Screen name="file" options={{ title: "" }} />
+							<Stack.Screen
+								name="terminal"
+								options={{
+									// A swipe down scrolls the terminal; it does not close it.
+									gestureEnabled: false,
+									presentation:
+										Platform.OS === "ios" ? "fullScreenModal" : "card",
+									title: "Terminal",
+								}}
 							/>
 							<Stack.Screen
 								name="changes"

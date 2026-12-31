@@ -464,6 +464,7 @@ export function WorkspaceInspector({
 				<Suspense fallback={panelLoading}>
 					<DiffInspector
 						renderedPreview={!onComputer}
+						local={local}
 						changes={fileChanges}
 						selectedPath={selectedFilePath}
 						projectId={projectId}
@@ -475,7 +476,7 @@ export function WorkspaceInspector({
 					<PullRequestInspector
 						key={`reference:${pullRequestReference.repositoryId}:${pullRequestReference.number}:${pullRequestReference.at}`}
 						repository={pullRequestReference}
-						projectId={projectId}
+						projectId={pullRequestReference.projectId}
 						harnessId={harnessId}
 						modelId={modelId}
 						currentSessionId={sessionId}
@@ -524,7 +525,7 @@ export function WorkspaceInspector({
 						key={`reference:${issueReference.repositoryId}:${issueReference.number}:${issueReference.at}`}
 						repository={issueReference}
 						initialIssue={issueReference.number}
-						projectId={projectId}
+						projectId={issueReference.projectId}
 						harnessId={harnessId}
 						modelId={modelId}
 						onChatStarted={onReviewStarted}

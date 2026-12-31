@@ -1,3 +1,7 @@
+/** The front page's headline (the first-launch journey looks for it too). */
+export const LANDING_HEADLINE =
+	"The coding agent app that builds its own features";
+
 /**
  * Terminal-Bench 4.0 numbers on the front page and in the launch post
  * (src/content/blog/harness-1-0.html, whose results table is the source of
@@ -231,3 +235,15 @@ export const SCORE_COST_POINTS: readonly ScoreCostPoint[] = [
 		href: HARBOR_JOBS.codexXhigh,
 	},
 ];
+
+/**
+ * Average input tokens per run with all four file tools and with only bash:
+ * the results table of blog/bash-only.html, which landing-page.test.tsx
+ * checks these against. 240 runs, all passed.
+ */
+export const BASH_TEST = [
+	{ model: "GPT-6 Astra", tools: 24091, bash: 14899 },
+	{ model: "GPT-6.3 Astra", tools: 18360, bash: 12368 },
+	{ model: "Opus 5.5", tools: 25674, bash: 20398 },
+	{ model: "Opus 5.6", tools: 21064, bash: 16945 },
+] as const;

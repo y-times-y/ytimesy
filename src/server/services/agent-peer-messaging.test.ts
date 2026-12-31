@@ -405,6 +405,8 @@ describe("agent_send queue and interrupt", () => {
 				harnessId: "codex",
 				createNew: false,
 			}),
+			// Its wakes go on: only its turn is interrupted, not the helper.
+			{ interrupting: true },
 		);
 	});
 });

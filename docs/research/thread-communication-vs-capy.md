@@ -82,3 +82,14 @@ Drive is deferred by the user's decision. Public harness: not ported (the user s
 - Surfacing: the recipient's chat shows the message with a "From thread X" label (`session-timeline.tsx`). Y² learns of it through the existing crew "direct start" note, which carries the first 200 characters of the request (the peer marker is short for that reason). Not built: a sidebar row badge.
 - Tests: `thread-peer-read.test.ts`, `thread-peer-tools.test.ts`, the `peerThread`/`peerSend` cases in `turn-box-ports.test.ts`, and a box check in `box-turn-e2e.test.ts`.
 - Not verified live: a real turn on the Durable Object or a box; the Claude Code route (it should receive the tools through `claudeCodeBridgeToolSet`, unchecked); the Y² narration of a peer message.
+
+## 7. Changed (2026-12-26): threads message each other on their own
+
+The recommendation above ("only on request or @-mention") is replaced by the owner's decision: an agent messages another thread whenever it judges it useful, and how many messages a task takes is the agent's to decide.
+
+- No count per turn, per hour or per exchange of three hops any more. What is stopped is a loop (`agentLoop` and `decideAgentSend` in `src/domain/agent-exchange.ts`): the same words to the same chat again within a minute, ten messages into one chat within a minute, a chat with 50 messages waiting, and 50 rounds between agents with no word from the person (the person writing in the chat lifts it). Slower loops can go on until then.
+- `read_thread` without an id lists the project's other threads and whether each is working.
+- A message from an agent never carries the person's approval; the text the receiver reads says so.
+- A thread whose model is billed to an API key: the asking chat shows the paid-model question first (`src/server/services/thread-peer-paid.ts`), when "Ask before using a paid key" is on. The model the asking chat runs on itself needs no question.
+- Super agents follow the same loop rules; "Ask me first" stays as it was.
+- `agent_exchange_send` also keeps the receiver and a digest of the words (never the words), added by `20261226120000_agent_exchange_receiver.sql`.

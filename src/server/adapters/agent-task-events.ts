@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { jsonbText } from "#/domain/jsonb";
 import { hubTopic } from "#/domain/user-hub";
 import { database } from "./database";
+import { endHelperWakes } from "./helper-waits";
 import { noteSessionsChanged } from "./list-change-notes";
 import { noteUserHub } from "./user-hub-notes";
 
@@ -52,6 +53,10 @@ export async function saveAgentTaskResultAndEvent(input: {
 			dedupeKey,
 			jsonbText({ message: summary }),
 		],
+	);
+	// Its lead has its report: nothing may wake it to work on and report again.
+	await endHelperWakes(input.sessionId).catch(() =>
+		console.warn("A reported helper's wakes were not ended."),
 	);
 	return result.rows[0]?.id ?? null;
 }
@@ -112,6 +117,36 @@ export async function claimAgentTaskEvent(eventId?: string) {
 		[eventId ?? null],
 	);
 	return result.rows[0] ? toAgentTaskEvent(result.rows[0]) : null;
+}
+
+/**
+ * The other reports waiting for this chat, oldest first, claimed to go with
+ * the one that wakes it. Held ones count too: the chat is idle now.
+ */
+export async function claimWaitingAgentTaskEvents(
+	parentSessionId: string,
+	exceptId: string,
+	limit: number,
+) {
+	const result = await database().query<AgentTaskEventRow>(
+		`with claimed as (
+		 update agent_task_event
+		 set status='delivering', attempts=attempts+1, last_error=null,
+		     available_at=now() + interval '5 minutes'
+		 where id in (
+		  select id from agent_task_event
+		  where parent_session_id=$1 and status='pending' and id<>$2
+		  order by created_at
+		  for update skip locked
+		  limit $3
+		 )
+		 returning id,user_id,parent_session_id,child_session_id,event_type,payload,attempts,created_at
+		)
+		select id,user_id,parent_session_id,child_session_id,event_type,payload,attempts
+		from claimed order by created_at`,
+		[parentSessionId, exceptId, limit],
+	);
+	return result.rows.map(toAgentTaskEvent);
 }
 
 export async function markAgentTaskEventDelivered(eventId: string) {

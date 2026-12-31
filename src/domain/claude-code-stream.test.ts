@@ -34,6 +34,114 @@ describe("Claude Code stream-json", () => {
 		]);
 	});
 
+	it("tells when Claude Code starts and finishes compacting", () => {
+		const status = (fields: object) =>
+			claudeCodeEffects(
+				JSON.stringify({ type: "system", subtype: "status", ...fields }),
+				"k",
+				context,
+			);
+		expect(status({ status: "compacting" })).toEqual([
+			{ kind: "compacting", active: true },
+		]);
+		expect(status({ status: null, compact_result: "success" })).toEqual([
+			{ kind: "compacting", active: false },
+		]);
+		expect(status({ status: "requesting" })).toEqual([]);
+	});
+
+	it("tells why the model is asked again, and when it answers", () => {
+		const line = (fields: object) =>
+			claudeCodeEffects(JSON.stringify(fields), "k", context);
+		const retry = (error_status: number | null) =>
+			line({ type: "system", subtype: "api_retry", attempt: 1, error_status });
+		expect(retry(null)).toEqual([{ kind: "retrying", why: "connection" }]);
+		expect(retry(529)).toEqual([{ kind: "retrying", why: "busy" }]);
+		expect(retry(401)).toEqual([]);
+		expect(line({ type: "ytimesy_answers" })).toEqual([
+			{ kind: "retrying", why: null },
+		]);
+	});
+
+	it("reads its own breakdown of the context", () => {
+		const answer = (response: object) =>
+			claudeCodeEffects(
+				JSON.stringify({
+					type: "control_response",
+					response: { subtype: "success", request_id: "c", response },
+				}),
+				"k",
+				context,
+			);
+		expect(
+			answer({
+				totalTokens: 21000,
+				maxTokens: 400000,
+				autoCompactThreshold: 367000,
+				isAutoCompactEnabled: true,
+				messageBreakdown: {
+					toolCallTokens: 50,
+					toolResultTokens: 450,
+					attachmentTokens: 25000,
+					assistantMessageTokens: 300,
+					userMessageTokens: 200,
+				},
+			}),
+		).toEqual([
+			{
+				kind: "context-usage",
+				context: {
+					last: { totalTokens: 21000 },
+					modelContextWindow: 400000,
+					compactAtTokens: 367000,
+					parts: { instructions: 20000, messages: 500, work: 500 },
+				},
+			},
+		]);
+		// 2026-12-29, a real chat: images it viewed are counted as if they were
+		// text, 4.1M tokens of a 354K context. The rest keeps its own share.
+		const images = {
+			totalTokens: 353_939,
+			maxTokens: 400_000,
+			messageBreakdown: {
+				toolCallTokens: 39_126,
+				toolResultTokens: 4_103_866,
+				attachmentTokens: 43_041,
+				assistantMessageTokens: 37_440,
+				userMessageTokens: 4_964,
+			},
+		};
+		const parts = (response: object) => {
+			const [effect] = answer(response);
+			return effect?.kind === "context-usage" ? effect.context.parts : null;
+		};
+		expect(
+			parts({
+				...images,
+				categories: [
+					{ name: "System prompt", tokens: 8_542 },
+					{ name: "Messages", tokens: 331_124 },
+				],
+			}),
+		).toEqual({ instructions: 65_856, messages: 42_404, work: 245_679 });
+		// Pictures the person attached do the same to the messages.
+		expect(
+			parts({
+				totalTokens: 100_000,
+				maxTokens: 400_000,
+				categories: [{ name: "Messages", tokens: 80_000 }],
+				messageBreakdown: {
+					toolResultTokens: 5_000,
+					userMessageTokens: 900_000,
+				},
+			}),
+		).toEqual({ instructions: 20_000, messages: 75_000, work: 5_000 });
+		// Without the categories there is no telling: the total only.
+		expect(parts(images)).toBeUndefined();
+		// Any other control answer (a stopped task, say) is not a reading.
+		expect(answer({})).toEqual([]);
+	});
+
 	it("maps assistant text, thinking and tool calls to timeline events", () => {
 		const effects = claudeCodeEffects(
 			line({
@@ -289,6 +397,14 @@ describe("Claude Code stream-json", () => {
 			kind: "result",
 			result: { ok: false, failure: "refused" },
 		});
+		// What Claude Code 2.1 says when a plan's window is used up.
+		for (const text of [
+			"You've hit your limit · resets 3pm (America/Los_Angeles)",
+			"You've hit your weekly limit · resets Mar 3, 9am",
+			"You've hit your Opus limit · resets 3pm",
+			"You're out of extra usage · resets 3pm",
+		])
+			expect(claudeCodeFailure(text).failure).toBe("usage-limit");
 		expect(claudeCodeFailure("API Error: 429 rate_limit_error").failure).toBe(
 			"rate-limited",
 		);

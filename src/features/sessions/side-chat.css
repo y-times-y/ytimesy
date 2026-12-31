@@ -5,6 +5,11 @@
 	flex-direction: column;
 	min-width: 0;
 	min-height: 0;
+	/* A chat, so it has the chat's colour (.welcome-panel), not the sidebar's. */
+	background: #161616;
+}
+html[data-mod-background] .side-chat {
+	background: var(--app-bg, #161616);
 }
 .side-chat-note {
 	margin: 0;
