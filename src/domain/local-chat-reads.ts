@@ -2,6 +2,7 @@ import type { OpenCommands } from "./background-command";
 import { localRouteId, parseLocalRevision } from "./local-route";
 import type { SessionDeltaChange, SessionReadToken } from "./session-delta";
 import type { SessionItem, SessionTurnStatus } from "./session-item";
+import type { ChatWaitingOn } from "./sidebar-chats";
 import type { SuperAgent } from "./super-agents";
 
 /** A store chat's state as the turn status the sidebar reads (running, failed, else completed). */
@@ -83,6 +84,8 @@ export type LocalChatListEntry = {
 	/** The person gave the chat its title: nothing else replaces it. */
 	readonly named?: true;
 	readonly state: string;
+	/** What it waits on from the person; absent for nothing, and from an older app. */
+	readonly waitingOn?: ChatWaitingOn;
 	readonly updatedAt: number;
 	readonly itemsRev: number;
 	/** The local copy is the whole chat and not marked incomplete: the page may read it. */
@@ -322,6 +325,7 @@ export type LocalListedChat = {
 	readonly id: string;
 	readonly title: string;
 	readonly turnStatus: "running" | "failed" | "completed";
+	readonly waitingOn?: ChatWaitingOn;
 	readonly updatedAt: string;
 	/** A chat of a project of this computer (local-only): it runs here, and the Y² of the project is its Super agent. */
 	readonly executionPlace?: "device";
@@ -367,6 +371,7 @@ export function withLocalChats<
 				id: entry.id,
 				title: entry.title?.trim() || "New chat",
 				turnStatus: localTurnStatus(entry.state),
+				...(entry.waitingOn ? { waitingOn: entry.waitingOn } : {}),
 				updatedAt: new Date(entry.updatedAt).toISOString(),
 				...(entry.model ? { listedModelId: entry.model } : {}),
 				...(here
@@ -398,11 +403,16 @@ export type LocalUsageRow = {
 /**
  * The server's list with a chat shown as running when this computer's store
  * runs it: the server never hears of a turn the app runs here and lists it as
- * idle. Only ever to running (the store's "not running" can be seconds old).
+ * idle. Only ever to running (the store's "not running" can be seconds old),
+ * and to what a chat that is not running waits on, which the server cannot see.
  * The same array when nothing changes.
  */
 export function withLocalRunning<
-	Chat extends { readonly id: string; readonly turnStatus?: string },
+	Chat extends {
+		readonly id: string;
+		readonly turnStatus?: string;
+		readonly waitingOn?: ChatWaitingOn | null;
+	},
 >(
 	chats: readonly Chat[],
 	entries: readonly LocalChatListEntry[] | null,
@@ -413,9 +423,22 @@ export function withLocalRunning<
 			.filter((entry) => entry.complete && entry.state === "running")
 			.map((entry) => entry.id),
 	);
-	if (!running.size) return chats;
+	const waiting = new Map(
+		entries.flatMap((entry) =>
+			entry.complete && entry.waitingOn && !entry.movedToCloud
+				? [[entry.id, entry.waitingOn] as const]
+				: [],
+		),
+	);
+	if (!running.size && !waiting.size) return chats;
 	let changed = false;
 	const next = chats.map((chat) => {
+		const waitingOn = waiting.get(chat.id);
+		if (waitingOn && chat.turnStatus !== "running") {
+			if (chat.waitingOn === waitingOn) return chat;
+			changed = true;
+			return { ...chat, waitingOn };
+		}
 		if (!running.has(chat.id) || chat.turnStatus === "running") return chat;
 		changed = true;
 		return { ...chat, turnStatus: "running" as const };

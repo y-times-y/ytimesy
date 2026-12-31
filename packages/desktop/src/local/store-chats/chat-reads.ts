@@ -35,6 +35,10 @@ import {
 	sessionItemsFromUnknown,
 } from "../../../../../src/domain/session-item.ts";
 import {
+	type ChatWaitingOn,
+	chatWaitingOn,
+} from "../../../../../src/domain/sidebar-chats.ts";
+import {
 	OPEN_PAGE_FALLBACK_TURNS,
 	OPEN_PAGE_MIN_ITEMS,
 	OPEN_PAGE_MIN_TURNS,
@@ -76,6 +80,43 @@ export function turnStatusOf(info: ChatInfo): SessionTurnStatus {
 	if (info.state === "running") return "running";
 	if (info.state === "failed") return "failed";
 	return info.itemCount > 0 ? "completed" : "idle";
+}
+
+/** The newest rows that can hold the card a chat ended on. */
+const WAITING_ROWS = 12;
+/** A chat untouched this long asks for nothing new: its rows are not decrypted for the list. */
+const WAITING_AGE_MS = 7 * 24 * 60 * 60_000;
+/** What each chat waits on at a revision: the list is read often, its rows rarely change. */
+const waitingAt = new WeakMap<
+	ChatStore,
+	Map<string, { readonly rev: number; readonly on: ChatWaitingOn | null }>
+>();
+
+/** The card a chat ended on that waits for the person (a failure is in its state already). */
+function waitingOnOf(store: ChatStore, info: ChatInfo): ChatWaitingOn | null {
+	const status = turnStatusOf(info);
+	if (status !== "completed" || !isComplete(info)) return null;
+	if (Date.now() - info.updatedAt > WAITING_AGE_MS) return null;
+	const known = waitingAt.get(store) ?? new Map();
+	waitingAt.set(store, known);
+	const held = known.get(info.id);
+	if (held?.rev === info.itemsRev) return held.on;
+	const rows = store.itemsRange(
+		info.id,
+		Math.max(0, info.itemCount - WAITING_ROWS),
+		info.itemCount,
+	);
+	const on = chatWaitingOn(
+		rows.map((row) => row.item),
+		status,
+	);
+	known.set(info.id, { rev: info.itemsRev, on });
+	return on;
+}
+
+function waitingFields(store: ChatStore, info: ChatInfo) {
+	const waitingOn = waitingOnOf(store, info);
+	return waitingOn ? { waitingOn } : {};
 }
 
 function viewOf(item: SessionItem[]) {
@@ -205,6 +246,7 @@ export function listChats(
 		// A hidden import stays in the store but is never listed.
 		chats: [
 			...infos.map((info) => ({
+				...waitingFields(store, info),
 				id: info.id,
 				title: info.title,
 				...(y2Of.has(info.id)

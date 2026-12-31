@@ -1,3 +1,4 @@
+import { wasStopped } from "./background-command";
 import { backgroundLabel } from "./background-label";
 import type { UserMessageItem } from "./session-item";
 
@@ -24,7 +25,7 @@ export type ChatEvent =
 export type EndedCommand = {
 	/** "Test suite", "Dev server", "Command". */
 	readonly name: string;
-	readonly outcome: "finished" | "failed" | "interrupted";
+	readonly outcome: "finished" | "failed" | "stopped" | "interrupted";
 	readonly took: string;
 	readonly command: string;
 	/** "Exit 1", with why when the app stopped it. */
@@ -71,7 +72,10 @@ function commandsEnded(text: string): ChatEvent | null {
 					? "interrupted"
 					: exit === "0"
 						? "finished"
-						: "failed",
+						: // With a reason behind the code, a limit ended it.
+							wasStopped(Number(exit)) && how.endsWith(exit)
+							? "stopped"
+							: "failed",
 			took: took.trim(),
 			command,
 			result:
@@ -88,7 +92,7 @@ function commandsEnded(text: string): ChatEvent | null {
 		kind: "command",
 		title:
 			commands.length === 1
-				? `${only.name} ${only.outcome === "interrupted" ? "was interrupted" : only.outcome} after ${only.took}`
+				? `${only.name} ${only.outcome === "interrupted" || only.outcome === "stopped" ? `was ${only.outcome}` : only.outcome} after ${only.took}`
 				: `${commands.length} commands ended${failures ? `, ${failures} failed` : ""}`,
 		commands,
 	};

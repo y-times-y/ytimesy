@@ -203,6 +203,8 @@ export function needsYouDetail(waiting: ChatWaitingOn) {
 			return "waiting on your plan approval";
 		case "paused":
 			return "paused on a model switch";
+		case "computer":
+			return "asks to use your computer";
 		case "failed":
 			return "last turn failed";
 	}

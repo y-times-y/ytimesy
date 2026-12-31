@@ -2,7 +2,11 @@
 export function backgroundLabel(command: string) {
 	const text = command.replace(/\s+/g, " ").trim();
 	// Words about the command, not the command ("Wait for the Mac tests").
-	if (/^[A-Z][a-z]+ /.test(text))
+	if (
+		/^[A-Z][a-z]+ /.test(text) ||
+		(/^[a-z]+(?: [\w-]+)+$/i.test(text) &&
+			/\b(your|my|our|the|an?)\b/.test(text))
+	)
 		return /\bdev server\b/i.test(text) ? "dev server" : "command";
 	if (
 		/\b(dev|serve|start|preview)\b/.test(text) ||

@@ -3,6 +3,7 @@ import {
 	ChevronRight,
 	CircleCheck,
 	CircleSlash,
+	CircleStop,
 	CircleX,
 } from "lucide-react";
 import type { ChatEvent, EndedCommand } from "#/domain/chat-event";
@@ -12,6 +13,7 @@ import "./chat-event.css";
 const OUTCOMES = {
 	finished: { icon: CircleCheck, label: "Finished" },
 	failed: { icon: CircleX, label: "Failed" },
+	stopped: { icon: CircleStop, label: "Stopped" },
 	interrupted: { icon: CircleSlash, label: "Interrupted" },
 } as const;
 

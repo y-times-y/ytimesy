@@ -54,6 +54,12 @@ describe("background commands", () => {
 				0,
 			),
 		).toBe("failed (exit 2)");
+		expect(
+			backgroundCommandStateText(
+				{ id, label: "x", startedAt: 0, exitCode: 143, endedAt: 1 },
+				2,
+			),
+		).toBe("stopped");
 	});
 
 	it("reads the running commands per chat, without exited or expired ones", () => {

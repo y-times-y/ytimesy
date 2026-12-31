@@ -1,13 +1,14 @@
 import { z } from "zod";
 import type { SessionTurnStatus } from "./session-item";
-import { type ChatWaitingOn, chatWaitingOnLabel } from "./sidebar-chats";
-import { endedTurnOutcome, finishedChatBody } from "./turn-finish-alerts";
+import type { ChatWaitingOn } from "./sidebar-chats";
+import { noticeBody, noticeSetting } from "./thread-notices";
+import { endedTurnOutcome } from "./turn-finish-alerts";
 import { SUPER_AGENT_NAME } from "./y-squared";
 
 /**
  * Notifications on the phone (packages/mobile) when a thread's turn ends: the
- * same rules as the web's finish alerts (turn-finish-alerts.ts), decided on
- * the server because the app is not running.
+ * same rules and words as the web's (thread-notices.ts), decided on the server
+ * because the app is not running.
  */
 export const PHONE_NOTIFICATIONS_PATH = "/api/phone/notifications";
 /** The Android channel the app makes and the server names. */
@@ -59,17 +60,12 @@ export type PhoneNotice = {
 /** What the person's phones say about it, or null for nothing. */
 export function phoneNotice(ended: EndedThread): PhoneNotice | null {
 	const outcome = endedTurnOutcome(ended);
-	const needsYou = outcome === "needs-you";
-	if (!needsYou && (ended.goesOn || (ended.superAgent && !ended.asked)))
+	if (outcome !== "needs-you" && (ended.goesOn || (ended.superAgent && !ended.asked)))
 		return null;
 	return {
-		// A failed turn waits for the person too.
-		setting: outcome === "finished" ? "finished" : "needsYou",
+		setting: noticeSetting(outcome),
 		title: ended.superAgent ? SUPER_AGENT_NAME : ended.title,
-		body:
-			needsYou && ended.waitingOn
-				? chatWaitingOnLabel(ended.waitingOn)
-				: finishedChatBody(outcome),
+		body: noticeBody(outcome, ended.waitingOn),
 		thread: { projectId: ended.projectId, sessionId: ended.sessionId },
 	};
 }
