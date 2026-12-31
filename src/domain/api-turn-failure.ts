@@ -1316,6 +1316,9 @@ export function apiTurnFailureMessage(
 				return TURN_NOT_STARTED_MESSAGE;
 			return "The conversation coordinator could not confirm this turn's ownership or completion. Work is preserved; inspect the latest task state before continuing.";
 		case "commit":
+			// By name: the domain does not import the service that throws it.
+			if (error instanceof Error && error.name === "CommandStopUnconfirmed")
+				return "The work is done, but its cloud machine stopped answering before it could be saved to Git. Your edits are still on the machine. Ask it to commit them.";
 			return "The model finished, but automatic Git handoff failed. Your edits and local commits remain in the workspace. Check Git status, commit hooks, and GitHub access before continuing.";
 	}
 }
