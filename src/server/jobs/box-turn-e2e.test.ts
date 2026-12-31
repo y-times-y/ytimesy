@@ -904,8 +904,10 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 		expect(asked).toEqual([{ request: { size: "large" } }]);
 		expect(s.edge.row.items).toContainEqual(
 			expect.objectContaining({
-				kind: "notice",
-				message: "Machine moved from 8 GB to 16 GB",
+				kind: "dynamicToolCall",
+				tool: "change_machine",
+				status: "completed",
+				output: expect.stringContaining('"toGiB": 16'),
 			}),
 		);
 	}, 60_000);

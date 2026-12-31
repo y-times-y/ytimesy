@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { applyApiProgress } from "./api-progress";
 import { machineHourlyUsd } from "./machine-size-policy";
 import {
 	MACHINE_PROBE,
@@ -9,43 +8,6 @@ import {
 	parseMachineProbe,
 	withMachineFacts,
 } from "./own-machine";
-
-const progress = (output: unknown, failed = false) =>
-	applyApiProgress([], "t1", {
-		type: "tool-result",
-		id: "c1",
-		name: "change_machine",
-		output,
-		failed,
-	});
-
-describe("what the thread shows", () => {
-	it("one short line when the machine grew", () => {
-		expect(
-			progress({ changed: true, fromGiB: 8, toGiB: 16, next: "Rerun it." }),
-		).toEqual([
-			{
-				kind: "notice",
-				id: "t1:c1",
-				message: "Machine moved from 8 GB to 16 GB",
-			},
-		]);
-	});
-	it("names the subagent whose own machine grew", () => {
-		expect(
-			progress({ changed: true, fromGiB: 4, toGiB: 8, agent: "2", next: "" }),
-		).toMatchObject([
-			{ message: "Subagent 2's machine moved from 4 GB to 8 GB" },
-		]);
-	});
-	it("no such line when nothing changed or the call failed", () => {
-		for (const items of [
-			progress({ changed: false, reason: "No." }),
-			progress({ changed: true, fromGiB: 8, toGiB: 16 }, true),
-		])
-			expect(JSON.stringify(items)).not.toContain("Machine moved");
-	});
-});
 
 it("the prices an agent reads are the ones the limits are counted in", () => {
 	for (const size of ["small", "medium", "large"] as const)

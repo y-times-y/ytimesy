@@ -4,6 +4,7 @@ import {
 	isWakeTurnStart,
 	turnStartTiming,
 } from "./child-task-activity";
+import { changedMachine } from "./machine-change-row";
 import { customizeRequestOf } from "./open-customize";
 import { activityGlyphForToolName } from "./session-activity";
 import {
@@ -256,7 +257,8 @@ export function groupTimelineRows(
 				item.kind !== "canvas" &&
 				item.kind !== "modelSwitch" &&
 				item.kind !== "notice" &&
-				!isCustomizeCard(item),
+				!isCustomizeCard(item) &&
+				!changedMachine(item),
 		);
 		if (activity[0])
 			rows.push({
@@ -271,14 +273,15 @@ export function groupTimelineRows(
 				.filter((item) => item.kind === "modelSwitch")
 				.map((item) => ({ kind: "item" as const, item })),
 		);
-		// Push approvals and canvases keep their place above the answer when work folds away.
+		// Push approvals, canvases and a machine that grew keep their place above the answer when work folds away.
 		rows.push(
 			...visible
 				.filter(
 					(item) =>
 						item.kind === "pushApproval" ||
 						item.kind === "computerUseRequest" ||
-						item.kind === "canvas",
+						item.kind === "canvas" ||
+						changedMachine(item),
 				)
 				.map((item) => ({ kind: "item" as const, item })),
 		);

@@ -1,6 +1,7 @@
 import { CODE_MODE_TOOL, codeModeCallItems, codeModeResult } from "./code-mode";
 import { commandActivityTitle } from "./command-activity-title";
 import { leanToolRole } from "./harness-model-profile";
+import { CHANGE_MACHINE_TOOL, machineChangeRow } from "./machine-change-row";
 import { mcpCallName } from "./mcp-call-view";
 import { redactSecrets } from "./project-workspace";
 import type { SessionActivityGlyph } from "./session-activity";
@@ -242,6 +243,7 @@ export function toolActivity(item: DynamicToolCallItem): ToolActivity {
 			glyph: "mcp",
 			mcpServer: mcp.server,
 		};
+	if (tool === CHANGE_MACHINE_TOOL) return machineChangeRow(item);
 	// A lean surface's tool shows as its role (LEAN_SHAPE_TOOLS).
 	const leanRole = leanToolRole(tool);
 	switch (leanRole ? `lean:${leanRole}` : tool) {
@@ -640,8 +642,6 @@ function harnessToolActivity(
 			return { verb: "Asked you to choose" };
 		case "change_model":
 			return { verb: "Changed its model", target: text("model") };
-		case "change_machine":
-			return { verb: "Asked for more memory", target: text("size") };
 		case "agent_models":
 			return { verb: "Looked up models" };
 		case "request_project_secret": {

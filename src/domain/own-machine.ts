@@ -1,4 +1,5 @@
 import type { ModelMessage } from "ai";
+import { CHANGE_MACHINE_TOOL, NOT_CONFIRMED_START } from "./machine-change-row";
 import { type MachineSizeId, machineSize } from "./machine-size";
 import { machineHourlyUsd } from "./machine-size-policy";
 import { sharesParentMachine } from "./subagent";
@@ -8,7 +9,7 @@ import { sharesParentMachine } from "./subagent";
  * own thread's, or a subagent's. It grows in place while everything on it
  * goes on, so the agent runs again what was killed in the same turn.
  */
-export const CHANGE_MACHINE_TOOL = "change_machine";
+export { CHANGE_MACHINE_TOOL };
 
 export const OWN_MACHINE_SIZES = ["medium", "large"] as const;
 export type OwnMachineRequest = {
@@ -40,30 +41,7 @@ export type OwnMachineAnswer =
 			readonly now?: string;
 	  };
 
-/** The thread's line for a change_machine result; null when no machine changed. */
-export function ownMachineLine(
-	output: unknown,
-	failed: boolean | undefined,
-): string | null {
-	const result = output as Partial<
-		Extract<OwnMachineAnswer, { changed: true }>
-	> | null;
-	if (
-		failed ||
-		result?.changed !== true ||
-		typeof result.fromGiB !== "number" ||
-		typeof result.toGiB !== "number"
-	)
-		return null;
-	const whose =
-		typeof result.agent === "string"
-			? `Subagent ${result.agent.slice(0, 20)}'s machine`
-			: "Machine";
-	return `${whose} moved from ${result.fromGiB} GB to ${result.toGiB} GB`;
-}
-
-export const NOT_CONFIRMED =
-	"It is not confirmed that the machine grew. `free -g` shows what it has now.";
+export const NOT_CONFIRMED = `${NOT_CONFIRMED_START} that the machine grew. \`free -g\` shows what it has now.`;
 
 /** Works on its parent's machine: a reader, or a writer in a folder of its own there. */
 export const worksOnParentMachine = (
