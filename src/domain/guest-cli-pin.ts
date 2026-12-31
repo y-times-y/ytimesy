@@ -10,21 +10,21 @@ export function pinnedCodexInstallCommand(): string {
 
 /**
  * The Claude Agent SDK that Claude Code chats run on the chat's VM. The SDK
- * starts the Claude Code build bundled with its release: 0.3.321 bundles
- * Claude Code 2.1.321, the first to know Fable 5.2 and Mythos 5.2 (0.3.296
- * verified with the edge proxy on 2026-11-01; 0.3.321 on 2026-11-09 against a
- * mock Anthropic API: the same single `POST /v1/messages` per request, no new
- * endpoint). Installed under /opt (root owned, readable by every user, so a
+ * starts the Claude Code build bundled with its release: 0.3.358 bundles
+ * Claude Code 2.1.358. A build must know every model the route lists: 0.3.321
+ * did not know Opus 5.6 and Sonnet 5.6 (first in 2.1.354) and gave them a 200K
+ * window instead of 1M (verified on 2026-12-31 against a mock Anthropic API,
+ * docs/claude-sdk-images.md). Installed under /opt (root owned, readable by every user, so a
  * read-only helper running as the reader user can run it too); auto-updates
  * stay off so a turn never changes version under itself.
  */
-export const PINNED_CLAUDE_AGENT_SDK_VERSION = "0.3.321";
+export const PINNED_CLAUDE_AGENT_SDK_VERSION = "0.3.358";
 /**
  * The Claude Code build that SDK bundles (0.3.N bundles 2.1.N). Every Claude
  * Code model's minimum (cli-model-requirements.ts) must be at most this
  * (client-version-minimums.test.ts).
  */
-export const PINNED_CLAUDE_CODE_VERSION = "2.1.321";
+export const PINNED_CLAUDE_CODE_VERSION = "2.1.358";
 export const CLAUDE_AGENT_SDK_PREFIX = `/opt/ytimesy-claude-agent-sdk/${PINNED_CLAUDE_AGENT_SDK_VERSION}`;
 const SDK_PACKAGES = `${CLAUDE_AGENT_SDK_PREFIX}/node_modules/@anthropic-ai`;
 /** The SDK's entry module, which the runner imports by path. */
@@ -59,4 +59,39 @@ if [ ! -f ${CLAUDE_AGENT_SDK_MODULE} ] || [ ! -x ${CLAUDE_AGENT_SDK_CLAUDE_BINAR
   ) 9>/tmp/ytimesy-claude-agent-sdk-install.lock
 fi
 ${CLAUDE_AGENT_SDK_CLAUDE_BINARY} --version >/dev/null`;
+}
+
+/**
+ * The same SDK on a runner box (infra/claude-runner-box). Its service user has
+ * no sudo and /opt belongs to root, so a pin newer than the box is installed
+ * under that user's home. A box whose first-boot setup already put this
+ * version in /opt only links to it.
+ */
+export function claudeAgentSdkOnBox(home: string) {
+	if (!/^\/[\w./-]+$/.test(home)) throw new Error("Invalid runner box home.");
+	const root = `${home}/.ytimesy/claude-agent-sdk`;
+	const prefix = `${root}/${PINNED_CLAUDE_AGENT_SDK_VERSION}`;
+	const packages = `${prefix}/node_modules/@anthropic-ai`;
+	const module = `${packages}/claude-agent-sdk/sdk.mjs`;
+	const binary = `${packages}/claude-agent-sdk-linux-x64/claude`;
+	return {
+		module,
+		binary,
+		installScript: `set -eu
+mkdir -p ${root}
+(
+  flock 9
+  if [ ! -f ${module} ] || [ ! -x ${binary} ]; then
+    rm -rf ${prefix} ${prefix}.tmp
+    if [ -f ${CLAUDE_AGENT_SDK_MODULE} ] && [ -x ${CLAUDE_AGENT_SDK_CLAUDE_BINARY} ]; then
+      ln -s ${CLAUDE_AGENT_SDK_PREFIX} ${prefix}
+    else
+      mkdir -p ${prefix}.tmp
+      env npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false npm install --loglevel=error --prefer-online --registry=https://registry.npmjs.org --no-save --prefix ${prefix}.tmp @anthropic-ai/claude-agent-sdk@${PINNED_CLAUDE_AGENT_SDK_VERSION} >/dev/null
+      mv ${prefix}.tmp ${prefix}
+    fi
+  fi
+) 9>${root}/install.lock
+${binary} --version >/dev/null`,
+	};
 }

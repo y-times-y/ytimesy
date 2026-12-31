@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { OFFERED_API_MODELS } from "./api-model-list";
 import {
+	CLAUDE_CODE_MODEL_KNOWN_SINCE,
 	CLAUDE_CODE_MODEL_MINIMUMS,
 	modelCliMinimum,
 	modelNeedsCliUpdate,
@@ -33,6 +34,12 @@ it("locks a model only when the installed CLI is older than a known minimum", ()
 	expect(need("2.1.321")).toBeNull();
 	expect(need("2.2.0")).toBeNull();
 	expect(need("10.0.0")).toBeNull();
+});
+
+it("never locks a model for a build that only gives it a smaller window", () => {
+	for (const model of Object.keys(CLAUDE_CODE_MODEL_KNOWN_SINCE))
+		if (model !== "claude-fable-5-2")
+			expect(modelNeedsCliUpdate("claude-code", model, "2.1.300")).toBeNull();
 });
 
 it("allows unknown minimums, unknown models and unreadable versions", () => {

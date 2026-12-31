@@ -137,7 +137,7 @@ reached through Cloudflare Tunnels `ytimesy-runner-1/2` (ids
 `480072d7-c988-433a-b043-334995744949`, `f85224d0-6980-4913-add3-2a1aab73fb10`;
 DNS CNAMEs, proxied). Verified through the real edge client on both: signed
 `/exec`, `/write`, `/read`, a wrong key answered 403, Node 22.11, Python 3.12,
-the SDK ready check passes (claude 2.1.321), the cleanup and grow timers are
+the SDK ready check passes (claude 2.1.321 then; newer pins install under the service user's home, docs/claude-sdk-images.md), the cleanup and grow timers are
 installed, `/health` reports the disk. Round trip from the build machine
 through Cloudflare was 270-630 ms for a trivial command (not measured from the
 edge Workers). The signing key is only on the boxes (`/etc/ytimesy-runner.env`)

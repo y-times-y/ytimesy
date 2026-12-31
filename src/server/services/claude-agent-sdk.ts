@@ -4,6 +4,7 @@ import {
 	CLAUDE_AGENT_SDK_CLAUDE_BINARY,
 	CLAUDE_AGENT_SDK_MODULE,
 	claudeAgentSdkInstallScript,
+	claudeAgentSdkOnBox,
 	PINNED_CLAUDE_AGENT_SDK_VERSION,
 } from "#/domain/guest-cli-pin";
 import { STEP_BUDGET_MS } from "#/domain/model-workflow";
@@ -16,11 +17,17 @@ import { ResumeLater } from "../adapters/resumable-commands";
 import type { ClaudeCodeShell } from "./claude-code-runner";
 
 /** Checks the executable too: an interrupted npm install can leave only the module. */
-export const CLAUDE_AGENT_SDK_READY_SCRIPT = `if [ -f ${CLAUDE_AGENT_SDK_MODULE} ] && [ -x ${CLAUDE_AGENT_SDK_CLAUDE_BINARY} ]; then
-  ${CLAUDE_AGENT_SDK_CLAUDE_BINARY} --version >/dev/null
+function readyScript(module: string, binary: string) {
+	return `if [ -f ${module} ] && [ -x ${binary} ]; then
+  ${binary} --version >/dev/null
 else
   exit 78
 fi`;
+}
+export const CLAUDE_AGENT_SDK_READY_SCRIPT = readyScript(
+	CLAUDE_AGENT_SDK_MODULE,
+	CLAUDE_AGENT_SDK_CLAUDE_BINARY,
+);
 
 /**
  * First-use downloads outlive a short exec connection and may span model steps.
@@ -34,6 +41,8 @@ export async function ensureClaudeAgentSdk(input: {
 	readonly signal: AbortSignal;
 	readonly redact: () => readonly string[];
 	readonly sleep?: (ms: number) => Promise<void>;
+	/** Set on a runner box: its service user's home, the only place it can install to. */
+	readonly boxHome?: string;
 }): Promise<"ready" | "pending"> {
 	input.signal.throwIfAborted();
 	// Only SDK probes, journaled installer launch and status reads are safe
@@ -46,7 +55,11 @@ export async function ensureClaudeAgentSdk(input: {
 				throw providerTimeoutError("claude-sdk-setup");
 			return result;
 		});
-	const ready = await shell(CLAUDE_AGENT_SDK_READY_SCRIPT, 30_000);
+	const box = input.boxHome ? claudeAgentSdkOnBox(input.boxHome) : null;
+	const ready = await shell(
+		box ? readyScript(box.module, box.binary) : CLAUDE_AGENT_SDK_READY_SCRIPT,
+		30_000,
+	);
 	if (ready.exitCode === 0) return "ready";
 	const id = createHash("sha256")
 		.update(`claude-sdk:${PINNED_CLAUDE_AGENT_SDK_VERSION}:${input.turnId}`)
@@ -58,7 +71,7 @@ export async function ensureClaudeAgentSdk(input: {
 				return shell(command, 30_000);
 			},
 			id,
-			["bash", "-c", claudeAgentSdkInstallScript(false)],
+			["bash", "-c", box?.installScript ?? claudeAgentSdkInstallScript(false)],
 			{},
 			STEP_BUDGET_MS,
 			input.deadline,

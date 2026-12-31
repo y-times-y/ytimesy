@@ -40,6 +40,7 @@ import {
 	PICK_UP_NOTE,
 	UNFINISHED_REQUEST_NOTE,
 	withoutUnfinishedRequests,
+	withReportedWindow,
 } from "#/domain/claude-code-stream";
 import { createClaudeLiveStep } from "#/domain/claude-live-step";
 import { createClaudeLiveWords } from "#/domain/claude-live-words";
@@ -1563,6 +1564,8 @@ async function runClaudeCodeTurn(
 	// What this turn used before this run: the CLI counts its own run only.
 	let turnUsage: ApiTokenUsage | null = usedBefore(items, Boolean(cut));
 	let contextWindow: number | null = null;
+	/** The windows the run's result named: the count asked for after it may not. */
+	let contextWindows: Readonly<Record<string, number>> | undefined;
 	let compactEnded = false;
 	/** Claude Code counted its own context this turn: that reading stands over ours. */
 	let counted = false;
@@ -1902,7 +1905,9 @@ async function runClaudeCodeTurn(
 				else uncounted ??= setTimeout(showOwnReading, CONTEXT_ANSWER_MS);
 			} else if (effect.kind === "context-usage") {
 				counted = true;
-				showContext(effect.context);
+				showContext(
+					withReportedWindow(effect.context, effect.model, contextWindows),
+				);
 			} else if (effect.kind === "result") {
 				debugStep("claude:result", { ok: effect.result.ok });
 				// Resumed after a command of its was cut off, the CLI first ends a run
@@ -1916,6 +1921,7 @@ async function runClaudeCodeTurn(
 						(effect.result.turns === 0 && !effect.result.text))
 				)
 					continue;
+				contextWindows = effect.result.contextWindows;
 				// The run's own window, when the CLI names it, sizes the ring.
 				if (effect.result.contextWindow && contextTokens !== null) {
 					contextWindow = effect.result.contextWindow;
