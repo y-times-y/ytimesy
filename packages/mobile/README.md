@@ -30,6 +30,9 @@ development only.
 - `e2e/android.sh <app.apk>` runs the same journeys on a release build, sign-in
   through the browser included. CI does this for each change to the app
   (`.github/workflows/mobile-android.yml`).
+- `gh workflow run mobile-android.yml --ref main -f phone=true` builds the app for
+  real phones against ytimesy.com, signed with the permanent key (the artifact
+  `android-phone`). Every later build must carry the same certificate.
 - `e2e/ios.sh` drives the app on the iOS simulator.
 - `src/features/sessions/mobile-server-functions.test.ts` in the repository
   fails when a server function the app calls is moved or renamed.
