@@ -36,6 +36,7 @@ secrets to that environment (not to the repository):
 | `CLOUDFLARE_DEPLOY_TOKEN` | Cloudflare token with Workers VPC access | Same: `printenv CLOUDFLARE_DEPLOY_TOKEN \| gh secret set CLOUDFLARE_DEPLOY_TOKEN --env production` |
 | `SUPABASE_CA_CERT` | The database's CA certificate | `gh secret set SUPABASE_CA_CERT --env production < .secrets/supabase-ca.crt` |
 | `ORIGIN_SETTINGS` | One line, `YTIMESY_ORIGIN_SET_DATABASE_URL=<the value of the origin's DATABASE_URL>` | The production database URL the origin uses |
+| `APPLE_TEAM_ID`, `APPLE_SIGN_IN_KEY_ID`, `APPLE_SIGN_IN_PRIVATE_KEY` | Sign in with Apple in the phone app; all three or none | developer.apple.com > Keys: the key ID is in the `.p8` file's name, the private key is its text |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | An IAM user made for this workflow, never root | Below |
 
 Never print these values. `gh secret set` reads them from standard input.

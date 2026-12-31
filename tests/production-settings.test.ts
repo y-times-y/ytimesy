@@ -528,3 +528,26 @@ it("a release whose browser files do not hold the analytics key is refused", () 
 		/VITE_POSTHOG_PROJECT_TOKEN/,
 	);
 });
+
+it("Sign in with Apple reaches the deploy from its own secrets, and an unset one is left out", () => {
+	const names = [
+		"APPLE_TEAM_ID",
+		"APPLE_SIGN_IN_KEY_ID",
+		"APPLE_SIGN_IN_PRIVATE_KEY",
+	];
+	const workflow = readFileSync(
+		".github/workflows/production-deploy.yml",
+		"utf8",
+	);
+	for (const name of names) {
+		expect(workflow).toContain(`${name}: \${{ secrets.${name} }}`);
+		expect(secretDeployEnvironment({ [name]: "given" }, null)[name]).toBe(
+			"given",
+		);
+		expect(productionRuntimeSettings({ [name]: "given" })[name]).toBe("given");
+		// GitHub gives a missing secret as an empty string.
+		expect(secretDeployEnvironment({ [name]: "" }, null)).not.toHaveProperty(
+			name,
+		);
+	}
+});
