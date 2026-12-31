@@ -6,6 +6,7 @@ import {
 	MOUNTED_END_ROWS,
 	opensPainted,
 	rowAwayFromView,
+	shouldFollowEnd,
 	type TranscriptEntry,
 	VirtualTranscript,
 } from "./virtual-transcript";
@@ -131,4 +132,18 @@ it("paints a list that holds only what the person just sent and the working line
 			entries: [row("agentMessage")],
 		}),
 	).toBe(true);
+});
+it("checks for upward movement before following an append, even before the scroll event", () => {
+	const previousEnd = 14_600;
+	const list = {
+		scrollTop: previousEnd,
+		scrollHeight: 15_050,
+		clientHeight: 400,
+	};
+	expect(shouldFollowEnd(list, previousEnd, true)).toBe(true);
+	list.scrollTop -= 2500;
+	expect(shouldFollowEnd(list, previousEnd, true)).toBe(false);
+	expect(shouldFollowEnd(list, list.scrollTop, false)).toBe(false);
+	list.scrollTop = list.scrollHeight - list.clientHeight;
+	expect(shouldFollowEnd(list, previousEnd, false)).toBe(true);
 });

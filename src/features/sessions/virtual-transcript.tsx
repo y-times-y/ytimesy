@@ -242,7 +242,6 @@ function VirtualTranscriptRows({
 				: 0),
 		initialMeasurementsCache: serverLayout?.sizes,
 		anchorTo: "end",
-		followOnAppend: followEnd,
 		// While following, any growth keeps the end in view; otherwise none.
 		scrollEndThreshold:
 			followEnd && !awayFromEnd ? Number.POSITIVE_INFINITY : 0,
@@ -263,23 +262,23 @@ function VirtualTranscriptRows({
 	const onScroll = useCallback(() => {
 		const list = listRef.current;
 		if (!list || !followEnd) return;
-		const top = list.scrollTop;
-		const movedUp =
-			lastScrollTop.current !== null && top < lastScrollTop.current - 1;
-		lastScrollTop.current = top;
-		const atEnd = distanceFromEnd(list) <= AT_END_PX;
-		// The list's own corrections only move it down, or keep it at the
-		// end when rows shrink: moving up away from the end is the reader.
-		const next = atEnd || (following.current && !movedUp);
+		const next = shouldFollowEnd(
+			list,
+			lastScrollTop.current,
+			following.current,
+		);
+		lastScrollTop.current = list.scrollTop;
 		if (next === following.current) return;
 		following.current = next;
 		setAwayFromEnd(!next);
 	}, [followEnd]);
-	// Rows replaced at the end (the "Thinking" line by the reply) are not an
-	// append the virtualizer follows: keep the end in view after each render.
+	// Handle appends and replacements here, not with followOnAppend: the DOM
+	// may have scrolled up before the browser delivers the scroll event.
 	useLayoutEffect(() => {
 		const list = listRef.current;
 		if (!list || !followEnd || !hydrated || !following.current) return;
+		onScroll();
+		if (!following.current) return;
 		if (distanceFromEnd(list) > 1) list.scrollTop = list.scrollHeight;
 		// Where the list keeps itself: the reader's first move up from here
 		// stops following, even when no scroll event came before it.
@@ -322,7 +321,7 @@ function VirtualTranscriptRows({
 		let height = -1;
 		const step = () => {
 			const list = listRef.current;
-			if (list && followEnd && distanceFromEnd(list) > 1)
+			if (list && followEnd && following.current && distanceFromEnd(list) > 1)
 				list.scrollTop = list.scrollHeight;
 			// Settled once the height has held for a few frames (rows measured), or at a bound.
 			steady = list && list.scrollHeight === height ? steady + 1 : 0;
@@ -482,7 +481,22 @@ function VirtualTranscriptRows({
 /** Farther than this (px), the jump button moves at once instead of scrolling smoothly. */
 const SMOOTH_JUMP_MAX_PX = 2_400;
 
-function distanceFromEnd(list: HTMLElement) {
+type TranscriptViewport = Pick<
+	HTMLElement,
+	"scrollTop" | "scrollHeight" | "clientHeight"
+>;
+
+export function shouldFollowEnd(
+	list: TranscriptViewport,
+	previousTop: number | null,
+	following: boolean,
+) {
+	if (distanceFromEnd(list) <= AT_END_PX) return true;
+	const movedUp = previousTop !== null && list.scrollTop < previousTop - 1;
+	return following && !movedUp;
+}
+
+function distanceFromEnd(list: TranscriptViewport) {
 	return list.scrollHeight - list.scrollTop - list.clientHeight;
 }
 
