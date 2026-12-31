@@ -1,6 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { WorkspaceId } from "#/domain/ids";
-import { type SubagentRole, sharesParentMachine } from "#/domain/subagent";
 import type { RestoredCheckpoint } from "../adapters/checkpoints/guest";
 import type { WorkspaceMachines } from "./workspace-machines";
 
@@ -33,48 +33,51 @@ export function missingAfterRestore(
 
 /**
  * Left on the new machine by whoever made it (the server or the edge), read by
- * the turn that got it (on the server or in a turn box).
+ * the chat's turns (on the server or in a turn box). It stays there: a turn
+ * that ended before it could tell leaves the telling to the next one.
  */
 const MISSING_WORK_PATH = "/tmp/ytimesy-missing-work.json";
+const missingWorkRecord = z.object({
+	/** One per lost machine: the notice in the chat carries it, so it is told once. */
+	id: z.string(),
+	missing: missingWork,
+});
+export type MissingWorkRecord = z.infer<typeof missingWorkRecord>;
 
-export async function leaveMissingWorkNote(
+export async function recordMissingWork(
 	machines: Pick<WorkspaceMachines, "writeTextFile">,
 	vm: string,
 	missing: MissingWork,
 ) {
+	const record: MissingWorkRecord = {
+		id: `missing-work:${randomUUID()}`,
+		missing,
+	};
 	await machines.writeTextFile(
 		WorkspaceId(vm),
 		MISSING_WORK_PATH,
-		JSON.stringify(missing),
+		JSON.stringify(record),
 	);
 }
 
-/** Asked only when the turn's machine is not the one the chat had: no other turn waits for it. */
-export async function missingWorkOnNewMachine(
-	owner: {
-		readonly providerRef: string | null;
-		readonly agentRole?: SubagentRole | null;
-		readonly taskPlacement: string | null;
-	},
+/** What the chat's machine lacks and its transcript does not say yet. */
+export async function untoldMissingWork(
 	workspace: {
 		readonly machines: Pick<WorkspaceMachines, "readTextFile">;
 		readonly vm: WorkspaceId;
 	},
-): Promise<MissingWork | null> {
-	if (
-		!owner.providerRef ||
-		owner.providerRef === workspace.vm ||
-		sharesParentMachine(owner)
-	)
-		return null;
+	told: (id: string) => boolean,
+): Promise<MissingWorkRecord | null> {
 	try {
-		const note = await workspace.machines.readTextFile(
+		const text = await workspace.machines.readTextFile(
 			workspace.vm,
 			MISSING_WORK_PATH,
 		);
-		return note ? missingWork.parse(JSON.parse(note)) : null;
+		if (!text) return null;
+		const record = missingWorkRecord.parse(JSON.parse(text));
+		return told(record.id) ? null : record;
 	} catch {
-		console.warn("Could not read what a replaced machine is missing.");
+		console.warn("Could not read what the chat's machine is missing.");
 		return null;
 	}
 }

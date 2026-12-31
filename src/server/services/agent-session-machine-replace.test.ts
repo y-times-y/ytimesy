@@ -233,6 +233,7 @@ describe("a deleted VM with no checkpoint", () => {
 			},
 		} as never);
 		expect(result.planKind).toBe("recover-read-only");
+		expect(result.missingWork).toEqual({ saved: "nothing" });
 		expect(saved).toEqual([result.providerRef]);
 	});
 });

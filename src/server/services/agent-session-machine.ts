@@ -105,10 +105,10 @@ import { startEnvironmentServices } from "./environment-services";
 import { WorkspaceProvisionError } from "./errors";
 import { detachedFromTurn } from "./machine-call-signal";
 import {
-	leaveMissingWorkNote,
 	type MissingWork,
 	missingAfterRestore,
 	NOTHING_SAVED,
+	recordMissingWork,
 } from "./missing-work";
 import {
 	currentSavedWork,
@@ -761,7 +761,7 @@ export async function bindAgentSessionMachine(
 		applyProjectNetworkPolicy(machines, policy, executed.providerRef),
 	);
 	if (executed.missingWork)
-		await leaveMissingWorkNote(
+		await recordMissingWork(
 			machines,
 			executed.providerRef,
 			executed.missingWork,

@@ -114,6 +114,37 @@ is logged as "Session checkpoint failed" and backs the session off
 (`session_checkpoint_failure`); that machine is then neither deleted nor
 retried until the backoff ends.
 
+### What a checkpoint holds, and what it leaves out (2026-12-31)
+
+A checkpoint is one text of at most 20,000,000 characters (`CHECKPOINT_LIMIT`,
+about 15 MB of files): it is held in memory, encrypted and stored whole. It has
+the chat's commits, its edits of tracked files, then its new files, smallest
+first, while they fit.
+
+- **Left out and named** (`leftOut` in the copy: up to 200 names, then a
+  count): files that do not fit, changed tracked files over 1 MB when the edits
+  alone do not fit, links, nested repositories and unreadable files. Before,
+  one of these failed the whole copy, or, when it was several GB, ended the
+  export for lack of memory.
+- **Left out and not named:** dependency and build folders
+  (`REGENERABLE_FOLDERS`), files Git ignores (such as `.env`) and files in the
+  home folder. Their hashes are noted, so a restore knows whether the new
+  machine has the same ones.
+- **Still fails:** commits that are over the limit by themselves, since they
+  cannot be split. The failure is logged as `CheckpointTooLarge (commits)`.
+- **A partial copy never lets a machine go.** It is saved with
+  `executor_id = 'partial:<machine>'`, so every query for a copy "taken on this
+  very machine" does not match it, and the machine that holds the left-out
+  files stays. Eviction does not wake the machine again for a partial copy that
+  is current. An archived chat's machine can still go without any copy
+  (`CHAT_WORK_SAFE`).
+- **When a machine is gone,** the new one gets a note of what is missing
+  (`missing-work.ts`): everything not pushed when there was no copy, or the
+  names a partial copy left out. The chat's next turn tells the person and the
+  agent, once.
+- **Other failures** log the export's exit code, its time and the step it
+  reached ("Exit 137 after 31 s at step files").
+
 ## Decision 2026-11-26: scheduled storage retention and a creation guard
 
 Freestyle storage (Hobby plan, 3,125 GiB) hit 99.8% on 2026-11-25 and 2026-11-26

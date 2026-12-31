@@ -13,6 +13,11 @@ import { loadModelConnection } from "../adapters/model-connections";
 import { observePeerInbox } from "../adapters/peer-inbox-observation";
 import { FIRST_REQUEST_WORKSPACE_WAIT_MS } from "../services/first-request-gate";
 import { abortLiveTurn } from "../services/live-turn-abort";
+import {
+	missingWorkNotice,
+	NOTHING_SAVED,
+	recordMissingWork,
+} from "../services/missing-work";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { runApiTurn } from "./api-turn";
 
@@ -658,6 +663,43 @@ describe("a Codex subscription (ChatGPT plan) root chat publishes like an API ch
 			harness: "codex",
 			providerRef: "vm",
 		});
+	});
+
+	it("tells the person and the agent once what a replaced machine is missing", async () => {
+		codexOwner();
+		const machine = { files: new Map<string, string>() };
+		const machines = {
+			writeTextFile: async (_vm: string, path: string, text: string) => {
+				machine.files.set(path, text);
+			},
+			readTextFile: async (_vm: string, path: string) =>
+				machine.files.get(path) ?? null,
+		} as unknown as WorkspaceMachines;
+		await recordMissingWork(machines, "vm", NOTHING_SAVED);
+		mocks.workspace.mockResolvedValue({ machines, vm: "vm", cwd: "/repo" });
+		answering();
+		const run = async (turn: ApiTurn) => {
+			mocks.finalize.mockClear();
+			expect(await runApiTurn({} as WorkspaceMachines, turn)).toBe("completed");
+			const items = mocks.finalize.mock.calls[0]?.[2] as ApiTurn["items"];
+			return {
+				items,
+				notices: items.filter((item) =>
+					String(item.id).startsWith("missing-work:"),
+				),
+			};
+		};
+		const first = await run(subscriptionTurn());
+		expect(first.notices).toEqual([
+			expect.objectContaining({
+				kind: "notice",
+				message: missingWorkNotice(NOTHING_SAVED),
+			}),
+		]);
+		const second = await run(
+			subscriptionTurn({ id: "turn-2", items: first.items }),
+		);
+		expect(second.notices).toHaveLength(1);
 	});
 
 	it("shows why its changes were not pushed and still completes", async () => {

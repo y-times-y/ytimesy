@@ -218,6 +218,7 @@ describe("executeSessionMachinePlan", () => {
 		expect(result).toEqual({
 			providerRef: "replacement-vm",
 			planKind: "recover-read-only",
+			missingWork: { saved: "nothing" },
 		});
 		// Retention follows the chat to its copy before the copy is first used.
 		expect(saved).toEqual([
@@ -265,6 +266,44 @@ describe("executeSessionMachinePlan", () => {
 			"restore:replacement-vm",
 			"bind:replacement-vm",
 		]);
+	});
+
+	it("says what a partial copy could not hold, unless the EC2 work tree was saved whole", async () => {
+		const missing = {
+			saved: "all-but-named-files" as const,
+			files: [{ name: "model.bin", bytes: 3e9 }],
+			more: 0,
+		};
+		const recover = (ec2: object) =>
+			executeSessionMachinePlan({
+				machines: {
+					...machines({ copied: "replacement-vm" }).api,
+					ensureRunning: async () => {
+						throw new Error("VM not found");
+					},
+				},
+				sessionId: "11111111-2222-3333-4444-555555555555",
+				sessionProviderRef: "missing-vm",
+				workspaceId: "ws-1",
+				templateSnapshotId: "snap-1",
+				templateProviderRef: "repo-vm",
+				saveTemplateSnapshot: async () => undefined,
+				restoreMissingWorkspace: async () => missing,
+				saveSessionProviderRef: async () => undefined,
+				...ec2,
+			});
+		expect((await recover({})).missingWork).toEqual(missing);
+		const leaveEc2 = async () => undefined;
+		const wholeTree = await recover({
+			leaveEc2,
+			restoreEc2WorkInProgress: async () => true,
+		});
+		expect(wholeTree.missingWork).toBeUndefined();
+		const noTree = await recover({
+			leaveEc2,
+			restoreEc2WorkInProgress: async () => false,
+		});
+		expect(noTree.missingWork).toEqual(missing);
 	});
 
 	it("moves a chat whose EC2 workspace is gone to Freestyle before its copy is made, then restores its work", async () => {

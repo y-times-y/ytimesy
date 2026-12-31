@@ -158,6 +158,7 @@ import {
 	AGENT_TOOL,
 	isReaderRole,
 	MAX_SUBAGENT_LEVEL,
+	sharesParentMachine,
 	writesOwnCheckout,
 } from "#/domain/subagent";
 import { SUBAGENT_MODELS_TOOL } from "#/domain/subagent-model-choice";
@@ -325,7 +326,7 @@ import { sessionAttachments } from "../services/message-attachments";
 import {
 	missingWorkNote,
 	missingWorkNotice,
-	missingWorkOnNewMachine,
+	untoldMissingWork,
 } from "../services/missing-work";
 import {
 	type ModelAgentInput,
@@ -1648,6 +1649,7 @@ async function runApiTurnAttempt(
 				: null;
 		let secretsWritten: Promise<void> | undefined;
 		let attachmentsWritten: Promise<void> | undefined;
+		let missingWorkRead: ReturnType<typeof untoldMissingWork> | undefined;
 		let handoffWritten: Promise<void> | undefined;
 		// Durable steps start at 1; a resumed first step reuses the deduped notice.
 		const firstStep = step ? step.index === 1 : !continued;
@@ -1799,6 +1801,7 @@ async function runApiTurnAttempt(
 				});
 				return memoryCloned;
 			});
+		const inTranscript = (id: string) => items.some((item) => item.id === id);
 		/**
 		 * The checkout, its code point, attachments and secrets, without
 		 * waiting for ~/memory: the prompt check, repository instructions and
@@ -1862,6 +1865,8 @@ async function runApiTurnAttempt(
 					// The chat works without them; its handoff is in the context.
 					console.warn("Imported sessions could not be restored.", error);
 				});
+			if (!sharesParentMachine(owner))
+				missingWorkRead ??= untoldMissingWork(ready, inTranscript);
 			// ~/memory is outside the repository, so it overlaps the code point.
 			memoryCloning ??= cloneMemory(ready);
 			memoryCloning.catch(() => {});
@@ -1890,13 +1895,16 @@ async function runApiTurnAttempt(
 			}
 			execution = await preparing;
 			timing?.mark("workspacePrepared");
-			const missing = await missingWorkOnNewMachine(owner, execution);
-			if (missing) {
-				workspaceNote ??= missingWorkNote(missing);
-				const id = SessionItemId(`${turn.id}:missing-work`);
+			const untold = await missingWorkRead;
+			if (untold && !inTranscript(untold.id)) {
+				workspaceNote ??= missingWorkNote(untold.missing);
 				items = [
-					...items.filter((item) => item.id !== id),
-					{ kind: "notice", id, message: missingWorkNotice(missing) },
+					...items,
+					{
+						kind: "notice",
+						id: SessionItemId(untold.id),
+						message: missingWorkNotice(untold.missing),
+					},
 				];
 				progress.offer(items);
 			} else if (execution.replacedFrom !== undefined)
