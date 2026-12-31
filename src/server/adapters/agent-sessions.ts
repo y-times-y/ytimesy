@@ -22,6 +22,7 @@ import {
 	type MachineProviderKind,
 	parseMachineProviderKind,
 } from "#/domain/machine-provider";
+import type { MachineSizeId } from "#/domain/machine-size";
 import { sessionTitleFromText } from "#/domain/session-item";
 import type { ChatWaitingOn } from "#/domain/sidebar-chats";
 import type {
@@ -385,7 +386,7 @@ export async function listSidebarAgentSessions(
 	// kept on the row (waiting_on, maintained by a trigger on items and
 	// turn_status; supabase/migrations/20261026110000_agent_session_waiting_on.sql).
 	const result = await database().query(
-		`/* listSidebarAgentSessions */ select ${SESSION_COLUMNS.replace(",items,", ",null as items,")},s.thread_number,s.waiting_on,
+		`/* listSidebarAgentSessions */ select ${SESSION_COLUMNS.replace(",items,", ",null as items,")},s.thread_number,s.waiting_on,s.machine_size,
 		  s.chat_role,s.device_id::text as device_id,s.execution_place,
 		  (select d.name from local_device d where d.id=s.device_id) as computer_name,
 		  -- Opened but never used (as reusableEmptyChat): the sidebar lists it only while open.
@@ -430,6 +431,7 @@ export async function listSidebarAgentSessions(
 			device_id,
 			computer_name,
 			execution_place,
+			machine_size,
 			...row
 		}: AgentSessionRow & {
 			working_since: Date | string | null;
@@ -441,6 +443,7 @@ export async function listSidebarAgentSessions(
 			device_id?: string | null;
 			computer_name?: string | null;
 			execution_place?: "cloud" | "device" | null;
+			machine_size?: MachineSizeId | null;
 		}) => ({
 			...withoutItems(toSession(row)),
 			waitingOn: waiting_on,
@@ -450,6 +453,7 @@ export async function listSidebarAgentSessions(
 			...(device_id ? { deviceId: device_id } : {}),
 			...(computer_name ? { computerName: computer_name } : {}),
 			...(execution_place ? { executionPlace: execution_place } : {}),
+			...(machine_size ? { machineSize: machine_size } : {}),
 			...(unused ? { unused: true as const } : {}),
 			...(waits_for_setup ? { waitsForSetup: true as const } : {}),
 			...(starting ? { starting: true as const } : {}),

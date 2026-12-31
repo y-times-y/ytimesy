@@ -2,6 +2,7 @@ import type { AgentProviderId } from "./agent-provider";
 import { startsTurn } from "./child-task-activity";
 import { isSetupChatTitle } from "./environment-setup";
 import { parseLocalRouteId } from "./local-route";
+import type { MachineSizeId } from "./machine-size";
 import { pushApprovalOutcome } from "./push-approval";
 import {
 	isTurnRunning,
@@ -31,6 +32,8 @@ export type SidebarChat = {
 	readonly waitingOn?: ChatWaitingOn | null;
 	/** When Main's or a helper's active turn started, if one runs. */
 	readonly workingSince?: string | null;
+	/** The thread's own machine size; absent when it takes the project's. */
+	readonly machineSize?: MachineSizeId | null;
 	/** Opened but nothing sent: "New chat" reuses it; listed only while open. */
 	readonly unused?: boolean;
 	/** A message waits in it for the project's environment (setup running or failed). */

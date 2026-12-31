@@ -22,14 +22,14 @@ export type ThreadCardData = {
 	readonly title: string;
 	readonly projectName: string | null;
 	readonly projectColor?: string;
-	/** What the row's status icon says ("Working", "Needs you"). */
-	readonly status: string | null;
+	/** What the row's status icon says ("Working · 1m 12s", "Needs you"). */
+	readonly status: ReactNode;
 	readonly model: string | null;
 	/** Has a cloud workspace; the row holds nothing more about a machine. */
 	readonly cloud: boolean;
 	/** The chat runs on the person's own computer: no cloud machine, no size to show. */
 	readonly computer?: boolean;
-	/** The project's machine in words (size, vCPU, RAM, disk); null when unknown. */
+	/** The thread's machine in words (size, vCPU, RAM, disk); null when unknown. */
 	readonly machine?: string | null;
 	/** The row's pull request (the sidebar holds its number, state and checks only). */
 	readonly pullRequest: SidebarPullRequest | null;

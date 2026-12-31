@@ -1759,6 +1759,9 @@ export function ProjectSidebar({
 				) : null}
 			</li>
 		);
+		// Mounted only while its card or tooltip is open, so only that one ticks.
+		const liveLabel =
+			shown.kind === "working" ? <LiveStatusLabel status={shown} /> : label;
 		if (thread && project) {
 			return (
 				<ThreadHoverCard
@@ -1767,7 +1770,7 @@ export function ProjectSidebar({
 						chat,
 						project,
 						projectName,
-						status: label,
+						status: liveLabel,
 						projectColor: projectColor(project.id),
 					})}
 					onOpenPullRequest={
@@ -1790,11 +1793,7 @@ export function ProjectSidebar({
 						side="right"
 						sideOffset={10}
 					>
-						{shown.kind === "working" ? (
-							<LiveStatusLabel status={shown} />
-						) : (
-							label
-						)}
+						{liveLabel}
 					</TooltipPrimitive.Content>
 				</TooltipPrimitive.Portal>
 			</TooltipPrimitive.Root>
@@ -2226,7 +2225,7 @@ function SidebarChatPr({
 	);
 }
 
-/** "Working · 1m 12s", ticking each second while the tooltip is open. */
+/** "Working · 1m 12s", ticking each second while the card or tooltip is open. */
 function LiveStatusLabel({ status }: { status: SidebarChatStatus }) {
 	const [nowMs, setNowMs] = useState(() => Date.now());
 	useEffect(() => {
