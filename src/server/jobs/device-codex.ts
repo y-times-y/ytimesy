@@ -329,12 +329,15 @@ export async function codexPlanModels(
 	login: DeviceCodexLogin,
 	save: (login: DeviceCodexLogin) => Promise<void>,
 	fetcher: typeof fetch = fetch,
+	/** The refresh grant; one that throws reads with the login as it is or not at all. */
+	refresh?: typeof refreshManagedCodexAuth,
 ): Promise<LocalPlanModel[]> {
 	const access = deviceCodexAccess({
 		login: managedAuth(login),
 		save,
 		userId: "this-computer",
 		fetch: fetcher,
+		...(refresh ? { refresh } : {}),
 	});
 	const response = await access.fetch(
 		`${CODEX_BACKEND}/codex/models?client_version=${PINNED_CODEX_CLI_VERSION}`,
