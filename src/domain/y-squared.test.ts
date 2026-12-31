@@ -358,7 +358,7 @@ describe("Y² reports briefly and quietly (instructions)", () => {
 		expect(text).toContain("timeline of what shipped");
 		expect(text).toContain("Short answers");
 		expect(text).toContain("stay plain text");
-		expect(text).toContain("an artifact card is not counted");
+		expect(text).toContain("an artifact card and the Still waiting recap");
 		expect(text).not.toContain("never add one to a status report");
 		expect(text).not.toContain("only when the person asks for one");
 	});
@@ -368,13 +368,17 @@ describe("Y² reports briefly and quietly (instructions)", () => {
 	});
 
 	it("puts one decision per message and counts the rest", () => {
-		expect(text).toContain("at most ONE decision to the person per message");
+		expect(text).toContain(
+			"at most ONE decision to the person per message as a question",
+		);
 		expect(text).toContain("with your recommendation");
 		expect(text).toContain("2 more need you");
 	});
 
 	it("never repeats reported threads, asked decisions or old open items", () => {
-		expect(text).toContain("Never repeat yourself");
+		expect(text).toContain(
+			"Never repeat yourself outside the Still waiting recap",
+		);
 		expect(text).toContain("restate a decision you already put to the person");
 		expect(text).toContain(
 			"unless something about it changed since your last message",
@@ -385,6 +389,36 @@ describe("Y² reports briefly and quietly (instructions)", () => {
 		);
 	});
 
+	it("recaps what the person has not answered under real news, capped and in order", () => {
+		const recap =
+			text.split("\n- ").find((r) => r.startsWith("Still waiting recap")) ?? "";
+		const order = [
+			"first the new result",
+			'then "Still waiting:"',
+			'then "Since your last message:"',
+		].map((part) => recap.indexOf(part));
+		expect(order).not.toContain(-1);
+		expect(order).toEqual([...order].sort((a, b) => a - b));
+		expect(recap).toContain("the person has not written here since");
+		expect(recap).toContain("most urgent first, each with your recommendation");
+		expect(recap).toContain("at most 4 lines each");
+		expect(recap).toContain('"+3 more"');
+		expect(recap).toContain("drops out once the person answers it");
+		expect(recap).toContain("or it is resolved");
+	});
+
+	it("lets the length and no-repeat rules make room for the recap, which never causes a message", () => {
+		expect(text).toContain("plus the Still waiting recap when it applies");
+		expect(text).toContain(
+			"an artifact card and the Still waiting recap are not counted",
+		);
+		expect(text).toContain("it never causes one");
+		expect(text).toContain(
+			"nothing else, even while decisions are still waiting",
+		);
+		expect(text).not.toContain("say nothing new until something changes");
+	});
+
 	it("groups finished threads on one line and keeps digests to 10 lines on request", () => {
 		expect(text).toContain("3 threads finished: A, B, C");
 		expect(text).toContain(
@@ -393,7 +427,7 @@ describe("Y² reports briefly and quietly (instructions)", () => {
 		expect(text).toContain("say nothing");
 	});
 
-	it("the wake text asks for the same short, non-repeating delta", () => {
+	it("the wake text asks for the same short delta and recap", () => {
 		const wake = crewWakeBody({
 			events: [],
 			working: [],
@@ -401,7 +435,10 @@ describe("Y² reports briefly and quietly (instructions)", () => {
 			proactive: ["x"],
 		});
 		expect(wake).toContain("at most 60 words");
-		expect(wake).toContain("Skip anything you already reported");
+		expect(wake).toContain("add the Still waiting recap under it");
+		expect(wake).toContain("Otherwise skip what you already reported");
+		expect(wake).toContain("Old open decisions are not news");
+		expect(wake).not.toContain("do not re-list open decisions");
 		expect(wake).toContain("use no markdown tables");
 		expect(wake).toContain("one artifact card instead");
 		expect(wake).not.toContain("Never just say it finished");
