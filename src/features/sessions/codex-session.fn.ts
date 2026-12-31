@@ -25,6 +25,7 @@ import {
 	placeLacksItsModel,
 } from "#/domain/new-chat-place";
 import { openChatFromCookies } from "#/domain/open-chat-cookie";
+import { savedPinsFromCookies } from "#/domain/pinned-chats-cookie";
 import { isValidBranchName } from "#/domain/session-branch";
 import type { SessionReadDelta, SessionReadFull } from "#/domain/session-delta";
 import { sessionItemsFromUnknown } from "#/domain/session-item";
@@ -41,7 +42,6 @@ import {
 	agentSessionPageForOwner,
 	chatHoldingSend,
 	chatToOpenMetadata,
-	listSidebarAgentSessions,
 	sessionItemDetailForOwner,
 } from "#/server/adapters/agent-sessions";
 import { isCanaryChat } from "#/server/adapters/canary-chat";
@@ -90,10 +90,10 @@ import {
 	readSessionFull,
 	readSessionSince,
 } from "#/server/services/session-delta";
+import { sidebarChatList } from "#/server/services/sidebar-chat-list";
 import { timed, withStepTrace } from "#/server/services/step-timing";
 import type { WorkspaceMachines } from "#/server/services/workspace-machines";
 import { repairMissingYSquared } from "#/server/services/y-on-add";
-import { projectYSquaredSet } from "#/server/services/y-squared-places";
 
 /** A fallback route's key: the connection ("codex" or a connection id), then the model. */
 const failoverRouteKey = z
@@ -415,9 +415,14 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 				renderedAtMs: Date.now(),
 			};
 		}
-		// A project without its Super agent gets it before the lists are read.
-		await repairMissingYSquared(user.id);
-		const listed = listProjects(user.id).catch(() => undefined);
+		// A project without its Super agent gets it before the lists are used.
+		// Nearly every load finds none: the projects are read meanwhile, and
+		// again only when something changed.
+		const repaired = repairMissingYSquared(user.id);
+		const early = listProjects(user.id).catch(() => undefined);
+		const listed = repaired.then((changed) =>
+			changed ? listProjects(user.id).catch(() => undefined) : early,
+		);
 		// A linked chat without its project: the project it belongs to.
 		const linkedChatProject =
 			link.chatId && !link.projectId
@@ -450,18 +455,12 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 			// (listProjectAgentSessions), so a page that loaded before a chat
 			// existed still draws its row, and the app (known from the request)
 			// decides which are listed before the first paint.
-			const ySquared = await projectYSquaredSet(user.id, projectId, {
-				desktop: desktopApp,
-				localOnly: localOnlyEnabledFor(user.id),
-			}).catch((error: unknown) => {
-				console.error("y_squared.ensure_failed", error);
-				return null;
-			});
-			const sessions = await listSidebarAgentSessions(user.id, projectId);
-			return pinnedYSquared(
-				chatsFromAgentSessions(sessions),
-				ySquared?.ids ?? [],
+			const { sessions, ySquaredIds } = await sidebarChatList(
+				user.id,
+				projectId,
+				{ desktop: desktopApp, localOnly: localOnlyEnabledFor(user.id) },
 			);
+			return pinnedYSquared(chatsFromAgentSessions(sessions), ySquaredIds);
 		};
 		const projectChatReads = listed.then(
 			(projects) =>
@@ -594,6 +593,8 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 			savedDefaultBranches: savedDefaultBranchesFromCookies(
 				getRequest().headers.get("cookie"),
 			),
+			// The settled threads this browser may have pinned (the others are not drawn before hydration).
+			savedPins: savedPinsFromCookies(getRequest().headers.get("cookie")),
 			// The sidebar's PR icons as this browser last read them from GitHub.
 			savedPullRequests: savedSidebarPrsFromCookies(
 				getRequest().headers.get("cookie"),

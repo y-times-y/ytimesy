@@ -1,5 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	mkdtemp,
+	readFile,
+	rm,
+	utimes,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -450,6 +457,18 @@ describe("a turn that left the checkout on the default branch", () => {
 		await change();
 		expect((await turn())?.notice).toContain("the checkout is on main");
 		expect(publication.publish).not.toHaveBeenCalled();
+	});
+
+	it("still says so for an edit of the same length within the commit's second", async () => {
+		const file = join(app, "one.txt");
+		const second = new Date("2026-12-30T12:00:00Z");
+		git(app, "config", "core.trustctime", "false");
+		await utimes(file, second, second);
+		git(app, "add", ".");
+		await utimes(join(app, ".git/index"), second, second);
+		await writeFile(file, "two\n");
+		await utimes(file, second, second);
+		expect((await turn())?.notice).toContain("the checkout is on main");
 	});
 
 	it("says nothing once the chat's own commits are on GitHub", async () => {

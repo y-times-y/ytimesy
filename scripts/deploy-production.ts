@@ -3,7 +3,7 @@ import { createHmac, createPrivateKey } from "node:crypto";
 import { cpSync, existsSync, rmSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
 	codexRelaySettingNames,
 	codexRelaySettingsProblem,
@@ -52,6 +52,7 @@ import {
 	readRunningTurns,
 	runningTurnsDecision,
 } from "./running-turns-check";
+import { serverNode } from "./server-node";
 import { supabaseCertificate } from "./supabase-certificate";
 import {
 	DEFAULT_USER_SHORT_WINDOW_MICRO_USD,
@@ -89,6 +90,13 @@ const DEVELOPMENT_DATABASE_REF = "exampledevprojectref";
 const preflightOnly = process.argv.includes("--preflight-only");
 if (!preflightOnly && !process.argv.includes("--confirm-production"))
 	throw new Error("Pass --confirm-production to deploy production.");
+// The publish at the end checks the release on the servers' own Node: without
+// it, stop here, before a Worker is replaced (2026-12-31: found out after both were).
+if (process.env.YTIMESY_ORIGIN_PUBLISH === "1")
+	serverNode(
+		resolve(import.meta.dirname, ".."),
+		originPublishEnvironment(process.env, {}).SERVER_NODE || process.execPath,
+	);
 
 // Build only from origin/main: a stale or detached checkout once shipped old code.
 const allowUnverifiedSource = process.argv.includes(

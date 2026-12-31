@@ -17,7 +17,7 @@ import {
 	liveProductionIdentifiers,
 	withProductionIdentifiers,
 } from "./production-identifiers";
-import { PROJECT_FORWARDED_SETTINGS } from "./production-settings";
+import { secretDeployEnvironment } from "./production-settings";
 
 /**
  * Deploys production from any chat, using the account secrets every project
@@ -128,51 +128,7 @@ try {
 		],
 		{
 			stdio: "inherit",
-			env: {
-				PATH: process.env.PATH,
-				HOME: process.env.HOME,
-				CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_DEPLOY_TOKEN,
-				// The migration check (scripts/db-migrate.ts) reads the certificate
-				// itself; --preflight-only never reaches it.
-				SUPABASE_CA_CERT: process.env.SUPABASE_CA_CERT,
-				YTIMESY_GO_LIVE: "1",
-				// Who uploads the Workers, and the one-time takeover of Workers made
-				// before the infra/alchemy stacks existed (docs/infrastructure-as-code.md).
-				...(process.env.YTIMESY_DEPLOY_ENGINE
-					? { YTIMESY_DEPLOY_ENGINE: process.env.YTIMESY_DEPLOY_ENGINE }
-					: {}),
-				...(process.env.YTIMESY_INFRA_ADOPT
-					? { YTIMESY_INFRA_ADOPT: process.env.YTIMESY_INFRA_ADOPT }
-					: {}),
-				// The EC2 workspace host settings (the tunnel token and the owner-trial
-				// switches): only these names, only when the project has them.
-				...Object.fromEntries(
-					PROJECT_FORWARDED_SETTINGS.flatMap((name) =>
-						process.env[name] ? [[name, process.env[name]]] : [],
-					),
-				),
-				// The workspace hosts' Cloudflare Tunnels (infra/alchemy/src/workspace-host-tunnels.ts): off unless "true".
-				...(process.env.YTIMESY_WORKSPACE_HOST_TUNNELS
-					? {
-							YTIMESY_WORKSPACE_HOST_TUNNELS:
-								process.env.YTIMESY_WORKSPACE_HOST_TUNNELS,
-						}
-					: {}),
-				...(overlay ? { YTIMESY_PRODUCTION_OVERLAY: overlay } : {}),
-				// The AWS origin is published by the deploy itself, from the settings it
-				// computes for the web Worker (deploy-production.ts publishOrigin): off
-				// unless asked for ("env": settings only; "1": settings and release).
-				...(process.env.YTIMESY_ORIGIN_PUBLISH
-					? {
-							YTIMESY_ORIGIN_PUBLISH: process.env.YTIMESY_ORIGIN_PUBLISH,
-							...Object.fromEntries(
-								Object.entries(process.env).filter(([name]) =>
-									/^(AWS_[A-Z_]+|YTIMESY_ORIGIN_SET_[A-Z0-9_]+)$/.test(name),
-								),
-							),
-						}
-					: {}),
-			},
+			env: secretDeployEnvironment(process.env, overlay),
 		},
 	);
 	process.exitCode = deploy.status ?? 1;

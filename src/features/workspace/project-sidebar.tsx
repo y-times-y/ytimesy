@@ -52,6 +52,11 @@ import {
 } from "#/domain/local-thread-list";
 import { threadListInput } from "#/domain/mod-part-inputs";
 import { modelDisplayName } from "#/domain/model-display";
+import {
+	mayBePinned,
+	type SavedPins,
+	savedPinsCookie,
+} from "#/domain/pinned-chats-cookie";
 import { type Project, projectDisplayName } from "#/domain/projects";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
 import {
@@ -227,6 +232,8 @@ interface ProjectSidebarProps {
 	onMemoryIntent?: () => void;
 	/** When the server rendered the page: relative times hydrate from it. */
 	renderedAtMs?: number;
+	/** The threads this browser may have pinned, as the server read them; null or absent: unknown. */
+	savedPins?: SavedPins;
 	/** The signed-in user as the page loaded, until the account read answers. */
 	account?: SidebarAccount;
 }
@@ -288,6 +295,7 @@ export function ProjectSidebar({
 	onProjectIntent,
 	onMemoryIntent,
 	renderedAtMs,
+	savedPins = null,
 	account,
 }: ProjectSidebarProps) {
 	const localState = useLocalChats();
@@ -321,6 +329,10 @@ export function ProjectSidebar({
 	// unread marks. The first-paint script shows the saved
 	// choices meanwhile (src/features/app/first-paint.ts).
 	const hydrated = firstPaint.hydrated;
+	// The next page load draws only the settled threads that are pinned.
+	useEffect(() => {
+		document.cookie = savedPinsCookie(pinnedChatIds);
+	}, [pinnedChatIds]);
 	const shownPinnedIds = hydrated ? pinnedChatIds : [];
 	const shownSeenKeys = hydrated ? seenKeys : [];
 	const shownSeenSinceMs = hydrated ? seenSinceMs : null;
@@ -1029,8 +1041,8 @@ export function ProjectSidebar({
 	/**
 	 * The Threads section: the Y projects' threads as one flat list (Needs
 	 * you, Working, the latest finished), the rest folded into "Settled N".
-	 * Before hydration the Settled rows render hidden, so the rows script can
-	 * show a saved pin that sits past the fold.
+	 * Before hydration the Settled rows that may be pinned render hidden, so
+	 * the rows script can show a saved pin that sits past the fold.
 	 */
 	function threadBlocks(
 		rows: readonly { chat: SidebarChat; project: Project }[],
@@ -1108,7 +1120,12 @@ export function ProjectSidebar({
 								className="sidebar-chats sidebar-threads sidebar-settled-list"
 								aria-label="Settled threads"
 							>
-								{settled.map(({ chat, project }) =>
+								{(hydrated
+									? settled
+									: settled.filter(({ chat }) =>
+											mayBePinned(savedPins, chat.id),
+										)
+								).map(({ chat, project }) =>
 									chatRow(chat, {
 										project,
 										thread: true,

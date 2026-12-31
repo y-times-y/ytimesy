@@ -81,6 +81,7 @@ import {
 	devOpenExternal,
 	devSessionCookie,
 	devSoftwareGl,
+	devVirtualDisplay,
 	suppressNativeDialogs,
 } from "./dev-hooks.ts";
 import { diagnosticsText } from "./diagnostics.ts";
@@ -794,7 +795,11 @@ function userWindows() {
 
 /** `target` null: the page the app was started for (firstPage). */
 function createWindow(target: string | null = APP_ORIGIN, show = true) {
-	if (hiddenRun()) show = false;
+	if (
+		hiddenRun() &&
+		!devVirtualDisplay({ packaged: app.isPackaged, env: process.env })
+	)
+		show = false;
 	const saved = readWindowState(app.getPath("userData"));
 	const placed = visibleOn(
 		saved,

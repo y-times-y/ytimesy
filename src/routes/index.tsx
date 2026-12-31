@@ -134,6 +134,7 @@ function HomePage() {
 		inspector,
 		savedPullRequests,
 		savedDefaultBranches,
+		savedPins,
 	} = Route.useLoaderData();
 	const { page } = Route.useSearch();
 	const home = (openChat?: OpenChatView) => (
@@ -151,6 +152,7 @@ function HomePage() {
 			savedInspector={inspector}
 			savedPullRequests={savedPullRequests}
 			savedDefaultBranches={savedDefaultBranches}
+			savedPins={savedPins}
 		/>
 	);
 	// A new account opens the workspace straight away. GitHub, a model and the

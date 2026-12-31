@@ -150,6 +150,7 @@ import {
 	reconcileOpenView,
 } from "#/domain/open-view-reconcile";
 import { persistentSend } from "#/domain/persistent-send";
+import type { SavedPins } from "#/domain/pinned-chats-cookie";
 import {
 	projectSetupChat,
 	setupComposerPlaceholder,
@@ -749,6 +750,7 @@ export function WorkspaceHome({
 	savedInspector = CLOSED_INSPECTOR,
 	savedPullRequests = NO_SAVED_SIDEBAR_PRS,
 	savedDefaultBranches = NO_SAVED_DEFAULT_BRANCHES,
+	savedPins,
 }: {
 	/** The full page the address opens (`/issues`, `/pull-requests`, `/memory`), in place of the chat. */
 	initialPage?: WorkspacePage;
@@ -770,6 +772,8 @@ export function WorkspaceHome({
 	savedPullRequests?: SavedSidebarPrs;
 	/** Repositories' default branches as this browser last read them. */
 	savedDefaultBranches?: SavedDefaultBranches;
+	/** The threads this browser may have pinned (a cookie the server reads). */
+	savedPins?: SavedPins;
 	initialProjects?: Project[];
 	/** The open project's chats (a linked chat's project, else the first),
 	 * read with the page. */
@@ -6319,6 +6323,7 @@ export function WorkspaceHome({
 								void loadMemoryPageView().catch(() => undefined);
 							}}
 							renderedAtMs={renderedAtMs}
+							savedPins={savedPins}
 							account={account}
 						/>
 						{cloudAsk && userId ? (
