@@ -184,7 +184,16 @@ export function createSessionImporter(
 	let known = new Map<string, { session: Session; state?: ImportChatState }>();
 	const inflight = new Map<string, Promise<"ready" | "missing">>();
 
+	/** Reads of the list so far, and the latest one in use. */
+	let reads = 0;
+	let inUse = 0;
+	/**
+	 * Reads the list again. A run keeps the list it works on: an answer that
+	 * comes while it runs is from before its chats were listed, and would make
+	 * it skip their histories. Nor does an older answer replace a newer one.
+	 */
 	async function load() {
+		const read = ++reads;
 		const answer = await deps.list();
 		const byChat = new Map<
 			string,
@@ -199,8 +208,9 @@ export function createSessionImporter(
 			const state = states.get(chatId);
 			if (state) entry.state = state;
 		}
+		if (run || read < inUse) return;
+		inUse = read;
 		known = byChat;
-		return { answer, byChat };
 	}
 
 	function totals(): Pick<
@@ -371,15 +381,19 @@ export function createSessionImporter(
 		}
 	}
 
+	/** A manual import asked for during the sync's pass runs right after it. */
+	function join(current: Run) {
+		if (current.scoped) current.thenFull = true;
+		return view();
+	}
+
 	async function start() {
-		if (run) {
-			// A manual import asked for during the sync's pass runs right after it.
-			if (run.scoped) run.thenFull = true;
-			return view();
-		}
-		const { byChat } = await load();
-		const toList = [...byChat.values()].filter((entry) => !entry.state).length;
-		const toFill = [...byChat.values()].filter(
+		if (run) return join(run);
+		await load();
+		// Another run may have begun while the list was read.
+		if (run) return join(run);
+		const toList = [...known.values()].filter((entry) => !entry.state).length;
+		const toFill = [...known.values()].filter(
 			(entry) => entry.state === "pending" || entry.state === "missing",
 		).length;
 		progress = { done: 0, runTotal: toList, failed: 0 };
@@ -416,8 +430,11 @@ export function createSessionImporter(
 			readonly chatId: string;
 		}[];
 	}): Promise<SyncRunResult> {
-		while (run) await run.promise;
-		const { byChat } = await load();
+		do {
+			while (run) await run.promise;
+			await load();
+			// Another run may have begun while the list was read.
+		} while (run);
 		const inScope: Scope = {
 			add: new Set(scope.add.map(importedChatId)),
 			refresh: new Set(scope.refresh.map(importedChatId)),
@@ -426,7 +443,7 @@ export function createSessionImporter(
 				of: importedChatId(copy.session),
 			})),
 		};
-		const toList = [...byChat.entries()].filter(
+		const toList = [...known.entries()].filter(
 			([chatId, entry]) => !entry.state && inScope.add.has(chatId),
 		).length;
 		progress = { done: 0, runTotal: toList, failed: 0 };
