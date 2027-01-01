@@ -934,10 +934,12 @@ const server = createServer(async (request, response) => {
 	// Every running turn ends.
 	if (url.pathname === "/__test/finish") {
 		for (const chat of state.chats.values()) {
-			if (chat.turnStatus !== "running") continue;
-			cancelTurn(chat);
+			const running = chat.turnStatus === "running";
+			if (!running && !chat.workingSince) continue;
+			if (running) cancelTurn(chat);
 			update(chat, (c) => {
-				c.turnStatus = "idle";
+				if (running) c.turnStatus = "idle";
+				c.workingSince = null;
 			});
 		}
 		return send(response, 200, { ok: true });

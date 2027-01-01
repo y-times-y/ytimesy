@@ -306,8 +306,13 @@ def cards():
     server("reset?cards=1")
     launch("What should we build?")
     open_sidebar()
-    open_chat("Compare hosting plans")
-    see("Waiting for helpers")
+    tap("Compare hosting plans")
+    time.sleep(1.5)
+    shot("waiting-for-helpers")
+    # The waiting line counts seconds: the screen is read once it has gone.
+    server("finish")
+    time.sleep(8)  # The list, which knows of helpers, is read every few seconds.
+    gone("Waiting for helpers")
     see("Choose the region.")
     assert not any("::" in t or '"type"' in t for t in texts()), "a card or marker is shown as source"
     shot("cards-end")
