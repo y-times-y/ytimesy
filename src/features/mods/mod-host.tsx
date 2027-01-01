@@ -213,6 +213,7 @@ const services: ModServices = {
 	setStatus: (key, text) => modStatus.set(key, text),
 	surface: surfaceCall,
 	listThreads: () => modPage.threads()?.list() ?? [],
+	listSuperAgents: () => modPage.threads()?.superAgents() ?? [],
 	openThread: (id) => modPage.threads()?.open(id) ?? false,
 	openFile: (path) => modPage.files()?.open(path) ?? false,
 	data: desktopData(),

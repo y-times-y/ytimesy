@@ -196,6 +196,7 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		badge: Object.freeze({ set: (slot, count) => call("badge.set", { slot, count }) }),
 		threads: Object.freeze({
 			list: () => call("threads.list"),
+			superAgents: () => call("threads.superAgents"),
 			badge: (slot, thread, text, tone) => call("threads.badge", { slot, thread, text, tone }),
 		}),
 		overlay: Object.freeze({

@@ -23,8 +23,20 @@ export type ThreadForMods = {
 	readonly branch: string | null;
 };
 
+/** A Super agent's row: `title` is the name the row shows, never the chat's stored title (an internal wake can be one). */
+export type SuperAgentForMods = {
+	readonly id: string;
+	readonly title: string;
+	readonly project: string | null;
+	/** As a thread's: "needs-you" and "working" count its threads' too. */
+	readonly status: string;
+	readonly selected: boolean;
+};
+
 export type ThreadListInput = {
 	readonly selectedId: string | null;
+	/** The Super agents section's rows, which the app keeps drawing itself. */
+	readonly superAgents: readonly SuperAgentForMods[];
 	readonly threads: readonly ThreadForMods[];
 };
 
@@ -43,11 +55,18 @@ export function threadListInput(
 	options: {
 		readonly selectedId: string | null;
 		readonly pinnedIds: readonly string[];
+		readonly superAgents?: readonly Omit<SuperAgentForMods, "selected">[];
 	},
 ): ThreadListInput {
 	const pinned = new Set(options.pinnedIds);
 	return {
 		selectedId: options.selectedId,
+		superAgents: (options.superAgents ?? [])
+			.slice(0, MAX_THREADS)
+			.map((agent) => ({
+				...agent,
+				selected: agent.id === options.selectedId,
+			})),
 		threads: rows.slice(0, MAX_THREADS).map(({ chat, project, status }) => ({
 			id: chat.id,
 			title: chat.title,

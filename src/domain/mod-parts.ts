@@ -208,7 +208,8 @@ export function choosePartDrawers<P extends PlacedPart>(
 export type PartCall =
 	| { readonly method: "app.openThread"; readonly id: string }
 	| { readonly method: "app.openFile"; readonly path: string }
-	| { readonly method: "threads.list" };
+	| { readonly method: "threads.list" }
+	| { readonly method: "threads.superAgents" };
 
 const ID = /^[\w-]{1,100}$/;
 
@@ -221,6 +222,7 @@ export function checkPartCall(
 		(manifest.capabilities as readonly string[]).includes(capability);
 	switch (method) {
 		case "threads.list":
+		case "threads.superAgents":
 			return has("threads.read")
 				? { ok: true, call: { method } }
 				: { ok: false, reason: 'this mod did not ask for "threads.read"' };
