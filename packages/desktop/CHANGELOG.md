@@ -7,6 +7,14 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [0.2.1] - 2027-01-01
+
+### New
+- Sign in with Grok for chats on this computer, from the model list or Settings > This computer. Approve a code at xAI, no command line needed. The sign-in is renewed while the app is open, so it does not run out between uses.
+
+### Changed
+- The model list says when Grok is signed out on this computer, and "Using your Grok plan" when it is signed in.
+
 ## [0.2.0] - 2026-12-31
 
 The first stable version. From here on, versions are plain numbers.
