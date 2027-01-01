@@ -29,7 +29,7 @@ export function UpdateLine() {
 				style={styles.get}
 				testID="update-line-get"
 			>
-				<Txt size="small" tone="strong" weight="600">
+				<Txt size="small" style={styles.word} weight="600">
 					Update
 				</Txt>
 			</Press>
@@ -56,11 +56,12 @@ const styles = StyleSheet.create({
 	},
 	text: { flex: 1 },
 	get: {
-		backgroundColor: color.bubble,
+		backgroundColor: color.attention,
 		borderCurve: "continuous",
 		borderRadius: 14,
 		justifyContent: "center",
 		minHeight: 28,
 		paddingHorizontal: space.md,
 	},
+	word: { color: "#ffffff" },
 });
