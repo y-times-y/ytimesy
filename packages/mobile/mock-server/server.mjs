@@ -252,9 +252,43 @@ function seed() {
 	seedMore(minutesAgo);
 }
 
+/** A reply with every kind of card, whose helper is still at work. */
+const card = (spec) => `\`\`\`artifact\n${JSON.stringify(spec)}\n\`\`\``;
+const CARDS = [
+	"::finished build-1 compared the two hosts in `docs/hosting.md`.",
+	"",
+	"Moving saves about a third. **Pick one before Friday.**",
+	"",
+	card({ type: "stat", title: "This month", stats: [{ label: "Hosting cost", value: "$412", delta: "-31%" }, { label: "Requests", value: 128400, delta: "+12%" }] }),
+	"",
+	card({ type: "table", title: "What changes", columns: ["Part", "After the move"], rows: [["Region", "Frankfurt and Ohio"], ["Backups", "Daily, kept 30 days"]] }),
+	"",
+	card({ type: "bar", title: "Cost per month ($)", x: ["Sep", "Oct", "Nov", "Dec"], series: [{ name: "Now", y: [380, 395, 404, 412] }, { name: "After", y: [262, 270, 279, 284] }] }),
+	"",
+	card({ type: "line", title: "Response time (ms)", x: ["Mon", "Tue", "Wed", "Thu", "Fri"], series: [{ name: "p95", y: [212, 198, 205, 176, 168] }] }),
+	"",
+	card({ type: "checklist", title: "Before the move", items: [{ text: "Copy the database", done: true }, { text: "Point the domain at the new host" }] }),
+	"",
+	card({ type: "html", title: "How a request travels", html: '<div class="yt-stack"><div class="yt-card">Browser</div><div class="yt-card">Edge cache</div><div class="yt-card">API</div></div>' }),
+	"",
+	":needs-you: Choose the region.",
+].join("\n");
+
 /** Threads for the cards the first five do not show, and one long transcript. */
 function seedMore(minutesAgo) {
 	const [web, api] = state.projects.map(({ id }) => id);
+	addChat({
+		id: "aaaaaaaa-0000-4000-8000-000000000008",
+		projectId: web,
+		title: "Compare hosting plans",
+		turnStatus: "completed",
+		workingSince: minutesAgo(2),
+		updatedAt: minutesAgo(2),
+		items: [
+			{ kind: "userMessage", id: "u1", text: "Should we move hosts?" },
+			{ kind: "agentMessage", id: "a1", text: CARDS },
+		],
+	});
 	addChat({
 		id: "aaaaaaaa-0000-4000-8000-000000000005",
 		projectId: web,

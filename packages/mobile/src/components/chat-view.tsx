@@ -439,6 +439,8 @@ function Footer({ state, since }: { state: ChatState; since: string | null }) {
 		(isStepRunning(last) ||
 			(last.kind === "agentMessage" && last.streaming === true));
 	const busy = (state.turnStatus === "running" || state.sending) && !says;
+	const helpers =
+		!says && !state.sending && state.turnStatus !== "running" && since !== null;
 	const failure = state.refused ?? state.error;
 	return (
 		<View style={[styles.footer, column]}>
@@ -450,6 +452,15 @@ function Footer({ state, since }: { state: ChatState; since: string | null }) {
 						{step ? liveStepLabel(step, null) : startingTurnLabel(state.phase)}
 					</Txt>
 					{since ? <Elapsed since={since} /> : null}
+				</View>
+			) : null}
+			{helpers ? (
+				<View style={styles.working} testID="waiting-for-helpers">
+					<Spinner size={13} />
+					<Txt size="label" tone="secondary">
+						Waiting for helpers
+					</Txt>
+					<Elapsed since={since} />
 				</View>
 			) : null}
 			{failure ? <ErrorNote message={failure} /> : null}

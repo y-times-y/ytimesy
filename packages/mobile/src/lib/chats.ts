@@ -50,8 +50,24 @@ export const chatLabel = (project: string, chat: Chat) =>
 export const canStartIn = ({ computer }: Project) =>
 	!computer || (computer.device.online && computer.folderId !== undefined);
 
-export const isRunning = (chat: Pick<Chat, "turnStatus" | "starting">) =>
-	chat.turnStatus === "running" || chat.starting === true;
+/** Its agent works, or one of its helpers does while the agent waits for them. */
+export const isRunning = (
+	chat: Pick<Chat, "turnStatus" | "starting" | "workingSince">,
+) =>
+	chat.turnStatus === "running" ||
+	chat.starting === true ||
+	Boolean(chat.workingSince);
+
+/** A row with what its open thread just learned: a turn that ended takes its clock along. */
+export const notedChat = (chat: Chat, patch: Partial<Chat>): Chat => ({
+	...chat,
+	...patch,
+	...(chat.turnStatus === "running" &&
+	patch.turnStatus &&
+	patch.turnStatus !== "running"
+		? { workingSince: null }
+		: {}),
+});
 
 export const sectionOf = (chat: Chat) =>
 	sidebarStatusGroup({ ...chat, running: isRunning(chat) });

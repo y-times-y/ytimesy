@@ -319,6 +319,23 @@ final class Journeys: XCTestCase {
 		keep("setup-n2-made")
 	}
 
+	/// A reply's cards are drawn, and a helper still at work is said.
+	func test19Cards() throws {
+		arrive()
+		element("Compare hosting plans").tap()
+		XCTAssertTrue(id("waiting-for-helpers").waitForExistence(timeout: 10))
+		see("Choose the region.")
+		keep("setup-c1-cards-end")
+		app.swipeDown()
+		keep("setup-c2-cards")
+		app.swipeDown()
+		app.swipeDown()
+		see("Frankfurt and Ohio")
+		XCTAssertFalse(element("::finished").exists, "a marker is shown as source")
+		XCTAssertFalse(element("\"type\"").exists, "a card is shown as source")
+		keep("setup-c3-cards-top")
+	}
+
 	/// A thread's files on a machine that was asleep, and its changes.
 	func test12Files() throws {
 		arrive()

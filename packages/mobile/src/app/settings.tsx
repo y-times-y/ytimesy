@@ -1,6 +1,7 @@
 import { router } from "expo-router";
 import { ArrowUpRight, ChevronRight } from "lucide-react-native";
 import { StyleSheet, View } from "react-native";
+import { phoneAppPage } from "#/domain/phone-app-page";
 import { openLink } from "@/components/markdown";
 import { confirm } from "@/components/menu";
 import { NotificationSettings } from "@/components/notification-settings";
@@ -55,7 +56,7 @@ export default function SettingsSheet() {
 					<Press
 						accessibilityRole="link"
 						key={title}
-						onPress={() => openLink(`${BASE_URL}${path}`)}
+						onPress={() => openLink(phoneAppPage(BASE_URL, path))}
 						style={styles.row}
 					>
 						<Txt size="row" style={styles.grow}>
@@ -99,7 +100,7 @@ export default function SettingsSheet() {
 						accessibilityRole="link"
 						hitSlop={12}
 						key={title}
-						onPress={() => openLink(`${BASE_URL}${path}`)}
+						onPress={() => openLink(phoneAppPage(BASE_URL, path))}
 					>
 						<Txt size="tiny" tone="muted">
 							{title}

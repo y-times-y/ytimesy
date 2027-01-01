@@ -301,6 +301,23 @@ def steps():
     shot("step")
 
 
+def cards():
+    """A reply's cards are drawn, and a helper still at work is said."""
+    open_chat("Compare hosting plans")
+    see("Waiting for helpers")
+    see("Choose the region.")
+    assert not any("::" in t or '"type"' in t for t in texts()), "a card or marker is shown as source"
+    shot("cards-end")
+    for _ in range(6):
+        if in_view("Region") and in_view("Frankfurt and Ohio"):
+            break
+        adb("shell", "input", "swipe", "500", "700", "500", "1500", "400")
+        time.sleep(0.8)
+    see("Frankfurt and Ohio")
+    assert not any("::" in t or '"type"' in t for t in texts()), "a card or marker is shown as source"
+    shot("cards")
+
+
 def changes():
     open_chat("Fix flaky checkout test")
     tap("Thread actions")
@@ -758,7 +775,7 @@ def delete_account():
     assert server()["deletions"] == 2, server()["deletions"]
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, notifications, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, notifications, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]

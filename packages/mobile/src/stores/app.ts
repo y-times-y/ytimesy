@@ -16,6 +16,7 @@ import {
 	type Chat,
 	isRunning,
 	listedChats,
+	notedChat,
 	type Project,
 	type SeenMarks,
 	withSeen,
@@ -405,9 +406,19 @@ export function markSeen(chat: Chat) {
 
 /** An open chat tells the list what it learned, so its row is right at once. */
 export function noteChat(id: string, patch: Partial<Chat>) {
+	const before = get().chats.find((chat) => chat.id === id);
 	set(({ chats }) => ({
-		chats: chats.map((chat) => (chat.id === id ? { ...chat, ...patch } : chat)),
+		chats: chats.map((chat) =>
+			chat.id === id ? notedChat(chat, patch) : chat,
+		),
 	}));
+	// Its helpers may go on without it: only the list knows.
+	if (
+		before?.workingSince &&
+		patch.turnStatus &&
+		patch.turnStatus !== "running"
+	)
+		if (before.turnStatus === "running") void refresh();
 }
 
 export async function archive(chat: Chat) {

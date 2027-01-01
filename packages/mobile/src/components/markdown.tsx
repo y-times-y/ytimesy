@@ -1,11 +1,23 @@
 import * as Clipboard from "expo-clipboard";
 import * as WebBrowser from "expo-web-browser";
-import { Check, Copy } from "lucide-react-native";
-import { marked, type Token, type Tokens } from "marked";
+import {
+	Check,
+	CircleAlert,
+	CircleCheck,
+	CircleX,
+	Copy,
+	GitMerge,
+	type LucideIcon,
+} from "lucide-react-native";
+import type { Token, Tokens } from "marked";
 import { memo, type ReactNode, useMemo, useState } from "react";
 import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
+import type { EventKind } from "#/domain/agent-events";
+import { ARTIFACT_FENCE, parseArtifact } from "#/domain/artifact";
 import { haptic } from "@/lib/haptics";
+import { fenceClosed, replyTokens, statusLine } from "@/lib/reply";
 import { code, color, mono, radius, space, type } from "@/lib/theme";
+import { ArtifactCard, ArtifactWaiting } from "./artifact";
 import { Code } from "./code";
 import { Icon, Press, Txt } from "./ui";
 
@@ -121,7 +133,11 @@ const Block = memo(
 					</Text>
 				);
 			case "code":
-				return <CodeBlock language={token.lang} text={token.text} />;
+				return token.lang?.trim() === ARTIFACT_FENCE ? (
+					<Artifact closed={fenceClosed(token.raw)} source={token.text} />
+				) : (
+					<CodeBlock language={token.lang} text={token.text} />
+				);
 			case "blockquote":
 				return (
 					<View style={styles.quote}>
@@ -140,7 +156,9 @@ const Block = memo(
 						{token.raw.trim()}
 					</Text>
 				);
-			default:
+			default: {
+				const status = statusLine(token);
+				if (status) return <StatusLine {...status} />;
 				return (
 					<Text selectable style={styles.text}>
 						{"tokens" in token && token.tokens
@@ -148,10 +166,50 @@ const Block = memo(
 							: plain(("text" in token && token.text) || token.raw)}
 					</Text>
 				);
+			}
 		}
 	},
 	(before, after) => before.raw === after.raw,
 );
+
+const STATUS: Readonly<Record<EventKind, readonly [LucideIcon, string]>> = {
+	finished: [CircleCheck, color.success],
+	"needs-you": [CircleAlert, color.link],
+	merged: [GitMerge, color.merged],
+	failed: [CircleX, color.failure],
+};
+
+function StatusLine({
+	kind,
+	tokens,
+}: {
+	kind: EventKind;
+	tokens: readonly Token[];
+}) {
+	const [shape, tint] = STATUS[kind];
+	return (
+		<View style={styles.status} testID={`status-${kind}`}>
+			<View style={styles.statusMark}>
+				<Icon of={shape} size={17} tint={tint} />
+			</View>
+			<Text selectable style={[styles.text, styles.itemBody]}>
+				{inline(tokens)}
+			</Text>
+		</View>
+	);
+}
+
+/** A card; its source as code when it cannot be drawn. */
+function Artifact({ source, closed }: { source: string; closed: boolean }) {
+	const parsed = useMemo(
+		() => parseArtifact(source, { streaming: !closed }),
+		[source, closed],
+	);
+	if (parsed.status === "building") return <ArtifactWaiting />;
+	if (parsed.status === "invalid")
+		return <CodeBlock language="json" text={source} />;
+	return <ArtifactCard artifact={parsed.artifact} />;
+}
 
 function List({ list }: { list: Tokens.List }) {
 	const start = Number(list.start) || 1;
@@ -253,7 +311,7 @@ export function CodeBlock({
 
 /** A reply as the web draws it. Raw HTML stays text. */
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
-	const tokens = useMemo(() => marked.lexer(text, { gfm: true }), [text]);
+	const tokens = useMemo(() => replyTokens(text), [text]);
 	return (
 		<View style={styles.blocks}>
 			<Blocks tokens={tokens} />
@@ -282,6 +340,8 @@ const styles = StyleSheet.create({
 		gap: space.sm,
 		paddingLeft: space.md,
 	},
+	status: { flexDirection: "row", gap: space.sm },
+	statusMark: { paddingTop: 3 },
 	list: { gap: 6 },
 	item: { flexDirection: "row", gap: space.sm },
 	itemBody: { flex: 1, gap: 6 },
