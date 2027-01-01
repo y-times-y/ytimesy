@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import {
 	ChevronDown,
 	ChevronRight,
+	Download,
 	FolderPlus,
 	GitPullRequest,
 	Laptop,
@@ -40,6 +41,7 @@ import {
 	useApp,
 } from "@/stores/app";
 import { newThread, startingProject, useHere } from "@/stores/here";
+import { getUpdate, useUpdate } from "@/stores/update";
 
 type Row =
 	| { kind: "agent"; id: string; chat: Chat }
@@ -123,6 +125,7 @@ export function Sidebar({
 	const { projectId: last, opened } = useHere();
 	const { projects, chats, pulls, loaded, error, account, computers } =
 		useApp();
+	const updateReady = useUpdate((state) => state.ready);
 	const [query, setQuery] = useState("");
 	// The search has done its work once a thread opens.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: at each opening
@@ -252,6 +255,18 @@ export function Sidebar({
 							</View>
 							<Txt size="row">New project</Txt>
 						</Press>
+						{updateReady ? (
+							<Press
+								onPress={getUpdate}
+								style={styles.link}
+								testID="get-update"
+							>
+								<View style={styles.linkIcon}>
+									<Icon of={Download} size={19} tint={color.attention} />
+								</View>
+								<Txt size="row">Update ytimesy</Txt>
+							</Press>
+						) : null}
 						{computers.map((note) => (
 							<ComputerLine key={note.id} note={note} />
 						))}

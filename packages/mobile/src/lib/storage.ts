@@ -20,6 +20,15 @@ export function writeStored(key: string, value: unknown) {
 	void Storage.setItem(key, JSON.stringify(value)).catch(() => undefined);
 }
 
+/** Before anything else runs: the app is about to close. */
+export function writeStoredNow(key: string, value: unknown) {
+	try {
+		Storage.setItemSync(key, JSON.stringify(value));
+	} catch {
+		// Nothing more can be done here.
+	}
+}
+
 export function removeStored(key: string) {
 	void Storage.removeItem(key).catch(() => undefined);
 }

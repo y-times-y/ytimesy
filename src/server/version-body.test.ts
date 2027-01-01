@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
+import { ANDROID_BUILD } from "#/domain/android-release";
 import { versionBody } from "./version-body";
 
 it("keeps the build and adds the desktop policy, null when unset", () => {
 	expect(versionBody("abc123", {})).toEqual({
 		build: "abc123",
+		androidBuild: ANDROID_BUILD,
 		minDesktopVersion: null,
 		latestStable: null,
 		latestBeta: null,
@@ -19,6 +21,7 @@ it("names the minimum and the latest of each channel from settings", () => {
 		}),
 	).toEqual({
 		build: "abc123",
+		androidBuild: ANDROID_BUILD,
 		minDesktopVersion: "0.2.0",
 		latestStable: "0.2.1",
 		latestBeta: "0.3.0-beta.2",

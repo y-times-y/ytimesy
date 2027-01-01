@@ -793,7 +793,37 @@ def delete_account():
     assert server()["deletions"] == 2, server()["deletions"]
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, notifications, settings, delete_account]
+def update():
+    """A newer app is offered in the sidebar; without one, nothing is said."""
+    if not PACKAGE:
+        return  # Expo Go has no build of its own.
+    assert "Update ytimesy" not in texts(), "an update was offered without one"
+    server("reset?newer=1")
+    launch("What should we build?")
+    open_sidebar()
+    see("Update ytimesy")
+    shot("update")
+
+
+def crash():
+    """A crash is told to us when the app opens again, without anything of the person's."""
+    if not PACKAGE:
+        return
+    server("reset?crash=1")
+    adb("shell", "am", "force-stop", PACKAGE)
+    time.sleep(1)
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    until(lambda: adb("shell", "pidof", PACKAGE).strip(), "the app started")
+    until(lambda: not adb("shell", "pidof", PACKAGE).strip(), "the app crashed", 30)
+    server("reset")
+    launch("What should we build?")
+    told = until(lambda: [e for e in server()["errors"] if e["kind"] == "phone-fatal"], "the crash was told")
+    assert "The journey's crash" in told[-1]["message"], told
+    assert set(told[-1]) == {"kind", "message", "stack", "build", "platform"}, told
+    print("  crash report:", {**told[-1], "stack": told[-1]["stack"][:160]})
+
+
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, notifications, update, crash, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]

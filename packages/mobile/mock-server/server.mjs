@@ -342,6 +342,9 @@ function seedCards() {
 }
 
 /** An account made a minute ago: no GitHub, no project, no plan. */
+/** What apps reported going wrong: kept over a reset, for an app that starts again. */
+const ERRORS = [];
+
 function seedNew() {
 	seed();
 	Object.assign(state, { projects: [], chats: new Map(), githubConnected: false, plans: new Set() });
@@ -909,6 +912,8 @@ const server = createServer(async (request, response) => {
 		else seed();
 		if (url.searchParams.has("cards")) seedCards();
 		state.asleep = url.searchParams.get("machine") === "asleep";
+		state.newer = url.searchParams.has("newer");
+		state.crash = url.searchParams.get("crash");
 		state.strict = url.searchParams.get("region") === "strict";
 		state.creation = url.searchParams.get("creation") ?? "yes";
 		if (url.searchParams.has("computer")) seedComputer(url.searchParams.get("computer"));
@@ -924,6 +929,7 @@ const server = createServer(async (request, response) => {
 			phone: state.phone ?? null,
 			training: state.training ?? null,
 			projects: state.projects.map(({ fullName }) => fullName),
+			errors: ERRORS,
 			plans: [...state.plans],
 			githubConnected: state.githubConnected,
 			app: state.app,
@@ -1088,6 +1094,11 @@ const server = createServer(async (request, response) => {
 	if (url.pathname === "/api/phone/notifications" && request.method === "PUT") {
 		state.phone = JSON.parse(await readBody(request));
 		return send(response, 200, { registered: true });
+	}
+	if (url.pathname === "/api/version") return send(response, 200, { build: "mock", androidBuild: state.newer ? 999_999 : 1, crash: state.crash });
+	if (url.pathname === "/api/client-error") {
+		ERRORS.push(JSON.parse(await readBody(request)));
+		return send(response, 200, {});
 	}
 	if (url.pathname === "/api/projects") return send(response, 200, state.projects);
 	if (url.pathname === "/api/github/pull-requests") {
