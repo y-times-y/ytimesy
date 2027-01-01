@@ -1,6 +1,10 @@
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
+import {
+	CHANGE_MACHINE_TOOL,
+	machineChangeDetail,
+} from "#/domain/machine-change-row";
 import type { SessionItem } from "#/domain/session-item";
 import { FileDiff } from "@/components/diff";
 import { CodeBlock, Markdown } from "@/components/markdown";
@@ -69,6 +73,17 @@ function Detail({ item }: { item: SessionItem }) {
 				<FileDiff change={change} key={change.path} />
 			));
 		case "dynamicToolCall":
+			if (item.tool === CHANGE_MACHINE_TOOL) {
+				const { call, lines } = machineChangeDetail(item);
+				return (
+					<>
+						<CodeBlock language="call" text={call} />
+						{lines.length ? (
+							<CodeBlock language="result" text={lines.join("\n")} />
+						) : null}
+					</>
+				);
+			}
 			return (
 				<>
 					{item.input ? <CodeBlock language="input" text={item.input} /> : null}

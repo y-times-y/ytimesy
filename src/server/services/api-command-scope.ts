@@ -88,7 +88,7 @@ finally:
     except ProcessLookupError: pass
     record.unlink(missing_ok=True)
 code=result if result>=0 else 128-result
-if code==137 and kills is not None and (memory_kills() or 0)>kills: print('${MEMORY_KILL_LINE}',file=sys.stderr,flush=True)
+if kills is not None and (memory_kills() or 0)>kills: print('${MEMORY_KILL_LINE}',file=sys.stderr,flush=True)
 sys.exit(code)`;
 
 /**

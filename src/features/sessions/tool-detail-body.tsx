@@ -40,6 +40,8 @@ export function ToolDetailBody({
 	switch (view.kind) {
 		case "command":
 			return <CommandPanel view={view} failed={failed} />;
+		case "call":
+			return <CallPanel view={view} />;
 		case "read":
 			return <ReadPanel view={view} />;
 		case "edit":
@@ -557,6 +559,25 @@ function PatchPanel({ diff }: { diff: string }) {
 				))}
 			</pre>
 		</Panel>
+	);
+}
+
+function CallPanel({
+	view,
+}: {
+	view: Extract<ToolDetailView, { kind: "call" }>;
+}) {
+	return (
+		<div className="tool-panel" data-kind="fields">
+			<div className="tool-panel-section">
+				<code>{view.call}</code>
+			</div>
+			{view.lines.length ? (
+				<pre className="tool-panel-body tool-panel-output">
+					{view.lines.join("\n")}
+				</pre>
+			) : null}
+		</div>
 	);
 }
 

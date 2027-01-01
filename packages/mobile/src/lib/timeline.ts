@@ -1,4 +1,9 @@
 import {
+	CHANGE_MACHINE_TOOL,
+	changedMachine,
+	machineChangeRow,
+} from "#/domain/machine-change-row";
+import {
 	type FileChangeEntry,
 	liveActivityStatus,
 	type SessionItem,
@@ -60,7 +65,12 @@ export function timelineRows(items: readonly SessionItem[]): TimelineRow[] {
 	};
 	for (const item of items) {
 		if (isSilent(item) || isWaiting(item)) continue;
-		if (isStep(item)) run.push(item);
+		if (changedMachine(item)) {
+			// Alone, so the line says it and not "used 1 tool".
+			flush();
+			run.push(item);
+			flush();
+		} else if (isStep(item)) run.push(item);
 		else {
 			flush();
 			rows.push({ kind: "item", id: item.id, item });
@@ -159,6 +169,15 @@ export function stepLabel(item: SessionItem): StepLabel {
 			};
 		case "mcpToolCall":
 		case "dynamicToolCall":
+			if (item.tool === CHANGE_MACHINE_TOOL && "input" in item) {
+				const { verb, target, note } = machineChangeRow(item);
+				return {
+					icon: "tool",
+					title: [verb, target, note].filter(Boolean).join(" "),
+					failed,
+					opens: true,
+				};
+			}
 			return {
 				icon: "tool",
 				title: sentence(item.tool.replace(/[_-]+/g, " ").trim()),
