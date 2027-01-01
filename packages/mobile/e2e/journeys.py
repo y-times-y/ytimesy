@@ -162,8 +162,6 @@ def sign_in():
     """A new install: the browser signs in and hands back to the app."""
     server("reset")
     adb("shell", "pm", "clear", PACKAGE)
-    # The system's own question would cover the app after the first message.
-    adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
     launch("Continue with GitHub")
     shot("signed-out")
     tap("Continue with GitHub")
@@ -189,6 +187,18 @@ def permission():
     tap("Agree and send")
     until(lambda: chat("hello there"), "the message arrived")
     assert server()["training"] is True, server()["training"]
+    notification_question()
+
+
+def notification_question():
+    """The system asks, once there is something to tell about; a yes registers the phone."""
+    server("finish")
+    see("send you notifications", 15)
+    shot("notification-question")
+    assert not server()["phone"], "registered before a yes"
+    tap("Allow")
+    gone("send you notifications")
+    until(lambda: server()["phone"], "the phone registered")
 
 
 def open_sidebar():
