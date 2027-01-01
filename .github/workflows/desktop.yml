@@ -394,10 +394,10 @@ jobs:
     needs: preflight
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
     uses: ./.github/workflows/e2e.yml
-    # Early access (-beta. in the version) waits for the short set, a stable
-    # version for every journey. Main runs every journey on the commit anyway.
+    # The short set; every journey runs on a Mac each night, and on Linux for
+    # each merge. 0.2.0, the first stable version, waits for all of them.
     with:
-      set: ${{ contains(github.ref_name, '-beta.') && 'short' || 'full' }}
+      set: ${{ github.ref_name == 'desktop-v0.2.0' && 'full' || 'short' }}
 
   # A draft release for the tag: a person checks it, then publishes it.
   draft-release:

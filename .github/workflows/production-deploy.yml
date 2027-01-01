@@ -33,6 +33,8 @@ concurrency:
 permissions:
   contents: write
   checks: read
+  # Which files a pull request tested (scripts/release-preflight.ts).
+  actions: read
   issues: write
 jobs:
   deploy:
@@ -56,7 +58,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir infra/alchemy install --ignore-workspace --frozen-lockfile
-      # Nothing is deployed from a commit CI has not passed (docs/releases.md).
+      # Nothing is deployed that CI has not passed: on this commit, or on a pull
+      # request that tested exactly these files (docs/releases.md).
       - name: CI passed on this commit
         env:
           GH_TOKEN: ${{ github.token }}

@@ -4,6 +4,7 @@ import {
 	ciVerdict,
 	isNewerVersion,
 	journeysProblem,
+	testedTreeVerdict,
 	versionFromTag,
 	versionProblems,
 } from "../scripts/release-preflight";
@@ -48,6 +49,37 @@ describe("release preflight (scripts/release-preflight.ts)", () => {
 			).state,
 		).toBe("missing");
 		expect(ciVerdict([], "check").state).toBe("missing");
+	});
+
+	it("a pull request's result counts for main when it tested the same files", () => {
+		const check = (conclusion: string) => [
+			{ name: "check", status: "completed", conclusion },
+		];
+		const e2e = (status: string, conclusion: string | null) => [
+			{ status, conclusion },
+		];
+		const artifact = { fork: false, expired: false };
+		const verdict = (over: Partial<Parameters<typeof testedTreeVerdict>[0]>) =>
+			testedTreeVerdict({
+				artifact,
+				checks: check("success"),
+				journeys: e2e("completed", "success"),
+				...over,
+			}).state;
+		expect(verdict({})).toBe("passed");
+		// The change touches nothing the journeys cover.
+		expect(verdict({ journeys: [] })).toBe("passed");
+		expect(verdict({ artifact: null })).toBe("missing");
+		expect(verdict({ artifact: { fork: true, expired: false } })).toBe(
+			"missing",
+		);
+		expect(verdict({ checks: check("failure") })).toBe("missing");
+		expect(verdict({ journeys: e2e("in_progress", null) })).toBe("running");
+		expect(verdict({ journeys: e2e("completed", "failure") })).toBe("failed");
+		// Cancelled says nothing about the code: main's own run decides.
+		expect(verdict({ journeys: e2e("completed", "cancelled") })).toBe(
+			"missing",
+		);
 	});
 
 	it("takes the newest run when a check ran more than once", () => {

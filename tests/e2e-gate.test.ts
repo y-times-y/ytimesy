@@ -39,11 +39,20 @@ describe("the e2e gate", () => {
 });
 
 describe("the journeys a release waits for", () => {
-	test("only an early access version waits for the short set", () => {
+	test("every version waits for the short set; 0.2.0 was promised the full one", () => {
 		const desktop = readFileSync(".github/workflows/desktop.yml", "utf8");
 		expect(desktop).toMatch(
-			/uses: \.\/\.github\/workflows\/e2e\.yml[\s\S]{0,250}contains\(github\.ref_name, '-beta\.'\) && 'short' \|\| 'full'/,
+			/uses: \.\/\.github\/workflows\/e2e\.yml[\s\S]{0,350}github\.ref_name == 'desktop-v0\.2\.0' && 'full' \|\| 'short'/,
 		);
+	});
+	test("the full Mac set runs nightly and by hand, not on each push to main", () => {
+		const job = workflow.slice(workflow.indexOf("\n  journeys:"));
+		const condition = job.match(/if: (.*)/)?.[1];
+		// A release's call is a push too: its `set` tells it apart.
+		expect(condition).toBe(
+			"${{ inputs.set != '' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}",
+		);
+		expect(workflow).toContain("schedule:");
 	});
 	test("every journey the short set names exists, once", () => {
 		const names = ["core", "release"].flatMap((list) =>
