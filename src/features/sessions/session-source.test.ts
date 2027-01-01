@@ -107,6 +107,28 @@ describe("a send from the desktop on this computer", () => {
 		expect(list).toHaveBeenCalled();
 	});
 
+	it("names the new chat it made when the chat cannot be read after the send", async () => {
+		const sent: { chatId?: string }[] = [];
+		wiredBridge(async (input) => {
+			sent.push(input as { chatId?: string });
+			return { started: true };
+		});
+		Object.assign(bridge.current as object, {
+			page: vi.fn(async () => {
+				throw new Error("cannot be read");
+			}),
+		});
+		const source = await import("./session-source");
+		const answer = await source.sendOnThisComputerOrServer({
+			...SEND,
+			chatId: undefined,
+			newChat: { projectId: "p", folder: "/code/app" },
+			viaServer: async () => ({ via: "server" }),
+		});
+		expect(sent[0]?.chatId).toBeTruthy();
+		expect(answer).toEqual({ accepted: true, chatId: sent[0]?.chatId });
+	});
+
 	it("goes the server's way when the app declines, and then the chat reads from the server until the local copy holds the message", async () => {
 		const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
 		const calls = wiredBridge(async () => ({

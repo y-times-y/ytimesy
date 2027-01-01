@@ -238,7 +238,7 @@ export const LOCAL_MESSAGE_TAKEN = "ytimesy:local-message-taken";
  * precedes). Why a send goes the server's way is logged, content-free (a name,
  * never an id or text): `[local-send] declined: <reason>`.
  *
- * `{ accepted: true }`: the computer has the message, but the chat could not be
+ * `{ accepted: true, chatId }`: the computer has the message, but the chat could not be
  * read after it. It is sent; the page reads the chat again.
  *
  * `serverOnly` is a name for what only the server can do (attachments, a held
@@ -280,17 +280,21 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 	else if (!send.chatId && !newChat) declined = "no-chat";
 	else if (serverOnly) declined = `page-server-only:${serverOnly}`;
 	else {
+		// A chat with no id yet (a project only this computer holds) gets it here.
+		const chatId = send.chatId ?? crypto.randomUUID();
 		const answer = await (await local).send({
 			...send,
 			...(suggestionsOn() ? { suggest: true as const } : {}),
-			chatId: send.chatId ?? crypto.randomUUID(),
+			chatId,
 			...(newChat ? { newChat } : {}),
 		});
 		if ("view" in answer || "accepted" in answer) {
 			// A new chat has its title and project in the computer's list from now on.
 			if (typeof window !== "undefined")
 				window.dispatchEvent(new Event(LOCAL_MESSAGE_TAKEN));
-			return "view" in answer ? answer.view : answer;
+			return "view" in answer
+				? answer.view
+				: { accepted: true as const, chatId };
 		}
 		if ("refused" in answer) throw new Error(answer.refused);
 		declined = answer.declined;

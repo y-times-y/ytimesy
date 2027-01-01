@@ -5473,11 +5473,23 @@ export function WorkspaceHome({
 			// The computer has the message but the chat could not be read after it: the
 			// message stays shown and the chat is read until it holds it (sendConfirmer).
 			const unread = "accepted" in next;
+			const startedChatId = unread ? next.chatId : next.agentSessionId;
 			if (unread) {
 				sendsRef.current = sendsAccepted(sendsRef.current, pending.messageId);
+				// The new chat got its id with this send: it is the open one from now
+				// on, or nothing would read it and the page stayed on "Working on it…".
+				const opens =
+					epoch === sessionEpoch.current && !selectedSessionIdRef.current;
+				if (opens) {
+					pendingNewChatRef.current = false;
+					createdChatId.current = next.chatId;
+					selectedSessionIdRef.current = next.chatId;
+					setSelectedSessionId(next.chatId);
+				}
 				if (epoch === sessionEpoch.current)
 					setSession((current) => ({
 						...current,
+						...(opens ? { agentSessionId: next.chatId } : {}),
 						items: current.items.map((item) =>
 							item.kind === "userMessage" && item.id === pending.messageId
 								? withoutSendingMarks(item)
@@ -5485,7 +5497,6 @@ export function WorkspaceHome({
 						),
 					}));
 			}
-			const startedChatId = unread ? sendChatId : next.agentSessionId;
 			if (!unread) {
 				// A reply that holds neither the message nor a running turn means
 				// no turn is behind the "Thinking": report it, never leave it.
