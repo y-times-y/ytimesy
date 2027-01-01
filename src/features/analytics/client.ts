@@ -129,8 +129,8 @@ function analyticsClient(): Promise<PostHog | null> {
 						$lib_version: event.properties.$lib_version,
 						$lib_custom_api_host: event.properties.$lib_custom_api_host,
 						environment: import.meta.env.PROD ? "production" : "development",
-						// Web or the desktop app (its version and OS only).
-						...analyticsClientContext(desktopBridge()),
+						// Web (which system) or the desktop app (its version and OS only).
+						...analyticsClientContext(desktopBridge(), navigator),
 					};
 					delete event.$set;
 					delete event.$set_once;

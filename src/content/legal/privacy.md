@@ -95,7 +95,8 @@ no payments, so we hold no payment details.
 events (for example "app viewed", "prompt submitted", which inspector panel
 was opened, page speed measurements), the pages you view (the page's path
 only, with project pages shown as "/projects"; sign-in pages are not
-counted), the referring site's host name, time spent and how far you
+counted), the referring site's host name, the type of system your browser runs
+on (for example Android or iOS), time spent and how far you
 scrolled on a page, and error reports (the error and stack trace with secrets
 redacted, and the page path). Our servers send events such as "account
 created", the steps of connecting GitHub and a project, "turn
