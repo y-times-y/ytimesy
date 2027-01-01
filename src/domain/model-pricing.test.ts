@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_MODEL_LIST } from "./api-model-list";
 import { addApiTokenUsage, requestTokenUsage } from "./api-token-usage";
 import {
@@ -16,6 +16,14 @@ import {
 	BUDGET_WEIGHT_MIN,
 	budgetTokenWeight,
 } from "./subagent-usage";
+
+// Prices change on announced dates: these expectations hold on this day.
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T12:00:00Z") });
+});
+afterEach(() => {
+	vi.useRealTimers();
+});
 
 describe("pricedModelId", () => {
 	it("maps Claude's direct and Bedrock ids onto the catalog id", () => {

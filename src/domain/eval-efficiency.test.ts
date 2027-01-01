@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	efficiencySummary,
 	formatEfficiencyBlock,
@@ -6,6 +6,14 @@ import {
 } from "./eval-efficiency";
 import { SessionItemId } from "./ids";
 import type { SessionItem } from "./session-item";
+
+// Prices change on announced dates: these expectations hold on this day.
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T12:00:00Z") });
+});
+afterEach(() => {
+	vi.useRealTimers();
+});
 
 const ROUTE = "66666666-6666-4666-8666-666666666666";
 const turn = (
