@@ -6,43 +6,8 @@ permissions: { contents: read }
 jobs:
   speed:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
     strategy: { matrix: { machine: [1, 2] } }
     steps:
       - uses: actions/checkout@v4
-      - name: Programs
-        run: |
-          sudo mkdir -p /opt/s && sudo chown "$USER" /opt/s && cd /opt/s && mkdir a b c
-          curl -fsSL https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz | tar xz -C a
-          curl -fsSL https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz | tar xz -C b
-          curl -fsSL -o bg.tgz https://anoma.ly/release/bgrep/files/329abdc0d96467cb97d56cbfdc4f8c64dff051c97ae284deccbf1e81ac6d37fb/bgrep-0.1.9-linux-x64.tar.gz
-          echo "329abdc0d96467cb97d56cbfdc4f8c64dff051c97ae284deccbf1e81ac6d37fb  bg.tgz" | sha256sum -c
-          tar xzf bg.tgz -C c
-          cp "$(find a -name rg -type f)" rg14; cp "$(find b -name rg -type f)" rg16; cp "$(find c -name bgrep -type f)" bgrep
-      - name: Files to search
-        run: |
-          git clone -q --depth 1 --branch v6.12 https://github.com/torvalds/linux /opt/s/linux
-          python3 - <<'P'
-          import random
-          random.seed(7); M=['request finished','cache miss','retrying upstream','TimeoutError in worker','user signed in','job queued']
-          def w(p,size):
-              n=0
-              with open(p,'w') as f:
-                  while n<size:
-                      b=''.join(f"2027-01-01T{random.randrange(24):02}:{random.randrange(60):02}:{random.randrange(60):02}Z INFO user_id={random.randrange(10**7)} status={random.choice([200]*40+[404,500,503])} path=/api/v{random.randrange(3)}/items/{random.randrange(10**5)} {random.choices(M,[400,200,40,1,100,100])[0]}\n" for _ in range(20000)); f.write(b); n+=len(b)
-          w('/opt/s/log50.txt',50_000_000)
-          P
-          for i in $(seq 20); do cat /opt/s/log50.txt; done > /opt/s/log1g.txt
-      - run: |
-          sudo apt-get install -y -q strace linux-tools-common "linux-tools-$(uname -r)" time >/dev/null 2>&1 || true
-          sudo sysctl -w kernel.perf_event_paranoid=-1
-      - name: Build the changed ripgrep
-        run: |
-          cd /opt/s && mkdir g
-          curl -fsSL https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-gnu.tar.gz | tar xz -C g && cp "$(find g -name rg -type f)" rg16gnu
-          git clone -q --depth 1 --branch 16.0.0 https://github.com/BurntSushi/ripgrep src && cd src && git apply "$GITHUB_WORKSPACE/.github/diag/single-read.patch"
-          cargo build -q --profile release-lto --features pcre2
-          cp target/release-lto/rg ../rgmine
-          RG_SINGLE_READ=1 cargo test -q --workspace --features pcre2 2>&1 | grep -E "^test result|FAILED|panicked|failed" | sort | uniq -c
-      - name: Speed
-        run: python3 .github/diag/search-speed.py
+      - run: python3 .github/diag/pip-uv.py
