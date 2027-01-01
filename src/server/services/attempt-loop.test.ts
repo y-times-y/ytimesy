@@ -1,5 +1,5 @@
 import type { ModelMessage } from "ai";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AttemptLoopState, AttemptSnapshot } from "#/domain/attempt-loop";
 import { SessionItemId, WorkspaceId } from "#/domain/ids";
 import type { SessionItem } from "#/domain/session-item";
@@ -684,6 +684,17 @@ describe("listener scripts", () => {
 });
 
 describe("loop children priced at their own route", () => {
+	// Prices change on announced dates: these expectations hold on this day.
+	beforeEach(() => {
+		vi.useFakeTimers({
+			toFake: ["Date"],
+			now: new Date("2026-12-15T12:00:00Z"),
+		});
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
 	const usage = {
 		inputTokens: 1_000_000,
 		outputTokens: 0,
