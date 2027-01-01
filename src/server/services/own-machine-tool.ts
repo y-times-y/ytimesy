@@ -13,8 +13,8 @@ import {
 export function changeMachineTools(input: {
 	/** It may start subagents, so it can also choose for one. */
 	readonly leads: boolean;
-	/** What this agent's machine has and uses now (machineInUse). */
-	readonly look: () => Promise<string | null>;
+	/** What this agent's machine has and uses now (machineInUse), once it shows the memory it grew to. */
+	readonly look: (grownToGiB?: number) => Promise<string | null>;
 	readonly answer: (request: OwnMachineRequest) => Promise<OwnMachineAnswer>;
 }): ToolSet {
 	const fields = z.object({
@@ -42,8 +42,8 @@ export function changeMachineTools(input: {
 				size,
 				agent,
 			}: Partial<OwnMachineRequest>): Promise<OwnMachineAnswer> => {
-				const look = async () => {
-					const now = await input.look().catch(() => null);
+				const look = async (...grownTo: [] | [number]) => {
+					const now = await input.look(...grownTo).catch(() => null);
 					return now ? { now } : {};
 				};
 				if (!size) return { changed: false, ...(await look()) };
@@ -51,7 +51,11 @@ export function changeMachineTools(input: {
 					.answer({ size, ...(agent ? { agent } : {}) })
 					.catch(() => ({ changed: false, reason: NOT_CONFIRMED }) as const);
 				// Another machine's use is not this one's.
-				return agent ? answer : { ...answer, ...(await look()) };
+				if (agent) return answer;
+				return {
+					...answer,
+					...(await (answer.changed ? look(answer.toGiB) : look())),
+				};
 			},
 		}),
 	};
