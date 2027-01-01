@@ -38,11 +38,15 @@ export function startLoopClock(doc: Document = document) {
 		const now = performance.now();
 		const passed = now - last;
 		last = now;
+		// All reads before the first write: a read after a write makes the browser
+		// work out the page's styles again, once for every sign.
+		const next: [Animation, number][] = [];
 		for (const animation of clocked) {
 			// Its element is gone, or the style no longer animates it.
 			if (animation.playState === "idle") clocked.delete(animation);
-			else animation.currentTime = Number(animation.currentTime ?? 0) + passed;
+			else next.push([animation, Number(animation.currentTime ?? 0) + passed]);
 		}
+		for (const [animation, time] of next) animation.currentTime = time;
 		run();
 	};
 	const run = () => {

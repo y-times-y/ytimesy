@@ -6,9 +6,9 @@
 # DeviceHub) with a scripted model. No secret, no real model call.
 #
 # Pull requests run the core Linux journeys and the ones they change
-# (e2e-linux.yml, ubuntu, xvfb): they are the gate. Pushes to main run them all. The macOS journeys run on pushes to main, nightly, by hand, and (as
-# a reusable workflow) before a desktop release's draft is made (desktop.yml),
-# where they are the full set. The journeys tagged `@mac` need a real macOS
+# (e2e-linux.yml, ubuntu, xvfb): they are the gate. Pushes to main run them all. The macOS journeys run
+# nightly, by hand, and (as a reusable workflow) before a desktop release's
+# draft is made (desktop.yml), where they are the short set. The journeys tagged `@mac` need a real macOS
 # (packages/desktop/e2e/journey-set.ts); none is tagged yet, so there is no
 # macOS subset on pull requests to run. The job named `e2e` passes when every job that ran passes. A journey for a bug that another pull request is fixing is
 # marked `test.fails` with the bug and the pull request named; it fails loudly
@@ -102,8 +102,9 @@ jobs:
   # about 17 plus five of setup; a hosted Mac can take 27 for the same journeys. The job named e2e (the one people and scripts
   # read) passes only when all do.
   journeys:
-    # Not on a pull request: the Linux journeys gate those.
-    if: ${{ github.event_name != 'pull_request' }}
+    # Nightly, by hand, and for a release (the only caller that names a `set`).
+    # The Linux journeys cover pull requests and main.
+    if: ${{ inputs.set != '' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     runs-on: macos-latest
     timeout-minutes: 55
     strategy:

@@ -6,7 +6,7 @@ import {
 	useRef,
 } from "react";
 import { COMPOSER_DRAFT_SCRIPT, useHydrated } from "../app/first-paint";
-import { fitDraftHeight } from "./fit-draft-height";
+import { fitDraftHeight, refitDraftHeight } from "./fit-draft-height";
 
 /**
  * Enter sends; Shift+Enter is a newline. An Enter that confirms an input
@@ -68,9 +68,13 @@ export function TaskInput({
 }) {
 	const hydrated = useHydrated();
 	const inputRef = useRef<HTMLTextAreaElement>(null);
+	/** The text the box was last sized for. */
+	const sizedFor = useRef("");
 	useEffect(() => {
 		const input = inputRef.current;
-		if (input && input.value === value) fitDraftHeight(input);
+		if (!input || input.value !== value) return;
+		refitDraftHeight(input, sizedFor.current);
+		sizedFor.current = value;
 	}, [value]);
 
 	useEffect(() => {
@@ -81,6 +85,7 @@ export function TaskInput({
 			if (entry.contentRect.width === previousWidth) return;
 			previousWidth = entry.contentRect.width;
 			fitDraftHeight(input);
+			sizedFor.current = input.value;
 		});
 		observer.observe(input);
 		return () => observer.disconnect();

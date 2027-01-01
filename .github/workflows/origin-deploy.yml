@@ -32,6 +32,8 @@ concurrency:
 permissions:
   contents: read
   checks: read
+  # Which files a pull request tested (scripts/release-preflight.ts).
+  actions: read
   issues: write
 jobs:
   origin:

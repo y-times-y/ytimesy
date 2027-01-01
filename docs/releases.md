@@ -8,7 +8,7 @@ rules; the workflows below call it first.
 | | Web app | Desktop app | CLI (`ytimesy` on npm) |
 |---|---|---|---|
 | Started by | Actions > Deploy origin (or Production deploy) | tag `desktop-v<version>` | tag `cli-v<version>` |
-| Checked first | commit on main, CI green | the same, plus: version newer than the last published, changelog section written | the same, plus: version equals `package.json`, newer than npm's |
+| Checked first | commit on main, CI green on it or on a pull request that tested exactly the same files | the same, plus: version newer than the last published, changelog section written | the same, plus: version equals `package.json`, newer than npm's |
 | Tested | boot check and origin tests | unit tests, the user journeys (`e2e`), the app started from sources and again from the packed app | CLI tests, then the packed tarball installed and run |
 | Approval | `production` environment | you publish the draft release, then run Desktop > promote | `npm` environment |
 | Reaches users | servers swap one at a time | when promoted: installed apps update themselves | `npx ytimesy` at once |
@@ -23,6 +23,17 @@ suite through a ratchet, and the CLI packed and run. The ratchet
 in `tests/known-failing.txt`. Fix a listed test, then delete its line; never
 add a line to make a pull request pass.
 
+A pull request runs the tests its changes reach through imports, and the ones
+that read or run files themselves (`scripts/test-plan.ts`). It runs all of them when it touches
+the database, sign-in, what keeps people's work, the dependencies or the tests'
+setup. main runs all of them after each merge: a test that breaks there stops
+the next deploy, and whoever merged fixes or reverts it first.
+
+A green `check` records the exact files it tested (the artifact
+`tested-tree-<tree>`). When main holds the same files after the merge, a web
+deploy starts at once instead of waiting for main to test them again. When main
+moved in between, the files differ and the deploy waits for main.
+
 Make the `check` job a required status check on `main` (Settings > Branches)
 so a red pull request cannot be merged.
 
@@ -33,8 +44,8 @@ so a red pull request cannot be merged.
 `packages/desktop/` runs, on Linux (`e2e-linux.yml`, ubuntu under xvfb, 2
 jobs), the core journeys (`packages/desktop/e2e/core-journeys.txt`) and every
 journey it adds or changes: they are the gate. Pushes to main run all of them
-on Linux (8 jobs) and on macOS (4 jobs), as does the nightly run, and a desktop
-release runs the full macOS set before its draft is made. A pull request that
+on Linux (8 jobs). The nightly run has them all on macOS too, and a desktop
+release runs the short set on macOS before its draft is made. A pull request that
 changes the harness, these workflows or the dependencies runs all of them too.
 Another journey can therefore break after a merge: whoever turns `main` red
 fixes or reverts it first. A journey that needs a real macOS (Keychain, Dock, native menus,
@@ -73,7 +84,8 @@ journeys ([Nightly QA](nightly-qa.md)).
 
 ## Web app
 
-1. Merge the pull request. Wait for CI on main (the deploy waits too).
+1. Merge the pull request. No need to wait for CI on main: the deploy does when
+   it must.
 2. Actions > **Deploy origin** > Run workflow on `main`. Use **Production
    deploy** instead when a Worker, its bindings or a setting changed
    (`docs/github-deploy.md`).
@@ -95,7 +107,7 @@ broken for an unrelated reason; say why in the pull request.
    `packages/desktop/CHANGELOG.md`.
 2. After it merges and CI is green: `git tag desktop-v<version>` on main and
    push the tag. The preflight job runs before the signed build and fails
-   fast if anything is missing. An early access version waits for the short set of user journeys (`core-journeys.txt` and `release-journeys.txt` in `packages/desktop/e2e`), a stable one for all of them; main runs all of them on the same commit, so look at that run after publishing. The journeys run on the tagged sources;
+   fast if anything is missing. A version waits for the short set of user journeys on a Mac (`core-journeys.txt` and `release-journeys.txt` in `packages/desktop/e2e`; 0.2.0 for all of them); all of them run each night on a Mac and on Linux for each merge, so look at those runs after publishing. The journeys run on the tagged sources;
    no draft release is made unless they pass. (They cannot run against the
    packaged app itself: an installed build ignores the development hooks that
    hide its window and answer its native recovery-key and folder dialogs. The

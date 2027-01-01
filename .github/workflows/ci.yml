@@ -3,7 +3,11 @@ name: CI
 # touches, types, the test suite, and the CLI packed and run as npm would ship
 # it. No secrets. Its `check` job is what every release waits for
 # (scripts/release-preflight.ts, docs/releases.md): keep the job's name.
-# The suite runs in 6 parallel shards (`tests`) next to a `static` job (lint,
+# A pull request runs the tests its changes affect, or all of them when it
+# touches the database, sign-in or people's work (scripts/test-plan.ts); main
+# runs all of them after each merge. A deploy may start on a pull request's
+# result when main holds exactly the files it tested (`tested-tree-*` below).
+# The suite runs in 4 parallel shards (`tests`) next to a `static` job (lint,
 # types, the packed CLI); `check` joins their results and applies the ratchet,
 # so a red shard still reaches one verdict. Hosted runners are capped at 20 at
 # a time for the whole organisation, so a job costs queue time for every other
@@ -27,9 +31,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4]
     steps:
+      # With history: the plan compares with main.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -41,10 +48,15 @@ jobs:
         with:
           bun-version: 1.2.15
       - run: sudo apt-get install -y --no-install-recommends ripgrep
+      - name: Which tests
+        env:
+          BASE: ${{ github.base_ref }}
+        run: node --import tsx scripts/test-plan.ts ${BASE:+"origin/$BASE"} > test-files.txt
       # The benchmark harness's two slow files run in their own job (below).
-      - name: Tests (shard ${{ matrix.shard }} of 6)
+      - name: Tests (shard ${{ matrix.shard }} of 4)
         run: |
-          pnpm exec vitest run --shard=${{ matrix.shard }}/6 --exclude tests/harbor-v2-trial.test.ts --exclude tests/evaluation-coordination.test.ts --reporter=json --outputFile=vitest-${{ matrix.shard }}.json || true
+          mapfile -t files < test-files.txt
+          pnpm exec vitest run ${files[@]+"${files[@]}"} --shard=${{ matrix.shard }}/4 --exclude tests/harbor-v2-trial.test.ts --exclude tests/evaluation-coordination.test.ts --reporter=json --outputFile=vitest-${{ matrix.shard }}.json || true
           test -s vitest-${{ matrix.shard }}.json
       - uses: actions/upload-artifact@v4
         with:
@@ -152,3 +164,16 @@ jobs:
               echo "::warning file=$file::Failed once, then passed on its own. The reason is in this step's log."
             done < new-failures.txt
           fi
+      # Names the exact files that passed, for a deploy right after the merge
+      # (scripts/release-preflight.ts). Last: only a green verdict gets here.
+      - name: Which files were tested
+        id: tree
+        run: |
+          git rev-parse 'HEAD^{tree}' | tee tested-tree.txt
+          echo "tree=$(cat tested-tree.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-tree-${{ steps.tree.outputs.tree }}
+          path: tested-tree.txt
+          retention-days: 7
+          overwrite: true

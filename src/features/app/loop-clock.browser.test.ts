@@ -80,6 +80,23 @@ describe.skipIf(!CHROME)("the app's endless animations", () => {
 		await page.close();
 	}, 60_000);
 
+	// 2026-12-31: 90 signs cost 2,800 style updates a second, which typing waited for.
+	it("moves all the signs in one style update a step, however many there are", async () => {
+		const page = await open();
+		await add(page, '<p class="shimmer">s</p>'.repeat(60));
+		const cdp = await page.context().newCDPSession(page);
+		await cdp.send("Performance.enable");
+		const updates = async () =>
+			(await cdp.send("Performance.getMetrics")).metrics.find(
+				(metric) => metric.name === "RecalcStyleCount",
+			)?.value ?? 0;
+		const before = await updates();
+		await page.waitForTimeout(500);
+		// 15 steps, and the frames they are drawn in.
+		expect((await updates()) - before).toBeLessThan(80);
+		await page.close();
+	}, 60_000);
+
 	it("stands still while the window is unseen and goes on from the same place", async () => {
 		const page = await open();
 		await seen(page, false);
