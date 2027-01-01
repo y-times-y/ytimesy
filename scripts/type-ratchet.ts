@@ -70,7 +70,19 @@ function check(project: string) {
 	return new Promise<ReturnType<typeof typeErrors>>((resolve, reject) => {
 		const tsc = spawn(
 			"node_modules/.bin/tsc",
-			["--noEmit", "--pretty", "false", "--project", project],
+			[
+				"--noEmit",
+				"--pretty",
+				"false",
+				"--project",
+				project,
+				// The last check's results, kept per checkout (gitignored): the
+				// next one reads only what a change can affect, and reports the
+				// same errors. 42 s from nothing, 13 s after an edit (2027-01-01).
+				"--incremental",
+				"--tsBuildInfoFile",
+				`.ytimesy/${project}.tsbuildinfo`,
+			],
 			{ stdio: ["ignore", "pipe", "inherit"] },
 		);
 		let output = "";
