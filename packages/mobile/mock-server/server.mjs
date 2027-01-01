@@ -323,7 +323,6 @@ function seedMore(minutesAgo) {
 	});
 }
 
-/** An account made a minute ago: no GitHub, no project, no plan. */
 /** Only when asked: one more row would push the oldest threads off a small phone's list. */
 function seedCards() {
 	const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -339,8 +338,10 @@ function seedCards() {
 			{ kind: "userMessage", id: "u1", text: "Should we move hosts?" },
 			{ kind: "agentMessage", id: "a1", text: CARDS },
 		],
-	});}
+	});
+}
 
+/** An account made a minute ago: no GitHub, no project, no plan. */
 function seedNew() {
 	seed();
 	Object.assign(state, { projects: [], chats: new Map(), githubConnected: false, plans: new Set() });
@@ -905,8 +906,8 @@ const server = createServer(async (request, response) => {
 		// An app that signed in stays signed in.
 		const sessions = state?.sessions ?? [];
 		if (url.searchParams.get("account") === "new") seedNew();
-		if (url.searchParams.has("cards")) seedCards();
 		else seed();
+		if (url.searchParams.has("cards")) seedCards();
 		state.asleep = url.searchParams.get("machine") === "asleep";
 		state.strict = url.searchParams.get("region") === "strict";
 		state.creation = url.searchParams.get("creation") ?? "yes";
