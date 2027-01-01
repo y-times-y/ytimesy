@@ -7,6 +7,7 @@
  */
 export const DESKTOP_MAC_DOWNLOAD_PATH = "/download/mac";
 export const DESKTOP_INTEL_MAC_DOWNLOAD_PATH = "/download/mac-intel";
+export const ANDROID_DOWNLOAD_PATH = "/download/android";
 export const DESKTOP_MAC_DOWNLOAD_URL = "https://ytimesy.com/download/mac";
 
 /**

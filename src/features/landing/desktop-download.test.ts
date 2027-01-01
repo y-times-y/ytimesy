@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { macDmgFromFeed, universalDmgUrl } from "#/domain/desktop-latest";
 import {
+	ANDROID_DOWNLOAD_PATH,
 	DESKTOP_INTEL_MAC_DOWNLOAD_PATH,
 	DESKTOP_MAC_DOWNLOAD_PATH,
 	DESKTOP_MAC_DOWNLOAD_URL,
@@ -12,6 +13,7 @@ import {
 import { DownloadPage } from "./download-page";
 
 vi.mock("./app-preview", () => ({ AppPreview: () => null }));
+vi.mock("./sign-up-link", () => ({ SignUp: () => null }));
 vi.mock("./landing-page", () => ({
 	LandingHeader: () => null,
 	SiteFooter: () => null,
@@ -84,4 +86,11 @@ it("falls back to a version that was really released (it may lag, it must exist)
 	// Released before the split: its one file is the universal one.
 	expect(DESKTOP_VERSION).toMatch(/^0\.2\.0-beta\.(?:[1-9]|10)$/);
 	expect(universalDmgUrl(DESKTOP_VERSION)).toMatch(/-mac-universal\.dmg$/);
+});
+
+it("the page offers the Android app too", () => {
+	expect(ANDROID_DOWNLOAD_PATH).toBe("/download/android");
+	expect(renderToStaticMarkup(DownloadPage())).toContain(
+		`href="${ANDROID_DOWNLOAD_PATH}"`,
+	);
 });

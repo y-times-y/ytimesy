@@ -1,9 +1,13 @@
-import { Link } from "@tanstack/react-router";
 import { AppPreview } from "./app-preview";
-import { AppleMark, HeroDownloadButtons } from "./hero-download-buttons";
+import {
+	AlsoAvailable,
+	HeroDownloadButtons,
+	MainDownloadButton,
+} from "./hero-download-buttons";
 import { LANDING_HEADLINE } from "./landing-facts";
 import { LANDING_HERO_END } from "./landing-first-paint";
-import { LandingHeader, SignUp, SiteFooter } from "./landing-page";
+import { LandingHeader, SiteFooter } from "./landing-page";
+import { SignUp } from "./sign-up-link";
 import { Reasons } from "./worlds/reasons";
 
 /** The website's front page, loaded only for signed-out visitors (load-front-page.tsx). */
@@ -24,6 +28,7 @@ export function LandingPage() {
 						<div className="landing-actions">
 							<HeroDownloadButtons />
 						</div>
+						<AlsoAvailable />
 						<div className="landing-shot-frame">
 							<AppPreview />
 						</div>
@@ -36,15 +41,9 @@ export function LandingPage() {
 					<section className="landing-close" aria-labelledby="landing-close">
 						<h2 id="landing-close">Give it your first task.</h2>
 						<div className="landing-close-actions">
-							<Link
-								className="landing-button landing-button-large"
-								to="/download"
-							>
-								<AppleMark />
-								Download
-							</Link>
+							<MainDownloadButton />
 							<SignUp
-								className="landing-close-web"
+								className="landing-close-web landing-also-web"
 								label="Or use the web app"
 							/>
 						</div>
