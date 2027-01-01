@@ -412,7 +412,7 @@ jobs:
   # They run the hidden development app, not the packaged one: an installed
   # build ignores the hooks that hide its window and answer its native dialogs
   # (packages/desktop/src/dev-hooks.ts). The packaged app gets the smoke test.
-  # Two calls, not a matrix: each says itself whether it passed.
+  # Two calls, not a matrix: each is counted by its own name.
   release-journeys-1:
     needs: preflight
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
@@ -432,14 +432,28 @@ jobs:
       short: true
       retry: true
 
+  # Whether one try of each half passed (e2e-mac.yml says why not its result).
+  release-journeys-passed:
+    needs: [preflight, release-journeys-1, release-journeys-2]
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') && needs.preflight.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash packages/desktop/e2e/mac-halves-passed.sh release-journeys-1 release-journeys-2
+
   # A draft release for the tag: a person checks it, then publishes it.
   draft-release:
     # Not the calls' own results: a dropped try leaves them red after one that passed.
     if: >-
       ${{ always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
       && (needs.build.result == 'success' || needs.build-second.result == 'success' || needs.build-third.result == 'success')
-      && needs.release-journeys-1.outputs.passed == 'true' && needs.release-journeys-2.outputs.passed == 'true' }}
-    needs: [build, build-second, build-third, release-journeys-1, release-journeys-2]
+      && needs.release-journeys-passed.result == 'success' }}
+    needs: [build, build-second, build-third, release-journeys-passed]
     runs-on: ubuntu-latest
     permissions:
       contents: write
