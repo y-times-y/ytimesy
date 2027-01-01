@@ -10,6 +10,7 @@ import { desktopBridge } from "#/domain/desktop-bridge";
 import { redactDeep, replaySafeUrl } from "#/domain/redact-secrets";
 import { probeMode } from "#/features/app/probe-mode";
 import type { ConsentTier } from "./consent-tier";
+import { openedFromPhoneApp } from "./phone-app-page";
 import {
 	type ReplayChoice,
 	readReplayChoice,
@@ -43,7 +44,7 @@ function currentTier(): ConsentTier {
  * "analytics") nothing starts, sends or is stored until the visitor accepts.
  */
 export function analyticsAllowed() {
-	if (probeMode()) return false;
+	if (probeMode() || openedFromPhoneApp()) return false;
 	if (replayBrowserBlock() !== null) return false;
 	return currentTier() !== "analytics" || readReplayChoice() === "allowed";
 }

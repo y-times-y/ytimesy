@@ -18,6 +18,7 @@ import {
 	captureReferralCode,
 	firstTouchEventProperties,
 } from "./first-touch";
+import { openedFromPhoneApp } from "./phone-app-page";
 import { useInDesktopApp } from "./usage-choice";
 import { useReplayChoice } from "./use-replay-choice";
 import { startWebVitals } from "./web-vitals";
@@ -65,6 +66,7 @@ export function Analytics() {
 	// first came from, then ref/utm_* removed from the address bar.
 	useEffect(() => {
 		captureReferralCode();
+		if (openedFromPhoneApp()) return;
 		captureFirstTouch({ strictRegion });
 	}, [strictRegion]);
 	useEffect(() => {
@@ -97,6 +99,7 @@ export function Analytics() {
 	if (
 		!saved ||
 		desktop ||
+		openedFromPhoneApp() ||
 		!consentBannerVisible({
 			tier,
 			choice: saved.choice,
