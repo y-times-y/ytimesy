@@ -258,3 +258,10 @@ it("tells the Super agent which machine to pick for which job, in one line", () 
 	expect(text).toContain("medium for ordinary feature work");
 	expect(text).toContain("large for full test suites, builds and deploys");
 });
+
+it("tells the Super agent that a thread upgrades its own machine, so no brief forbids it", () => {
+	const text = ySquaredInstructions();
+	expect(text).toContain("gives itself a bigger machine");
+	expect(text).toContain("never tell it to stop or only report");
+	expect(text).not.toContain("send it back with the next size up");
+});

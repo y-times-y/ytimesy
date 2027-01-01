@@ -90,16 +90,17 @@ export const MEMORY_KILL_LINE =
 	"[Out of memory: the system killed a process on this machine while this ran.]";
 
 /**
- * What an agent reads beside exit 137: it can grow the machine itself
- * (own-machine.ts). Where it cannot, its reply tells the person or the Super
- * agent.
+ * What an agent reads beside the exit code when memory ran out: it can grow
+ * the machine itself (own-machine.ts). Where it cannot, its reply tells the
+ * person or the Super agent. The code is often not 137: a script around the
+ * killed type check ends with its own.
  */
 export const outOfMemoryNote = (
 	exitCode: number | "interrupted" | null,
 	output = "",
 ) =>
-	exitCode === 137
-		? ` (killed${output.includes(MEMORY_KILL_LINE) ? ":" : ", most likely because"} the machine ran out of memory. change_machine gives it more if you have that tool, and then run this again; otherwise say so in your reply)`
+	exitCode === 137 || output.includes(MEMORY_KILL_LINE)
+		? ` (${exitCode === 137 ? "killed" : "something in it was killed"}${output.includes(MEMORY_KILL_LINE) ? ":" : ", most likely because"} the machine ran out of memory. change_machine gives it more if you have that tool, and then run this again; otherwise say so in your reply)`
 		: "";
 
 /**

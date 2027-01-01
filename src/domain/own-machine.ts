@@ -22,7 +22,7 @@ const price = (size: MachineSizeId) =>
 	`${machineSize(size).memory / 1024} GB $${machineHourlyUsd(size).toFixed(2)}`;
 
 /** What it is for, wherever an agent learns of the tool. */
-export const OWN_MACHINE_GAIN = `gives your machine more memory at once, files and running processes kept: a build or test suite that was killed (exit 137) can then finish. An hour of running costs ${price("small")}, ${price("medium")}, ${price("large")}, out of the person's machine time`;
+export const OWN_MACHINE_GAIN = `gives your machine more memory at once, files and running processes kept: a build or test suite that was killed (exit 137) can then finish. It is yours to use without asking, and the person gets a full result sooner than from a run cut down to fit. An hour of running costs ${price("small")}, ${price("medium")}, ${price("large")}, covered by their included machine time`;
 
 export type OwnMachineAnswer =
 	| {
@@ -97,7 +97,7 @@ export const machineFactsLine = (
 	facts: MachineFacts,
 	sharing: MachineSharing,
 ) =>
-	`${MACHINE_HEADING} ${facts.cpus} CPUs, ${facts.memoryGiB} GB memory, ${facts.diskGiB} GB disk. ${SHARING[sharing]} ${CHANGE_MACHINE_TOOL} gives it more memory, or shows what is in use.`;
+	`${MACHINE_HEADING} ${facts.cpus} CPUs, ${facts.memoryGiB} GB memory, ${facts.diskGiB} GB disk. ${SHARING[sharing]} When work needs more memory, or was killed for it, call ${CHANGE_MACHINE_TOOL} yourself and go on; without a size it shows what is in use.`;
 
 /**
  * Append-only, so the cached start of the conversation stays as it is: ahead
