@@ -235,7 +235,9 @@ export async function ySquaredThreadModels(
 				...(connection.subscription &&
 				connection.subscription.status !== "ready"
 					? { down: "its sign-in needs renewing" }
-					: {}),
+					: connection.refusedModels?.includes(route.modelId)
+						? { down: "not allowed on this account right now" }
+						: {}),
 			},
 		);
 	}

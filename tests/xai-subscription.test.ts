@@ -347,8 +347,11 @@ it("routes a turn's model calls to api.x.ai with the user's bearer, not a key", 
 	const requests = fakeXai({
 		[RESPONSES]: () => new Response("plan not entitled", { status: 403 }),
 	});
-	const access = await connectionModelAccess("alice", stored, (input, init) =>
-		globalThis.fetch(input, init),
+	const access = await connectionModelAccess(
+		"alice",
+		stored,
+		(input, init) => globalThis.fetch(input, init),
+		"grok-4.7",
 	);
 	expect(access.apiKey).not.toBe("access-1");
 	const failure = await generateText({
@@ -379,8 +382,11 @@ it("refreshes once on a 401 and retries the request with the new token", async (
 		],
 		[TOKEN]: tokens("access-2", "refresh-2"),
 	});
-	const access = await connectionModelAccess("alice", stored, (input, init) =>
-		globalThis.fetch(input, init),
+	const access = await connectionModelAccess(
+		"alice",
+		stored,
+		(input, init) => globalThis.fetch(input, init),
+		"grok-4.7",
 	);
 	const response = await access.fetch(MODELS, {
 		headers: { authorization: `Bearer ${access.apiKey}` },

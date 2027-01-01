@@ -12,6 +12,10 @@ import {
 } from "#/domain/xai-subscription";
 import { database } from "../adapters/database";
 import { discoverConnectionModels } from "../adapters/model-catalog";
+import {
+	fittingPlanUsageSql,
+	STANDING_REFUSALS_SQL,
+} from "../adapters/model-refusals";
 import { xaiOAuthJson } from "./xai-oauth";
 import { xaiSubscriptionAccessToken } from "./xai-subscription";
 
@@ -88,10 +92,11 @@ async function readFresh(
 	}
 	await models;
 	if (!usage) return readGrokPlanUsage(userId);
-	// The account's own model list is kept beside the reading.
+	// The account's own model list and its refused models are kept beside the reading.
 	await database().query(
-		`update model_connection set plan_usage_at=now(),plan_usage=$3::jsonb
+		`update model_connection set plan_usage_at=now(),plan_usage=${fittingPlanUsageSql(`$3::jsonb
 		 || jsonb_strip_nulls(jsonb_build_object('grokModels',plan_usage->'grokModels'))
+		 || ${STANDING_REFUSALS_SQL}`)}
 		 where user_id=$1 and id=$2 and kind='xai-subscription'`,
 		[userId, claimed.id, JSON.stringify(usage)],
 	);
@@ -135,7 +140,7 @@ async function refreshGrokPlanModels(
 		}));
 		await database().query(
 			`update model_connection set models=coalesce($4::jsonb,models),
-			 plan_usage=coalesce(plan_usage,'{}'::jsonb) || jsonb_build_object('grokModels',$5::jsonb)
+			 plan_usage=${fittingPlanUsageSql("coalesce(plan_usage,'{}'::jsonb) || jsonb_build_object('grokModels',$5::jsonb)")}
 			 where user_id=$1 and id=$2 and kind='xai-subscription' and account_id=$3::uuid`,
 			[
 				userId,

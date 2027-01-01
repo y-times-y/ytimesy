@@ -864,7 +864,8 @@
 	}
 }
 .model-picker-option > .model-row-price,
-.model-browser-option > .model-row-price {
+.model-browser-option > .model-row-price,
+.model-browser-option > .model-picker-note {
 	flex: none;
 	overflow: visible;
 }
@@ -880,7 +881,8 @@
 	color: var(--list-text-strong);
 }
 .model-picker-option > span:not(.model-row-price):not(.model-row-check),
-.model-browser-option > span:not(.model-row-price):not(.model-row-check) {
+.model-browser-option
+	> span:not(.model-row-price):not(.model-row-check):not(.model-picker-note) {
 	flex: 1;
 }
 .model-picker-row,

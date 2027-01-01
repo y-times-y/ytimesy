@@ -196,6 +196,20 @@ describe("the models Y² can choose from", () => {
 		expect(byId[`api/${CONNECTION}/x-ai%2Fgrok-4.7`]?.usable).toBe(false);
 	});
 
+	it("a model its account was refused for is not usable, and says so", async () => {
+		const [connection] = await mocks.connections();
+		mocks.connections.mockResolvedValue([
+			{ ...connection, refusedModels: ["x-ai/grok-4.7"] },
+		]);
+		const model = (await ySquaredThreadModels("u", "p")).models.find((m) =>
+			m.id.startsWith("api/"),
+		);
+		expect(model).toMatchObject({
+			usable: false,
+			unavailable: "not allowed on this account right now",
+		});
+	});
+
 	it("says which routes are plans and which bill a key, and whether to ask before a key", async () => {
 		const billing = async () =>
 			(await ySquaredThreadModels("u", "p")).models.map((m) => m.billing);
