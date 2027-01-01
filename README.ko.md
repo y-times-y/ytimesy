@@ -11,7 +11,7 @@
 
 ### 이미 쓰고 있는 요금제로 움직이는 코딩 에이전트 팀.
 
-<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="macOS용 앱 다운로드" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="Android용 앱 다운로드" width="180"></a> <img src="docs/images/ios-soon.svg" alt="iOS 앱 곧 출시" width="180">
+<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="macOS용 앱 다운로드" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="Android용 앱 다운로드" width="180"></a> <a href="https://ytimesy.com"><img src="docs/images/ios-web-app.svg" alt="iOS에서는 웹 앱 사용" width="180"></a>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
@@ -35,7 +35,7 @@
 
 `.dmg`를 열고 ytimesy를 응용 프로그램 폴더로 드래그한 다음, 실행해서 로그인하세요. 앱은 스스로 업데이트됩니다. 새 버전이 준비되면 오른쪽 아래에 알림이 나타나 **Restart to update**(재시작하여 업데이트) 또는 **Remind me later**(나중에 알림)를 선택할 수 있습니다.
 
-Android에서는 휴대폰으로 [Android 다운로드](https://ytimesy.com/download/android)를 여세요. iOS는 곧 출시되며, Windows와 Linux는 아직 지원하지 않습니다.
+Android에서는 휴대폰으로 [Android 다운로드](https://ytimesy.com/download/android)를 여세요. iOS, Windows, Linux에서는 [웹 앱](https://ytimesy.com)을 사용하세요. iOS 앱은 곧 출시됩니다.
 
 데스크톱 앱이 ytimesy에 더해 주는 기능:
 

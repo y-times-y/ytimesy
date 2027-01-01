@@ -11,7 +11,7 @@
 
 ### Uma equipe de agentes de programação no plano que você já paga.
 
-<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="Baixar o app para macOS" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="Baixar o app para Android" width="180"></a> <img src="docs/images/ios-soon.svg" alt="App para iOS em breve" width="180">
+<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="Baixar o app para macOS" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="Baixar o app para Android" width="180"></a> <a href="https://ytimesy.com"><img src="docs/images/ios-web-app.svg" alt="Use o app web no iOS" width="180"></a>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
@@ -35,7 +35,7 @@ Cada projeto ganha um **Super agent**, que divide o trabalho, acompanha cada par
 
 Abra o `.dmg`, arraste o ytimesy para a pasta Aplicativos, abra o app e faça login. O app se atualiza sozinho: quando uma nova versão está pronta, um aviso no canto inferior direito oferece **Restart to update** (reiniciar para atualizar) ou **Remind me later** (lembrar depois).
 
-No Android, abra o [download para Android](https://ytimesy.com/download/android) no celular. iOS chega em breve; Windows e Linux ainda não estão disponíveis.
+No Android, abra o [download para Android](https://ytimesy.com/download/android) no celular. No iOS, Windows e Linux, use o [app web](https://ytimesy.com); o app para iOS chega em breve.
 
 O que o app desktop acrescenta ao ytimesy:
 

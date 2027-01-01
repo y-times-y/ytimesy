@@ -11,7 +11,7 @@
 
 ### 一队编程智能体，就用你已付费的套餐。
 
-<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="下载 macOS 应用" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="下载 Android 应用" width="180"></a> <img src="docs/images/ios-soon.svg" alt="iOS 应用即将推出" width="180">
+<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="下载 macOS 应用" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="下载 Android 应用" width="180"></a> <a href="https://ytimesy.com"><img src="docs/images/ios-web-app.svg" alt="在 iOS 上使用网页版" width="180"></a>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
@@ -35,7 +35,7 @@
 
 打开 `.dmg`，把 ytimesy 拖到“应用程序”文件夹，打开后登录即可。应用会自动更新：新版本准备好后，右下角会出现提示，可以选择 **Restart to update**（重启以更新）或 **Remind me later**（稍后提醒）。
 
-Android 用户请在手机上打开 [Android 下载链接](https://ytimesy.com/download/android)。iOS 版即将推出，暂不支持 Windows 和 Linux。
+Android 用户请在手机上打开 [Android 下载链接](https://ytimesy.com/download/android)。iOS、Windows 和 Linux 用户请使用[网页版](https://ytimesy.com)，iOS 应用即将推出。
 
 桌面应用为 ytimesy 增加的能力：
 

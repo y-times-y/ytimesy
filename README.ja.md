@@ -11,7 +11,7 @@
 
 ### いま契約しているプランで動く、コーディングエージェントのチーム。
 
-<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="macOS 版アプリをダウンロード" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="Android 版アプリをダウンロード" width="180"></a> <img src="docs/images/ios-soon.svg" alt="iOS 版は近日公開" width="180">
+<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="macOS 版アプリをダウンロード" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="Android 版アプリをダウンロード" width="180"></a> <a href="https://ytimesy.com"><img src="docs/images/ios-web-app.svg" alt="iOS では Web アプリを利用" width="180"></a>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
@@ -35,7 +35,7 @@
 
 `.dmg` を開き、ytimesy を「アプリケーション」フォルダにドラッグして起動し、サインインします。アプリは自動でアップデートされます。新しいバージョンの準備ができると右下に通知が表示され、**Restart to update**（再起動してアップデート）か **Remind me later**（あとで通知）を選べます。
 
-Android では、スマートフォンで [Android 版のダウンロード](https://ytimesy.com/download/android)を開いてください。iOS 版は近日公開です。Windows と Linux にはまだ対応していません。
+Android では、スマートフォンで [Android 版のダウンロード](https://ytimesy.com/download/android)を開いてください。iOS、Windows、Linux では [Web アプリ](https://ytimesy.com)を利用できます。iOS 版は近日公開です。
 
 デスクトップアプリで ytimesy に加わる機能:
 
