@@ -44,6 +44,7 @@ const functions = new Map(
 		["src/features/workspace/memory.fn.ts", "readMemoryFn", "GET"],
 		["src/features/workspace/memory.fn.ts", "editMemoryFn", "POST"],
 		["src/features/workspace/memory.fn.ts", "saveMemoryModeFn", "POST"],
+		["src/features/workspace/machine-size.fn.ts", "resizeThreadMachineFn", "POST"],
 		[AGENTS, "deleteProjectAgentSession", "POST"],
 		[AGENTS, "readThreadAskFn", "GET"],
 		["src/features/local-devices/local-devices.fn.ts", "localDevicesFn", "GET"],
@@ -598,6 +599,7 @@ const publicChat = (chat) => ({
 	workingSince: chat.workingSince ?? null,
 	threadNumber: chat.threadNumber,
 	...(chat.role ? { role: chat.role } : {}),
+	...(chat.machineSize ? { machineSize: chat.machineSize } : {}),
 });
 
 /** How many items a view carries; older ones are read a page at a time. */
@@ -855,6 +857,7 @@ function callFunction(name, data) {
 				const id = randomUUID();
 				addChat({ id, projectId: data.projectId, title: data.text.slice(0, 48), turnStatus: "idle", updatedAt: new Date().toISOString(), items: [] });
 				chat = state.chats.get(id);
+				if (data.machineSize) chat.machineSize = data.machineSize;
 			} else {
 				chat = chatFor();
 			}
@@ -864,6 +867,14 @@ function callFunction(name, data) {
 			if (chat.turnStatus === "running") update(chat, (c) => c.items.push({ kind: "userMessage", id: data.userMessageId, text: data.text, queued: true }));
 			else startTurn(chat, data.text, data.userMessageId);
 			return sessionView(chat);
+		}
+		case "resizeThreadMachineFn": {
+			const order = ["small", "medium", "large", "extra-large"];
+			const chat = chatFor();
+			// As production: a machine that exists only grows.
+			if (order.indexOf(data.size) < order.indexOf(chat.machineSize ?? "medium")) return { problem: "A thread's machine can only get bigger." };
+			update(chat, (c) => { c.machineSize = data.size; });
+			return { problem: null };
 		}
 		case "stopCodexSessionTurn": {
 			const chat = chatFor();
@@ -1006,7 +1017,7 @@ const server = createServer(async (request, response) => {
 			githubConnected: state.githubConnected,
 			app: state.app,
 			terminal: state.terminal,
-			chats: [...state.chats.values()].map((chat) => ({ id: chat.id, title: chat.title, turnStatus: chat.turnStatus, items: chat.items.length, waiting: chat.items.filter((item) => item.queued).length, lastSend: chat.lastSend ?? null, listedModelId: chat.listedModelId })),
+			chats: [...state.chats.values()].map((chat) => ({ id: chat.id, title: chat.title, turnStatus: chat.turnStatus, items: chat.items.length, waiting: chat.items.filter((item) => item.queued).length, lastSend: chat.lastSend ?? null, listedModelId: chat.listedModelId, machineSize: chat.machineSize ?? null })),
 		});
 	}
 

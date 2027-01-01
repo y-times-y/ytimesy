@@ -19,6 +19,7 @@ import {
 import { isEnvironmentSetupPrompt } from "#/domain/environment-setup";
 import { savedInspectorFromCookies } from "#/domain/inspector-split";
 import { parseLocalRouteId } from "#/domain/local-route";
+import { machineSizeId } from "#/domain/machine-size";
 import { incomingAttachments } from "#/domain/message-attachment";
 import {
 	PLACE_WITHOUT_ITS_MODEL,
@@ -54,6 +55,7 @@ import {
 } from "#/server/adapters/local-devices";
 import { listProjects } from "#/server/adapters/projects";
 import { queuedUserMessageItems } from "#/server/adapters/queued-user-messages";
+import { setFirstMachineSize } from "#/server/adapters/thread-machine-size";
 import { assertCloudConsent } from "#/server/adapters/training-consent";
 import { consumeUserAction } from "#/server/adapters/user-action-rate";
 import { requireUser } from "#/server/auth/auth";
@@ -705,6 +707,8 @@ export const sendCodexSessionTask = createServerFn({ method: "POST" })
 			userMessageId?: string;
 			/** The branch a new chat starts from; the server checks it on GitHub. */
 			baseBranch?: string;
+			/** A new chat's machine size, when the person picked one. */
+			machineSize?: string;
 			/** A project setup request: the chat becomes a setup chat. */
 			environmentSetup?: boolean;
 			/** A new local chat's computer and folder (docs/local-execution.md). */
@@ -766,6 +770,10 @@ export const sendCodexSessionTask = createServerFn({ method: "POST" })
 				...(data.baseBranch === undefined
 					? {}
 					: { baseBranch: baseBranchInput.parse(data.baseBranch) }),
+				// A local chat has no machine here.
+				...(data.machineSize === undefined || local
+					? {}
+					: { machineSize: machineSizeId.parse(data.machineSize) }),
 				// The chip's request sent unedited counts too (an older tab, the API).
 				...(data.environmentSetup === true || isEnvironmentSetupPrompt(text)
 					? { environmentSetup: true }
@@ -828,9 +836,19 @@ export const sendCodexSessionTask = createServerFn({ method: "POST" })
 								text: data.text,
 							})
 						: data.text;
+				const { machineSize, ...message } = data;
+				// A chat opened before its first message gets the size now; one made
+				// by this send gets it as it is made.
+				if (machineSize && data.sessionId && !data.createNew)
+					await setFirstMachineSize(
+						scope.userId,
+						data.sessionId,
+						machineSize,
+					).catch(() => undefined);
+				const sized = machineSize ? { ...scope, machineSize } : scope;
 				const sent = await runWithMachines((machines) =>
-					sendComposerMessage(machines, scope, {
-						...data,
+					sendComposerMessage(machines, sized, {
+						...message,
 						text,
 						// The person's own composer.
 						sentBy: "person",

@@ -195,6 +195,37 @@ describe("a thread on the phone", () => {
 		expect(chatFor("another", "elsewhere").store.getState().modelId).toBeNull();
 	});
 
+	it("a new thread's first message carries the machine size picked for it, later ones none", async () => {
+		answers = {
+			readChat: () => ({ mode: "full", view: { ...view("made"), agentSessionId: null } }),
+			modelCatalog: () => [model],
+			send: () => view("made"),
+		};
+		const chat = chatFor("sized", null);
+		const leave = chat.view();
+		await vi.waitFor(() => expect(chat.store.getState().modelsRead).toBe(true));
+		const before = sent().length;
+		await chat.pickMachine("large");
+		await chat.send("go");
+		await chat.send("more");
+		const [first, second] = sent().slice(before);
+		expect(first).toMatchObject({ createNew: true, machineSize: "large" });
+		expect(second).not.toHaveProperty("machineSize");
+		leave();
+	});
+
+	it("a thread at work asks for a larger machine, and says why it did not get it", async () => {
+		const { id, chat, state } = await opened();
+		const asked = vi.fn(() => ({ problem: null as string | null }));
+		answers.resizeMachine = asked;
+		await chat.pickMachine("large");
+		expect(asked).toHaveBeenCalledWith({ projectId: "project", sessionId: id, size: "large" });
+		expect(state()).toMatchObject({ machineSize: "large", growingTo: null, refused: null });
+		asked.mockReturnValue({ problem: "It is starting." });
+		await chat.pickMachine("extra-large");
+		expect(state()).toMatchObject({ machineSize: "large", growingTo: null, refused: "It is starting." });
+	});
+
 	it("says the thread's own machine is waking", async () => {
 		const { id, state } = await opened();
 		mocks.live?.progress?.({ sessionId: id, turnStatus: "running", phase: "workspace", waking: true, items: [], hasOlderItems: false });

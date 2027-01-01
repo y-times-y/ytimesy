@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 	),
 	workspace: vi.fn(async () => ({ templateSnapshotId: "snap-1" })),
 	size: vi.fn(async () => "large"),
+	ownSize: null as string | null,
 	ySquared: vi.fn(async () => false),
 }));
 vi.mock("../adapters/agent-sessions", () => ({
@@ -30,6 +31,9 @@ vi.mock("../adapters/workspaces", () => ({
 }));
 vi.mock("../adapters/project-machine-size", () => ({
 	projectMachineSize: mocks.size,
+}));
+vi.mock("../adapters/thread-machine-size", () => ({
+	threadMachineSize: async () => mocks.ownSize,
 }));
 vi.mock("../adapters/y-mode", () => ({
 	isActiveYSquaredChat: mocks.ySquared,
@@ -212,4 +216,21 @@ it("marks the receipt swept, not failed, when the chat went to EC2 while the cop
 	);
 	expect(mocks.finish).toHaveBeenCalledTimes(1);
 	expect(mocks.finish).toHaveBeenCalledWith(chat.id, { swept: true });
+});
+
+it("copies the machine at the thread's own size when it has one", async () => {
+	mocks.ownSize = "extra-large";
+	const provisionSession = vi.fn(async () => "vm-1");
+	await prewarmChatMachine(
+		{ provisionSession } as never,
+		input,
+		undefined,
+		async () => false,
+	);
+	mocks.ownSize = null;
+	expect(provisionSession).toHaveBeenCalledWith(
+		expect.any(String),
+		"snap-1",
+		"extra-large",
+	);
 });

@@ -112,6 +112,11 @@ export const SERVER_FUNCTIONS = {
 	},
 	claudeUsage: { file: USAGE, name: "claudePlanUsageFn", method: "GET" },
 	grokUsage: { file: USAGE, name: "grokPlanUsageFn", method: "GET" },
+	resizeMachine: {
+		file: "src/features/workspace/machine-size.fn.ts",
+		name: "resizeThreadMachineFn",
+		method: "POST",
+	},
 	startIssueChat: {
 		file: "src/features/pull-requests/issue-chat.fn.ts",
 		name: "startIssueChatFn",

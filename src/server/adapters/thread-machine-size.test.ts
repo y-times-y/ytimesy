@@ -8,7 +8,11 @@ vi.mock("./database", () => ({
 	}),
 }));
 
-import { setThreadMachineSize, threadMachineSize } from "./thread-machine-size";
+import {
+	setFirstMachineSize,
+	setThreadMachineSize,
+	threadMachineSize,
+} from "./thread-machine-size";
 
 const ROOT = "11111111-2222-3333-4444-555555555555";
 const CHILD = "11111111-2222-3333-4444-555555555556";
@@ -16,8 +20,8 @@ const CHILD = "11111111-2222-3333-4444-555555555556";
 beforeAll(async () => {
 	db = new PGlite();
 	await db.exec(
-		`create table agent_session(id uuid primary key, user_id text, parent_session_id uuid, machine_size text check (machine_size is null or machine_size in ('small','medium','large','extra-large')));
-		 insert into agent_session values('${ROOT}','u',null,null),('${CHILD}','u','${ROOT}',null)`,
+		`create table agent_session(id uuid primary key, user_id text, parent_session_id uuid, provider_ref text, machine_size text check (machine_size is null or machine_size in ('small','medium','large','extra-large')));
+		 insert into agent_session values('${ROOT}','u',null,null,null),('${CHILD}','u','${ROOT}',null,null)`,
 	);
 });
 
@@ -43,4 +47,13 @@ it("is null, not an error, before the column exists", async () => {
 	db = bare;
 	expect(await threadMachineSize("u", ROOT)).toBeNull();
 	db = real;
+});
+
+it("a first message's size is for a thread without a machine only", async () => {
+	expect(await setFirstMachineSize("u", ROOT, "large")).toBe(true);
+	expect(await threadMachineSize("u", ROOT)).toBe("large");
+	await db.exec("update agent_session set provider_ref='vm-1'");
+	expect(await setFirstMachineSize("u", ROOT, "small")).toBe(false);
+	expect(await setFirstMachineSize("someone-else", ROOT, "small")).toBe(false);
+	expect(await threadMachineSize("u", ROOT)).toBe("large");
 });

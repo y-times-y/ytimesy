@@ -109,6 +109,7 @@ import { baseWorkspaceMachines } from "./session-workspace-machines";
 import { ensureWriterWorktree } from "./subagent-worktree";
 import { forkWriterWorkspace } from "./subagent-writer";
 import { requestTemplateRebuild } from "./template-rebuild";
+import { giveFirstMachineItsSize } from "./thread-machine-change";
 import { turnSpan } from "./turn-timing";
 import type { WorkspaceMachines } from "./workspace-machines";
 import type { NewSessionMachinePlacement } from "./workspace-placement";
@@ -464,10 +465,12 @@ export async function bindAgentSessionMachine(
 			};
 		}
 	}
+	const ownSize = selectedSession.providerRef
+		? null
+		: await threadMachineSize(input.userId, selectedSession.id);
 	const machineSize = selectedSession.providerRef
 		? undefined
-		: ((await threadMachineSize(input.userId, selectedSession.id)) ??
-			(await projectMachineSize(input.userId, input.projectId)));
+		: (ownSize ?? (await projectMachineSize(input.userId, input.projectId)));
 	const placeNewMachine = input.placeNewMachine;
 	if (
 		placeNewMachine &&
@@ -742,6 +745,15 @@ export async function bindAgentSessionMachine(
 			replacedProviderRef: null,
 		};
 	}
+	if (ownSize)
+		await turnSpan("bind:size", () =>
+			giveFirstMachineItsSize(machines, {
+				userId: input.userId,
+				id: session.id,
+				providerRef: executed.providerRef,
+				size: ownSize,
+			}),
+		);
 	await turnSpan("bind:networkPolicy", () =>
 		applyProjectNetworkPolicy(machines, policy, executed.providerRef),
 	);

@@ -460,6 +460,37 @@ html[data-suggestions="off"] .composer-suggestion,
 .reasoning-select {
 	max-width: 7.5rem;
 }
+.machine-select {
+	flex-shrink: 0;
+	gap: 5px;
+	cursor: pointer;
+	white-space: nowrap;
+}
+.machine-box {
+	flex-shrink: 0;
+	color: var(--list-text-strong);
+}
+.machine-select[data-state="open"] {
+	background: #ffffff0a;
+	color: #f1f1f1;
+}
+.project-picker.machine-picker {
+	width: min(300px, calc(100vw - 24px));
+}
+.machine-choice .machine-box {
+	color: var(--list-text-strong);
+}
+.machine-choice:disabled {
+	opacity: 0.35;
+	cursor: default;
+	background: transparent;
+}
+.machine-spec {
+	flex-shrink: 0;
+	color: var(--list-text);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
 .fast-control {
 	margin-right: 8px;
 }

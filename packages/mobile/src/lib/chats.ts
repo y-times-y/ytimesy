@@ -1,3 +1,4 @@
+import type { MachineSizeId } from "#/domain/machine-size";
 import type { SessionTurnStatus } from "#/domain/session-item";
 import { type ChatWaitingOn, sidebarStatusGroup } from "#/domain/sidebar-chats";
 import { threadLabel } from "#/domain/thread-label";
@@ -10,6 +11,8 @@ export type Project = {
 	readonly branch: string;
 	readonly repositoryId?: number | null;
 	readonly installationId?: number | null;
+	/** What its threads' machines get unless they are given another. */
+	readonly machineSize?: MachineSizeId | null;
 	/** It is on the person's computer, not in the account. */
 	readonly computer?: ComputerPlace;
 };
@@ -32,6 +35,8 @@ export type Chat = {
 	readonly waitsForSetup?: boolean;
 	readonly threadNumber?: number | null;
 	readonly role?: "y2";
+	/** The size its own machine was given; absent when it takes the project's. */
+	readonly machineSize?: MachineSizeId | null;
 	/** The computer that holds it, for a thread that is not in the account. */
 	readonly deviceId?: string;
 	readonly computerName?: string | null;

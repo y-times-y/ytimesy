@@ -1,6 +1,10 @@
 import * as Crypto from "expo-crypto";
-import { createStore, type StoreApi } from "zustand";
+import { createStore, type StoreApi, useStore } from "zustand";
 import type { ListedModel } from "#/domain/listed-model";
+import {
+	DEFAULT_MACHINE_SIZE,
+	type MachineSizeId,
+} from "#/domain/machine-size";
 import { ownModelToFollow } from "#/domain/own-model";
 import type { SendBlocker } from "#/domain/send-blocked";
 import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
@@ -81,6 +85,10 @@ export type ChatState = {
 	readonly modelId: string | null;
 	readonly levelId: string | null;
 	readonly fast: boolean;
+	/** The machine size picked for a new thread; its first message carries it. */
+	readonly machineSize: MachineSizeId | null;
+	/** The size a thread's machine is being given. */
+	readonly growingTo: MachineSizeId | null;
 };
 
 type SavedChat = Pick<
@@ -180,6 +188,8 @@ function createChat(projectId: string, openedId: string | null) {
 		modelId: picked?.modelId ?? null,
 		levelId: picked?.levelId ?? null,
 		fast: picked?.fast ?? false,
+		machineSize: null,
+		growingTo: null,
 	}));
 	const { getState: get, setState: set } = store;
 
@@ -477,6 +487,9 @@ function createChat(projectId: string, openedId: string | null) {
 				modelId: model.id,
 				userMessageId: messageId,
 				...(sessionId ? {} : { createNew: true }),
+				...(!sessionId && !place() && get().machineSize
+					? { machineSize: get().machineSize }
+					: {}),
 				...(level ? { variant: level } : {}),
 				...(fast && offersFast(model) ? { fast: true, speed: "fast" } : {}),
 				...(options.continueOn ? { continueOn: options.continueOn } : {}),
@@ -676,12 +689,58 @@ function createChat(projectId: string, openedId: string | null) {
 				set({ loadingOlder: false });
 			}
 		},
+		/** A new thread's machine is made at the size; one at work has its own grown. */
+		async pickMachine(size: MachineSizeId) {
+			const { sessionId } = get();
+			if (!sessionId) return set({ machineSize: size });
+			set({ growingTo: size, refused: null });
+			try {
+				const { problem } = await call<{ problem: string | null }>(
+					"resizeMachine",
+					{ projectId, sessionId, size },
+				);
+				if (problem) throw new Error(problem);
+				set({ machineSize: size });
+				noteChat(sessionId, { machineSize: size });
+				haptic("success");
+			} catch (error) {
+				set({ refused: errorMessage(error) });
+				haptic("failure");
+			} finally {
+				set({ growingTo: null });
+			}
+		},
 		pickModel: (modelId: string) => pick({ modelId, levelId: null }),
 		pickLevel: (levelId: string) => pick({ levelId }),
 		setFast: (fast: boolean) => pick({ fast }),
 		dismissError: () => set({ error: null, refused: null }),
 	};
 	return handle;
+}
+
+/**
+ * The size of a thread's machine in the cloud: what the list says it was given,
+ * else what was picked here, else the project's. Null where it has none of its
+ * own: on a computer, or a Super agent.
+ */
+export function useMachineSize(chat: ChatHandle): MachineSizeId | null {
+	const { projectId, sessionId, machineSize, growingTo } = useStore(chat.store);
+	const listed = useApp((state) =>
+		state.chats.find(({ id }) => id === sessionId),
+	);
+	const project = useApp((state) =>
+		state.projects.find(({ id }) => id === projectId),
+	);
+	if (chat.place() || listed?.deviceId || listed?.executionPlace === "device")
+		return null;
+	if (listed?.role === "y2") return null;
+	return (
+		growingTo ??
+		listed?.machineSize ??
+		machineSize ??
+		project?.machineSize ??
+		DEFAULT_MACHINE_SIZE
+	);
 }
 
 const open = new Map<string, ChatHandle>();
