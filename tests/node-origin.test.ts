@@ -50,7 +50,6 @@ describe("the Node origin, built and run as production runs it", () => {
 		expect(await response.json()).toEqual({
 			status: "ok",
 			build: "node-origin-test",
-			androidBuild: ANDROID_BUILD,
 		});
 	});
 
@@ -90,6 +89,7 @@ describe("the Node origin, built and run as production runs it", () => {
 		expect(version.status).toBe(200);
 		expect(await version.json()).toEqual({
 			build: "node-origin-test",
+			androidBuild: ANDROID_BUILD,
 			// The desktop version policy (docs/desktop-versioning.md): null when unset.
 			minDesktopVersion: null,
 			latestStable: null,
