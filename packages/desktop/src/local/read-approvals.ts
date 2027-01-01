@@ -1,8 +1,9 @@
 /**
- * Who may read this computer's chats from another device (owner decisions,
- * docs/design/local-first-chats.md 3.5): reads are ON by default, the first
- * read by a given web session asks a person HERE with a native dialog, no
- * answer in time is a "no", and a log of who read what and when is kept on
+ * Who may use this computer's chats from another device (owner decisions,
+ * docs/design/local-first-chats.md 3.5): a device signed in to the same
+ * account is let in at once. A person who wants to be asked first turns that
+ * on here: then a new web session is asked about once with a native dialog,
+ * and no answer in time is a "no". A log of who read what and when is kept on
  * this computer only.
  *
  * Main process. The runner worker (a thread) asks through messages
@@ -25,14 +26,14 @@ export type ReadLogEntry = {
 
 type Saved = {
 	remoteReads: boolean;
-	/** viewer id -> label and when the approval ends. */
-	approved: Record<string, { label: string; until: number }>;
+	/** "Ask before a new device can use chats here" (off by default). */
+	askFirst: boolean;
+	/** viewer id -> its label: the devices a person allowed while asking is on. */
+	approved: Record<string, { label: string }>;
 	/** viewer id -> when a "no" stops being remembered (it is asked again after). */
 	denied: Record<string, number>;
 };
 
-export const APPROVAL_DAYS = 30;
-const DAY_MS = 24 * 60 * 60_000;
 const DENY_MEMORY_MS = 5 * 60_000;
 const LOG_KEEP = 500;
 
@@ -71,11 +72,12 @@ export class ReadApprovalCenter {
 			) as Partial<Saved>;
 			return {
 				remoteReads: value.remoteReads !== false,
+				askFirst: value.askFirst === true,
 				approved: value.approved ?? {},
 				denied: value.denied ?? {},
 			};
 		} catch {
-			return { remoteReads: true, approved: {}, denied: {} };
+			return { remoteReads: true, askFirst: false, approved: {}, denied: {} };
 		}
 	}
 
@@ -86,7 +88,7 @@ export class ReadApprovalCenter {
 		fs.renameSync(temporary, this.file);
 	}
 
-	/** "Let my other devices read chats on this computer": on unless turned off here. */
+	/** "Let my other devices use chats here": on unless turned off here. */
 	remoteReads() {
 		return this.saved.remoteReads;
 	}
@@ -96,12 +98,27 @@ export class ReadApprovalCenter {
 		this.save();
 	}
 
-	/** The sessions allowed now (Settings lists them, each revocable). */
+	/** Whether a person is asked before a new device is let in. */
+	askFirst() {
+		return this.saved.askFirst;
+	}
+
+	/** Turning it on starts over: every device counts as new, so each is asked about once. */
+	setAskFirst(ask: boolean) {
+		if (ask && !this.saved.askFirst) {
+			this.saved.approved = {};
+			this.saved.denied = {};
+		}
+		this.saved.askFirst = ask;
+		this.save();
+	}
+
+	/** The devices a person allowed (each revocable; they do not run out). */
 	approvals() {
-		const now = this.now();
-		return Object.entries(this.saved.approved)
-			.filter(([, entry]) => entry.until > now)
-			.map(([id, entry]) => ({ id, label: entry.label, until: entry.until }));
+		return Object.entries(this.saved.approved).map(([id, entry]) => ({
+			id,
+			label: entry.label,
+		}));
 	}
 
 	revoke(viewerId: string) {
@@ -115,20 +132,19 @@ export class ReadApprovalCenter {
 	}
 
 	/**
-	 * Whether this viewer session may read. A session allowed in the last 30
-	 * days is let in; one denied in the last few minutes is refused without
-	 * asking again; otherwise a person is asked, and no answer within the
-	 * timeout is a "no".
+	 * Whether this viewer session may use the chats here. Without "ask first"
+	 * it may, at once. With it: a session allowed before is let in; one denied
+	 * in the last few minutes is refused without asking again; otherwise a
+	 * person is asked, and no answer within the timeout is a "no".
 	 */
 	async decide(
 		viewer: ReadViewer,
 		hold: (ms: number) => void,
 	): Promise<"allow" | "deny"> {
-		const now = this.now();
-		const approved = this.saved.approved[viewer.id];
-		if (approved && approved.until > now) return "allow";
+		if (!this.saved.askFirst) return "allow";
+		if (Object.hasOwn(this.saved.approved, viewer.id)) return "allow";
 		const denied = this.saved.denied[viewer.id];
-		if (denied && denied > now) return "deny";
+		if (denied && denied > this.now()) return "deny";
 		const timeoutMs = this.options.timeoutMs ?? 60_000;
 		// The viewer waits while a person decides.
 		hold(timeoutMs + 5_000);
@@ -160,15 +176,12 @@ export class ReadApprovalCenter {
 		if (allowed) {
 			this.saved.approved[viewer.id] = {
 				label: cleanViewerLabel(viewer.label),
-				until: now + APPROVAL_DAYS * DAY_MS,
 			};
 			delete this.saved.denied[viewer.id];
 		} else {
 			this.saved.denied[viewer.id] = now + DENY_MEMORY_MS;
 		}
 		// Old entries do not pile up.
-		for (const [id, entry] of Object.entries(this.saved.approved))
-			if (entry.until <= now) delete this.saved.approved[id];
 		for (const [id, until] of Object.entries(this.saved.denied))
 			if (until <= now) delete this.saved.denied[id];
 		this.save();
@@ -244,7 +257,7 @@ function viewerWords(label: string) {
 }
 
 /**
- * The first-read question as a native message box: "Don't allow" is the
+ * The question about a new device as a native message box: "Don't allow" is the
  * default and the escape. It names the kind of device, never "this Mac": the
  * browser may be on another one.
  */
@@ -262,13 +275,13 @@ export function readQuestion(
 ) {
 	return async (viewer: ReadViewer) => {
 		const { browser, where } = viewerWords(viewer.label);
-		const question = `Show your chats in ${browser}?`;
+		const question = `Use your chats in ${browser}?`;
 		const { response } = await show({
 			type: "question",
 			title: question,
 			message: question,
-			detail: `You're signed in to ytimesy.com in ${where}. Allow it to show the chats saved on this computer. If that wasn't you, choose Don't allow.`,
-			buttons: ["Don't allow", `Allow for ${APPROVAL_DAYS} days`],
+			detail: `You're signed in to ytimesy.com in ${where}. Allow it to see and message the chats on this computer. If that wasn't you, choose Don't allow.`,
+			buttons: ["Don't allow", "Allow"],
 			defaultId: 0,
 			cancelId: 0,
 			noLink: true,

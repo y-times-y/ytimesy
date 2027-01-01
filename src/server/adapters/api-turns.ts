@@ -25,6 +25,8 @@ import {
 	turnFailover,
 } from "#/domain/model-failover";
 import {
+	CHATS_CLOSED_REFUSAL,
+	chatsClosedToCaller,
 	FORK_ORIGIN_REQUEST_ID,
 	isExistingChatOnDevice,
 	REMOTE_STARTS_REFUSAL,
@@ -465,6 +467,7 @@ export async function enqueueApiTurn(input: {
 				chat_role: string | null;
 				parent_on_device: boolean;
 				forked_here: boolean;
+				device_reads: boolean | null;
 			}>(
 				`with connection as (${
 					subscription
@@ -481,6 +484,7 @@ export async function enqueueApiTurn(input: {
 			 chat.execution_place,chat.device_id,chat.content_home,chat.chat_role,
 			 exists(select 1 from agent_session pp where pp.id=chat.parent_session_id and pp.user_id=$2 and pp.execution_place='device') as parent_on_device,
 			 exists(select 1 from agent_task_command_receipt fo where fo.parent_session_id=chat.id and fo.request_id='${FORK_ORIGIN_REQUEST_ID}') as forked_here,
+			 (select d.remote_reads from local_device d where d.id=chat.device_id and d.user_id=$2 and d.revoked_at is null) as device_reads,
 			 chat.turn_status,chat.parent_session_id,chat.task_state,chat.task_access,chat.project_id,
 			 (chat.chat_role='y2' and chat.archived_at is null and exists(select 1 from project p where p.id=chat.project_id and p.user_id=$2 and p.y_enabled)) as y_squared,
 			 ($3::text is not null and exists(select 1 from api_turn t where t.session_id=$1 and t.user_id=$2 and t.idempotency_key=$3::text)) as existing
@@ -547,6 +551,12 @@ export async function enqueueApiTurn(input: {
 							onComputer.deviceId,
 						),
 					};
+					// "Let my other devices use chats here" is off: no message from
+					// them, into a chat that already lives there either.
+					if (
+						chatsClosedToCaller({ ...facts, remoteReads: checked.device_reads })
+					)
+						throw new Error(CHATS_CLOSED_REFUSAL);
 					// The setting is read only when the other facts do not allow it.
 					if (!remoteStartAllowed({ ...facts, remoteStarts: false })) {
 						const target = await client.query<{ remote_starts: boolean }>(

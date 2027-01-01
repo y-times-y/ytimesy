@@ -12,6 +12,7 @@ import {
 	pairLocalDevice,
 	removeLocalDevice,
 	renewLocalDevice,
+	setRemoteReads,
 	setRemoteStarts,
 } from "#/server/services/local-devices";
 
@@ -95,6 +96,24 @@ export const setRemoteStartsFn = createServerFn({ method: "POST" })
 				data.deviceId,
 				data.allowed,
 			).catch(readable),
+		};
+	});
+
+/**
+ * "Let my other devices use chats here". Turning it on works only from the
+ * desktop app on that computer (the server checks its device identity).
+ */
+export const setRemoteReadsFn = createServerFn({ method: "POST" })
+	.validator((data: unknown) =>
+		z.object({ deviceId: z.uuid(), allowed: z.boolean() }).strict().parse(data),
+	)
+	.handler(async ({ data }) => {
+		requireSameOrigin(getRequest());
+		const user = await requireUser(getRequest().headers);
+		return {
+			updated: await setRemoteReads(user.id, data.deviceId, data.allowed).catch(
+				readable,
+			),
 		};
 	});
 

@@ -53,7 +53,7 @@ function fakeStore(overrides: Partial<LiveReadHandler> = {}): LiveReadHandler {
 async function setup(
 	options: {
 		handler?: LiveReadHandler;
-		remoteReads?: boolean;
+		remoteReads?: boolean | (() => boolean);
 		decide?: ReadApprovals["decide"];
 		now?: () => number;
 		creditWaitMs?: number;
@@ -72,7 +72,10 @@ async function setup(
 		account: ACCOUNT,
 		edgeKey: async () => keys.publicKey,
 		handler: options.handler ?? fakeStore(),
-		remoteReads: () => options.remoteReads ?? true,
+		remoteReads:
+			typeof options.remoteReads === "function"
+				? options.remoteReads
+				: () => options.remoteReads !== false,
 		approvals,
 		...(options.now ? { now: options.now } : {}),
 		...(options.creditWaitMs ? { creditWaitMs: options.creditWaitMs } : {}),
@@ -243,6 +246,34 @@ describe("a read the computer serves", () => {
 			reqId: frame.reqId,
 			code: "slow-viewer",
 		});
+	});
+
+	it("a subscription ends, with nothing more told, once the person lets no other device in", async () => {
+		const reads = { on: true };
+		const told: string[] = [];
+		const t = await setup({
+			remoteReads: () => reads.on,
+			subscribePingMs: 20,
+			handler: fakeStore({
+				subscribe: async (_chat, _rev, emit, signal) => {
+					await emit({ rev: 1, text: "before" });
+					reads.on = false;
+					told.push("off");
+					await emit({ rev: 2, text: "after" });
+					if (!signal.aborted)
+						await new Promise((resolve) =>
+							signal.addEventListener("abort", resolve, { once: true }),
+						);
+				},
+			}),
+		});
+		const result = await t.run(
+			await t.request({ op: "subscribe", args: { rev: 0 } }),
+		);
+		expect(told).toEqual(["off"]);
+		expect(JSON.stringify(result.lines)).toContain("before");
+		expect(JSON.stringify(result.lines)).not.toContain("after");
+		expect(result.terminal).toMatchObject({ t: "err", code: "reads-off" });
 	});
 
 	it("subscribe streams deltas, pings to stay alive, and stops on cancel", async () => {

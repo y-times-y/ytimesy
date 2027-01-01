@@ -27,6 +27,34 @@
 export const REMOTE_STARTS_REFUSAL =
 	"This computer does not accept new chats from your other devices. Turn on Let my other devices start chats here, in ytimesy on that computer (Settings > This computer).";
 
+/**
+ * "Let my other devices use chats here", turned off on the computer: nothing
+ * of its chats is open to the person's other devices, reading and writing alike.
+ */
+export const CHATS_CLOSED_REFUSAL =
+	"This computer does not let other devices use its chats.";
+
+/**
+ * Whether the computer is closed to whoever asks. The same callers pass as
+ * below (that computer itself, the cloud's own work, a message accepted
+ * earlier), but a chat that already lives there is no exception: this switch
+ * is about those chats.
+ */
+export function chatsClosedToCaller(facts: {
+	readonly deviceId: string | null | undefined;
+	/** The setting; null or undefined when the computer is not theirs any more. */
+	readonly remoteReads: boolean | null | undefined;
+	readonly callerDeviceId: string | null | undefined;
+	readonly queuedDelivery?: boolean;
+}): boolean {
+	return (
+		facts.remoteReads === false &&
+		!facts.queuedDelivery &&
+		facts.callerDeviceId !== undefined &&
+		facts.callerDeviceId !== facts.deviceId
+	);
+}
+
 export type RemoteStartFacts = {
 	/** The computer the turn is queued for. */
 	readonly deviceId: string;

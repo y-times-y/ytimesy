@@ -16,7 +16,21 @@ const base: LocalChatsState = {
 	providers: ["openai"],
 	folders: ["/Users/a/app"],
 };
-const device = { id: "d1", name: "My Mac", remoteStarts: false };
+const device = {
+	id: "d1",
+	name: "My Mac",
+	remoteStarts: false,
+	remoteReads: true,
+};
+const SEE = "Let my other devices use chats here";
+const ASK = "Ask before a new device can use chats here";
+/** What the switch with this name shows. */
+const switchState = (html: string, name: string) => {
+	const tag = (html.match(/<button[^>]*role="switch"[^>]*>/g) ?? []).find(
+		(one) => one.includes(`aria-label="${name}"`),
+	);
+	return tag && /aria-checked="(\w+)"/.exec(tag)?.[1];
+};
 
 function render(
 	state: LocalChatsState,
@@ -39,16 +53,49 @@ it("shows the computer's name and status with the remote-starts switch, off by d
 	expect(html).toContain("My Mac");
 	expect(html).toContain("Ready");
 	expect(html).toContain("Let my other devices start chats here");
-	expect(html).toMatch(/role="switch"[^>]*aria-checked="false"/);
+	expect(switchState(html, "Let my other devices start chats here")).toBe(
+		"false",
+	);
 	// No name to type and no step to turn on.
 	expect(html).not.toContain("Computer name");
 	expect(html).not.toContain(">Turn on<");
 });
 
 it("shows the switch on when the computer accepts remote starts", () => {
-	expect(render(base, { ...device, remoteStarts: true })).toMatch(
-		/role="switch"[^>]*aria-checked="true"/,
-	);
+	expect(
+		switchState(
+			render(base, { ...device, remoteStarts: true }),
+			"Let my other devices start chats here",
+		),
+	).toBe("true");
+});
+
+it("lets other devices use the chats by default, without asking first", () => {
+	const html = render({
+		...base,
+		chatAccess: { allowed: true, askFirst: false },
+	});
+	expect(switchState(html, SEE)).toBe("true");
+	expect(switchState(html, ASK)).toBe("false");
+	expect(html.indexOf(ASK)).toBeGreaterThan(html.indexOf(SEE));
+});
+
+it("shows off when either the account or this computer says off, and asks nothing then", () => {
+	const here = render({
+		...base,
+		chatAccess: { allowed: false, askFirst: true },
+	});
+	expect(switchState(here, SEE)).toBe("false");
+	expect(here).not.toContain(ASK);
+	expect(
+		switchState(render(base, { ...device, remoteReads: false }), SEE),
+	).toBe("false");
+});
+
+it("has no ask-first row in an older app, which cannot keep that choice", () => {
+	const html = render(base);
+	expect(switchState(html, SEE)).toBe("true");
+	expect(html).not.toContain(ASK);
 });
 
 it("keeps Turn off last, in a row that says what it switches", () => {

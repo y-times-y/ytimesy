@@ -1,5 +1,6 @@
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
+import { machineSize } from "#/domain/machine-size";
 import {
 	CHANGE_MACHINE_TOOL,
 	NOT_CONFIRMED,
@@ -8,13 +9,14 @@ import {
 	type OwnMachineAnswer,
 	type OwnMachineRequest,
 } from "#/domain/own-machine";
+import type { GrownTo } from "./machine-facts";
 
 /** An agent's own machine (own-machine.ts). `answer` goes to where the chat is kept. */
 export function changeMachineTools(input: {
 	/** It may start subagents, so it can also choose for one. */
 	readonly leads: boolean;
-	/** What this agent's machine has and uses now (machineInUse), once it shows the memory it grew to. */
-	readonly look: (grownToGiB?: number) => Promise<string | null>;
+	/** What this agent's machine has and uses now (machineInUse), once it shows what it grew to. */
+	readonly look: (grownTo?: GrownTo) => Promise<string | null>;
 	readonly answer: (request: OwnMachineRequest) => Promise<OwnMachineAnswer>;
 }): ToolSet {
 	const fields = z.object({
@@ -42,7 +44,7 @@ export function changeMachineTools(input: {
 				size,
 				agent,
 			}: Partial<OwnMachineRequest>): Promise<OwnMachineAnswer> => {
-				const look = async (...grownTo: [] | [number]) => {
+				const look = async (...grownTo: [] | [GrownTo]) => {
 					const now = await input.look(...grownTo).catch(() => null);
 					return now ? { now } : {};
 				};
@@ -54,7 +56,9 @@ export function changeMachineTools(input: {
 				if (agent) return answer;
 				return {
 					...answer,
-					...(await (answer.changed ? look(answer.toGiB) : look())),
+					...(await (answer.changed
+						? look({ cpu: machineSize(size).cpu, memoryGiB: answer.toGiB })
+						: look())),
 				};
 			},
 		}),

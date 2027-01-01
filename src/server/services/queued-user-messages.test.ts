@@ -40,6 +40,11 @@ const mocks = vi.hoisted(() => ({
 	claimSetup: vi.fn(async (..._args: unknown[]) => null as unknown),
 	isY2: vi.fn(async () => false),
 	dropContinuation: vi.fn(async (..._args: unknown[]) => {}),
+	open: vi.fn(async (..._args: unknown[]) => {}),
+}));
+vi.mock("../adapters/remote-start-check", () => ({
+	assertChatOpenToCaller: mocks.open,
+	assertRemoteStartForChat: vi.fn(async () => undefined),
 }));
 vi.mock("../adapters/y-mode", () => ({
 	isActiveYSquaredChat: mocks.isY2,
@@ -683,6 +688,37 @@ it("Stop drops the turn an agent queued for itself first, and never waits on a f
 	mocks.dropContinuation.mockRejectedValueOnce(new Error("down"));
 	await Effect.runPromise(stopTurnKeepingQueue(machines, scope));
 	expect(mocks.stop).toHaveBeenCalledTimes(2);
+});
+
+it("does nothing to a chat whose computer refuses this device: no stop, and a waiting message stays as it is", async () => {
+	mocks.stop.mockClear();
+	mocks.dropContinuation.mockClear();
+	mocks.remove.mockClear();
+	mocks.update.mockClear();
+	mocks.release.mockClear();
+	mocks.open.mockRejectedValue(new Error("closed"));
+	try {
+		for (const press of [
+			stopTurnKeepingQueue(machines, scope),
+			removeQueuedComposerMessage(scope, messageId),
+			updateQueuedComposerMessage(scope, messageId, "other words"),
+			releaseQueuedComposerMessage(machines, scope, messageId),
+		])
+			await expect(
+				Effect.runPromise(press as Effect.Effect<unknown>),
+			).rejects.toThrow("closed");
+	} finally {
+		mocks.open.mockResolvedValue(undefined);
+	}
+	expect(mocks.open).toHaveBeenCalledWith("owner", "chat");
+	for (const done of [
+		mocks.stop,
+		mocks.dropContinuation,
+		mocks.remove,
+		mocks.update,
+		mocks.release,
+	])
+		expect(done).not.toHaveBeenCalled();
 });
 
 it("removes a waiting message; one already delivered is not an error, the chat's current view comes back", async () => {

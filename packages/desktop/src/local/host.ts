@@ -341,9 +341,9 @@ export async function startLocalChats(input: {
 	const onChange = input.onChange;
 	await prepareKeychain();
 	const store = await LocalChatsStore.open(input.userData, keychainCipher());
-	// Other devices reading this computer's chats (docs/design/local-first-chats.md
-	// 3.5): on by default, the first read of a web session asks here, a log is
-	// kept here. Sealing keys for the transit queue (3.6) live beside the store.
+	// Other devices using this computer's chats (docs/design/local-first-chats.md
+	// 3.5): on by default, asked about first only when the person chose that, a
+	// log is kept here. Sealing keys for the transit queue (3.6) live beside the store.
 	const readCenter = new ReadApprovalCenter({
 		directory: path.join(input.userData, "chats"),
 		ask: devAutoConfirm({ packaged: app.isPackaged, env })
@@ -606,6 +606,10 @@ export async function startLocalChats(input: {
 			keychain: systemKeychain() ? "system" : "none",
 			...(git !== undefined ? { git } : {}),
 			gitBash,
+			chatAccess: {
+				allowed: readCenter.remoteReads(),
+				askFirst: readCenter.askFirst(),
+			},
 			...(codexSignIn ? { codexSignIn } : {}),
 		};
 	};
@@ -1027,7 +1031,13 @@ export async function startLocalChats(input: {
 				if (worker !== started) return;
 				if (message.type === "read-approval") {
 					void readCenter
-						.decide(message.viewer, () => undefined)
+						.decide(message.viewer, (ms) =>
+							started.postMessage({
+								type: "read-approval-hold",
+								id: message.id,
+								ms,
+							} satisfies RunnerWorkerCommand),
+						)
 						.then((decision) =>
 							started.postMessage({
 								type: "read-approval-answer",
@@ -1792,6 +1802,24 @@ export async function startLocalChats(input: {
 				: undefined;
 		store.turnOff();
 		startRunner();
+		return state();
+	});
+	// Who may use this computer's chats from elsewhere: the running runner takes
+	// it at once (an open stream to another device ends, device-live-reads.ts).
+	handle(CHANNELS.localSetChatAccess, (_event, value) => {
+		const { allowed, askFirst } = (value ?? {}) as {
+			allowed?: unknown;
+			askFirst?: unknown;
+		};
+		if (typeof askFirst === "boolean") readCenter.setAskFirst(askFirst);
+		if (typeof allowed === "boolean") {
+			readCenter.setRemoteReads(allowed);
+			worker?.postMessage({
+				type: "read-access",
+				remoteReads: allowed,
+			} satisfies RunnerWorkerCommand);
+		}
+		broadcast();
 		return state();
 	});
 	handle(CHANNELS.localSetKey, async (_event, value) => {

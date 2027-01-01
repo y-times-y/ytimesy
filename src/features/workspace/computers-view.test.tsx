@@ -78,7 +78,7 @@ it("says reads are off, and shows no chats, for a computer that turned them off"
 			list: { status: "idle" },
 		},
 	]);
-	expect(html).toContain("Reading is off on this computer");
+	expect(html).toContain("Closed to your other devices");
 	expect(html).not.toContain("<li");
 });
 

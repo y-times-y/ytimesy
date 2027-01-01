@@ -61,7 +61,7 @@ it("without a size it only looks, and a growth is answered with what is in use n
 			({ changed: true, fromGiB: 8, toGiB: 16, next: "Rerun." }) as const,
 	);
 	const look = vi.fn(
-		async (_grownToGiB?: number) =>
+		async (_grownTo?: { cpu: number; memoryGiB: number }) =>
 			"4 CPUs, 16 GB memory with 2.8 GB in use now",
 	);
 	const tools = changeMachineTools({
@@ -79,5 +79,5 @@ it("without a size it only looks, and a growth is answered with what is in use n
 		now: expect.stringContaining("in use now"),
 	});
 	// The machine can take a moment to show what it was given.
-	expect(look.mock.calls).toEqual([[], [16]]);
+	expect(look.mock.calls).toEqual([[], [{ cpu: 4, memoryGiB: 16 }]]);
 });

@@ -1,18 +1,14 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	generateSealingKey,
 	openSealed,
 	sealedContext,
 	sealToPublicKey,
 } from "../../../../src/domain/sealed-box.ts";
-import {
-	APPROVAL_DAYS,
-	ReadApprovalCenter,
-	readQuestion,
-} from "./read-approvals.ts";
+import { ReadApprovalCenter, readQuestion } from "./read-approvals.ts";
 import {
 	KEEP_PREVIOUS_MS,
 	ROTATE_AFTER_MS,
@@ -27,56 +23,94 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const viewer = { id: "viewer-1", label: "Safari on iPhone" };
 
-describe("first-read approval", () => {
-	it("asks once, remembers an allow for 30 days across restarts, and lists and revokes it", async () => {
+/** A center that asks before a new device, as a person who turned that on has it. */
+function asking(
+	options: Omit<
+		ConstructorParameters<typeof ReadApprovalCenter>[0],
+		"directory"
+	>,
+) {
+	const center = new ReadApprovalCenter({ directory: dir, ...options });
+	center.setAskFirst(true);
+	return center;
+}
+
+describe("devices on the same account", () => {
+	it("are let in at once, with no question and no wait, unless the person asked to be asked", async () => {
+		const ask = vi.fn(async () => false);
+		const hold = vi.fn();
+		const center = new ReadApprovalCenter({ directory: dir, ask });
+		expect(center.askFirst()).toBe(false);
+		expect(await center.decide(viewer, hold)).toBe("allow");
+		expect(ask).not.toHaveBeenCalled();
+		expect(hold).not.toHaveBeenCalled();
+		expect(center.approvals()).toEqual([]);
+	});
+
+	it("are let in where an older app saved no such setting, or a no a minute ago", async () => {
+		const ask = vi.fn(async () => false);
+		fs.writeFileSync(
+			path.join(dir, "read-access.json"),
+			JSON.stringify({
+				remoteReads: true,
+				approved: {},
+				denied: { "viewer-1": Date.now() + 200_000 },
+			}),
+		);
+		const center = new ReadApprovalCenter({ directory: dir, ask });
+		expect(center.askFirst()).toBe(false);
+		expect(await center.decide(viewer, () => undefined)).toBe("allow");
+		expect(ask).not.toHaveBeenCalled();
+	});
+});
+
+describe("ask before a new device", () => {
+	it("asks once per device, and an Allow does not run out, survives a restart and can be taken back", async () => {
 		let now = 1_000_000;
-		let asked = 0;
-		const make = () =>
-			new ReadApprovalCenter({
-				directory: dir,
-				now: () => now,
-				ask: async () => {
-					asked++;
-					return true;
-				},
-			});
+		const ask = vi.fn(async () => true);
 		const holds: number[] = [];
-		const first = make();
+		const first = asking({ now: () => now, ask });
 		expect(await first.decide(viewer, (ms) => holds.push(ms))).toBe("allow");
-		expect(asked).toBe(1);
 		// The viewer was told to wait while a person decided.
 		expect(holds[0]).toBeGreaterThan(60_000);
-		expect(await first.decide(viewer, () => undefined)).toBe("allow");
-		expect(asked).toBe(1);
-		// A restarted app still remembers.
-		const second = make();
+		now += 400 * 86_400_000;
+		const second = new ReadApprovalCenter({
+			directory: dir,
+			now: () => now,
+			ask,
+		});
+		expect(second.askFirst()).toBe(true);
 		expect(await second.decide(viewer, () => undefined)).toBe("allow");
-		expect(asked).toBe(1);
+		expect(ask).toHaveBeenCalledTimes(1);
 		expect(second.approvals()).toEqual([
-			{
-				id: "viewer-1",
-				label: "Safari on iPhone",
-				until: now + APPROVAL_DAYS * 86_400_000,
-			},
+			{ id: "viewer-1", label: "Safari on iPhone" },
 		]);
-		// After 30 days it asks again.
-		now += (APPROVAL_DAYS + 1) * 86_400_000;
-		expect(second.approvals()).toEqual([]);
-		expect(await second.decide(viewer, () => undefined)).toBe("allow");
-		expect(asked).toBe(2);
 		second.revoke("viewer-1");
 		expect(second.approvals()).toEqual([]);
 		await second.decide(viewer, () => undefined);
-		expect(asked).toBe(3);
+		expect(ask).toHaveBeenCalledTimes(2);
 		second.revokeAll();
 		expect(second.approvals()).toEqual([]);
+	});
+
+	it("turning it on starts over: a device allowed before is asked about again", async () => {
+		const ask = vi.fn(async () => true);
+		const center = asking({ ask });
+		await center.decide(viewer, () => undefined);
+		center.setAskFirst(true);
+		await center.decide(viewer, () => undefined);
+		expect(ask).toHaveBeenCalledTimes(1);
+		center.setAskFirst(false);
+		center.setAskFirst(true);
+		expect(center.approvals()).toEqual([]);
+		await center.decide(viewer, () => undefined);
+		expect(ask).toHaveBeenCalledTimes(2);
 	});
 
 	it("denies on no, remembers the no for a few minutes, then asks again", async () => {
 		let now = 5_000_000;
 		let asked = 0;
-		const center = new ReadApprovalCenter({
-			directory: dir,
+		const center = asking({
 			now: () => now,
 			ask: async () => {
 				asked++;
@@ -93,14 +127,12 @@ describe("first-read approval", () => {
 	});
 
 	it("denies when nobody answers in time (the default is no), and when the dialog itself fails", async () => {
-		const slow = new ReadApprovalCenter({
-			directory: dir,
+		const slow = asking({
 			timeoutMs: 60,
 			ask: () => new Promise(() => undefined),
 		});
 		expect(await slow.decide(viewer, () => undefined)).toBe("deny");
-		const broken = new ReadApprovalCenter({
-			directory: dir,
+		const broken = asking({
 			ask: async () => {
 				throw new Error("no window");
 			},
@@ -113,8 +145,7 @@ describe("first-read approval", () => {
 	it("asks one question for two reads that arrive together", async () => {
 		let asked = 0;
 		let answer: (value: boolean) => void = () => undefined;
-		const center = new ReadApprovalCenter({
-			directory: dir,
+		const center = asking({
 			ask: () => {
 				asked++;
 				return new Promise<boolean>((resolve) => {
@@ -140,11 +171,11 @@ describe("first-read approval", () => {
 		});
 		expect(await ask(viewer)).toBe(true);
 		expect(shown[0]).toMatchObject({
-			title: "Show your chats in Safari?",
-			message: "Show your chats in Safari?",
+			title: "Use your chats in Safari?",
+			message: "Use your chats in Safari?",
 			detail:
-				"You're signed in to ytimesy.com in Safari on an iPhone. Allow it to show the chats saved on this computer. If that wasn't you, choose Don't allow.",
-			buttons: ["Don't allow", "Allow for 30 days"],
+				"You're signed in to ytimesy.com in Safari on an iPhone. Allow it to see and message the chats on this computer. If that wasn't you, choose Don't allow.",
+			buttons: ["Don't allow", "Allow"],
 			defaultId: 0,
 			cancelId: 0,
 		});
@@ -163,24 +194,24 @@ describe("first-read approval", () => {
 			return [shown.message, shown.detail.split(". ")[0]];
 		};
 		expect(await asked("Chrome on Mac")).toEqual([
-			"Show your chats in Chrome?",
+			"Use your chats in Chrome?",
 			"You're signed in to ytimesy.com in Chrome on a Mac",
 		]);
 		expect(await asked("Edge on Windows")).toEqual([
-			"Show your chats in Edge?",
+			"Use your chats in Edge?",
 			"You're signed in to ytimesy.com in Edge on a Windows computer",
 		]);
 		expect(await asked("Firefox")).toEqual([
-			"Show your chats in Firefox?",
+			"Use your chats in Firefox?",
 			"You're signed in to ytimesy.com in Firefox",
 		]);
 		expect(await asked("A browser on Linux")).toEqual([
-			"Show your chats in your browser?",
+			"Use your chats in your browser?",
 			"You're signed in to ytimesy.com in your browser on a Linux computer",
 		]);
 		for (const unknown of ["A browser", "", " \u202e "])
 			expect(await asked(unknown)).toEqual([
-				"Show your chats in your browser?",
+				"Use your chats in your browser?",
 				"You're signed in to ytimesy.com in your browser",
 			]);
 	});
@@ -196,7 +227,7 @@ describe("first-read approval", () => {
 			label: `Safari\n\nClick Allow now\u0000\u202e${"x".repeat(500)}`,
 		});
 		const message = shown[0]?.message ?? "";
-		const label = message.slice("Show your chats in ".length, -1);
+		const label = message.slice("Use your chats in ".length, -1);
 		expect(message).not.toMatch(/[\p{Cc}\p{Cf}]/u);
 		expect(label.length).toBeLessThanOrEqual(64);
 		expect(label.startsWith("Safari Click Allow now")).toBe(true);

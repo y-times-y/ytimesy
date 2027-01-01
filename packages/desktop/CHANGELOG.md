@@ -14,14 +14,18 @@ The first stable version. From here on, versions are plain numbers.
 ### New
 - Settings > This computer has an Early access switch: get new versions first.
 - A notification when a thread finishes, fails or needs you. Clicking it opens the thread.
+- Claude Code updates itself when it is too old for a model in the list. It waits until nothing is using it.
 
 ### Changed
 - The app starts faster.
 - The first word of a Claude Code answer comes sooner.
 - "Beta" shows in the version only with early access on. New installs start without it.
+- Your other devices, signed in to the same account, can read, message and stop the chats on this computer without asking each time. To turn that off, or to be asked once for each new device, open Settings > This computer. Starting new chats from another device is still off until you turn it on.
+- Typing stays quick while agents write.
 
 ### Fixed
 - A stopped message no longer says it "lost its place" after a reload.
+- Importing sessions never leaves a chat without its history.
 
 ## [0.2.0-beta.15] - 2026-12-29
 

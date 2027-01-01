@@ -1,5 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { REMOTE_STARTS_REFUSAL } from "#/domain/remote-starts";
+import {
+	CHATS_CLOSED_REFUSAL,
+	REMOTE_STARTS_REFUSAL,
+} from "#/domain/remote-starts";
 import { withCallerDevice, withWebRequestDevice } from "./caller-device";
 
 /**
@@ -10,15 +13,21 @@ import { withCallerDevice, withWebRequestDevice } from "./caller-device";
 const mocks = vi.hoisted(() => ({
 	existing: vi.fn(),
 	placement: vi.fn(),
-	starts: vi.fn(),
+	access: vi.fn(),
+	closed: vi.fn(),
 }));
 vi.mock("./local-devices", () => ({
 	chatIsExistingOnDevice: mocks.existing,
 	chatPlacement: mocks.placement,
-	deviceRemoteStarts: mocks.starts,
+	deviceRemoteAccess: mocks.access,
+	chatComputerClosed: mocks.closed,
 }));
 
-const { assertRemoteStartForChat } = await import("./remote-start-check");
+const {
+	assertChatOpenToCaller,
+	assertRemotePlacementAllowed,
+	assertRemoteStartForChat,
+} = await import("./remote-start-check");
 
 const DEVICE = "11111111-1111-4111-8111-111111111111";
 
@@ -27,7 +36,8 @@ beforeEach(() => {
 	mocks.placement
 		.mockReset()
 		.mockResolvedValue({ place: "device", deviceId: DEVICE, folder: "/x" });
-	mocks.starts.mockReset().mockResolvedValue(false);
+	mocks.access.mockReset().mockResolvedValue({ starts: false, reads: true });
+	mocks.closed.mockReset().mockResolvedValue(null);
 });
 
 it("lets a browser message an existing chat on the computer while the setting is off", async () => {
@@ -52,15 +62,49 @@ it("a device header it cannot verify (spoofed or another user's) is a browser, a
 });
 
 it("passes a revoked or foreign computer through to the existing gates (no setting row)", async () => {
-	mocks.starts.mockResolvedValue(null);
+	mocks.access.mockResolvedValue(null);
 	await withCallerDevice(null, () => assertRemoteStartForChat("u", "c"));
 	expect(mocks.existing).not.toHaveBeenCalled();
 });
 
 it("does not look at the chat row when the setting is on or the caller is that computer", async () => {
-	mocks.starts.mockResolvedValue(true);
+	mocks.access.mockResolvedValue({ starts: true, reads: true });
 	await withCallerDevice(null, () => assertRemoteStartForChat("u", "c"));
-	mocks.starts.mockResolvedValue(false);
+	mocks.access.mockResolvedValue({ starts: false, reads: true });
 	await withCallerDevice(DEVICE, () => assertRemoteStartForChat("u", "c"));
 	expect(mocks.existing).not.toHaveBeenCalled();
+});
+
+const OTHER = "22222222-2222-4222-8222-222222222222";
+
+it("refuses a message or a move from another device once the computer closed its chats, whatever the new-chats setting says", async () => {
+	for (const starts of [true, false])
+		for (const caller of [null, OTHER]) {
+			mocks.access.mockResolvedValue({ starts, reads: false });
+			await expect(
+				withCallerDevice(caller, () => assertRemoteStartForChat("u", "c")),
+			).rejects.toThrow(CHATS_CLOSED_REFUSAL);
+			await expect(
+				withCallerDevice(caller, () =>
+					assertRemotePlacementAllowed("u", DEVICE),
+				),
+			).rejects.toThrow(CHATS_CLOSED_REFUSAL);
+		}
+	for (const caller of [DEVICE, undefined])
+		await withCallerDevice(caller, () => assertRemoteStartForChat("u", "c"));
+});
+
+it("stopping a chat: refused to another device once its computer closed its chats, never to that computer or the cloud's own work", async () => {
+	const stop = () => assertChatOpenToCaller("u", "c");
+	await withCallerDevice(null, stop);
+	expect(mocks.closed).toHaveBeenCalledWith("u", "c");
+	mocks.closed.mockResolvedValue(DEVICE);
+	for (const caller of [null, OTHER])
+		await expect(withCallerDevice(caller, stop)).rejects.toThrow(
+			CHATS_CLOSED_REFUSAL,
+		);
+	await withCallerDevice(DEVICE, stop);
+	mocks.closed.mockClear();
+	await withCallerDevice(undefined, stop);
+	expect(mocks.closed).not.toHaveBeenCalled();
 });

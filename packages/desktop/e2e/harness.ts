@@ -512,6 +512,13 @@ export type DesktopOptions = {
 	realCodex?: boolean;
 	/** Lets the journey hold the app's answer to a send (holdAppSends) and repeat its status (repeatComputerStatus). */
 	slowApp?: boolean;
+	/**
+	 * Nobody answers the app's questions in advance: each one it would put on
+	 * the screen is counted (`questions()`) and then answered as a person who
+	 * is not there, with its cancel button. Without it every confirmation is
+	 * taken as a yes and no question is ever seen.
+	 */
+	countQuestions?: boolean;
 	/** Extra environment for the app (development hooks), given the journey's folder. */
 	env?: (dir: string) => Record<string, string>;
 	/**
@@ -582,6 +589,42 @@ Module._load = function (request, ...rest) {
 			return given;
 		});
 	};
+	return loaded;
+};
+`;
+
+/** The questions the app asked, one JSON line each (`countQuestions`). */
+const QUESTIONS_FILE = ".questions";
+/**
+ * Loaded into the app before its own code: every native message box is written
+ * down as it is asked for, whatever then answers it (a hidden app replaces
+ * Electron's own function, so the replacement is wrapped too).
+ */
+const COUNT_QUESTIONS_CODE = `
+const fs = require("node:fs");
+const path = require("node:path");
+const Module = require("node:module");
+const file = path.join(process.env.HOME || "", ${JSON.stringify(QUESTIONS_FILE)});
+const load = Module._load;
+let wrapped = false;
+Module._load = function (request, ...rest) {
+	const loaded = load.call(this, request, ...rest);
+	if (request !== "electron" || wrapped || !loaded || !loaded.dialog) return loaded;
+	wrapped = true;
+	for (const name of ["showMessageBox", "showMessageBoxSync"]) {
+		let answer = loaded.dialog[name];
+		const ask = function (...args) {
+			const asked = args.find((arg) => arg && typeof arg === "object" && "message" in arg) || {};
+			fs.appendFileSync(file, JSON.stringify({ message: asked.message, buttons: asked.buttons }) + "\\n");
+			return answer.apply(this, args);
+		};
+		Object.defineProperty(loaded.dialog, name, {
+			configurable: true,
+			get: () => ask,
+			set: (next) => { answer = next; },
+		});
+	}
+	fs.appendFileSync(file, "");
 	return loaded;
 };
 `;
@@ -1152,10 +1195,33 @@ export class Desktop {
 		return join(this.dir, "app.log");
 	}
 
-	private slowAppOption() {
-		const file = join(this.dir, "hold-sends.cjs");
-		writeFileSync(file, HOLD_SENDS_CODE);
-		return `--require=${JSON.stringify(file)}`;
+	/** What is loaded into the app before its own code (NODE_OPTIONS), for the options that need it. */
+	private preloads(): Record<string, string> {
+		const codes = [
+			...(this.options.slowApp ? [["hold-sends.cjs", HOLD_SENDS_CODE]] : []),
+			...(this.options.countQuestions
+				? [["count-questions.cjs", COUNT_QUESTIONS_CODE]]
+				: []),
+		] as [string, string][];
+		if (!codes.length) return {};
+		const options = codes.map(([name, code]) => {
+			const file = join(this.dir, name);
+			writeFileSync(file, code);
+			return `--require=${JSON.stringify(file)}`;
+		});
+		return { NODE_OPTIONS: options.join(" ") };
+	}
+
+	/** Every question the app asked so far (`countQuestions`). */
+	questions(): { message: string; buttons: string[] }[] {
+		const file = join(this.home, QUESTIONS_FILE);
+		// Made when the app starts: without it nothing was watching.
+		if (!existsSync(file))
+			throw new Error("The app's questions are not being counted");
+		return readFileSync(file, "utf8")
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line));
 	}
 	private async launch() {
 		const first = this.options.firstLaunch;
@@ -1169,7 +1235,10 @@ export class Desktop {
 			logFile: this.appLog,
 			modelUrl: this.modelUrl,
 			env: {
-				...(this.options.slowApp ? { NODE_OPTIONS: this.slowAppOption() } : {}),
+				...this.preloads(),
+				...(this.options.countQuestions
+					? { YTIMESY_DEV_AUTO_CONFIRM: "0" }
+					: {}),
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
 				// While this file exists the page's sends are not handed to the runner (holdSends).
 				YTIMESY_DEV_HOLD_SENDS_FILE: join(this.dir, "hold-sends"),

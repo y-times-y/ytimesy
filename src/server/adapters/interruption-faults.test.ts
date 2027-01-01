@@ -139,6 +139,7 @@ beforeEach(async () => {
 	await db.exec(`
 	 create table agent_session(content_home text not null default 'account', id uuid primary key,user_id text,project_id uuid,parent_session_id uuid,task_state text,task_access text,chat_role text,archived_at timestamptz,harness text,listed_model_id text,items jsonb not null default '[]',turn_status text default 'idle',items_rev bigint not null default 0,updated_at timestamptz default now());
 	 create table project(id uuid primary key,user_id text,y_enabled boolean);
+	 create table local_device(id uuid primary key,user_id text,revoked_at timestamptz,remote_reads boolean not null default true);
 	 create table workspace(id uuid primary key,user_id text,project_id uuid,status text,provider_ref text,template_snapshot_id text);
 	 create table model_connection(id uuid primary key,user_id text,revision text);
 	 create table agent_task_command_receipt(parent_session_id uuid,request_id text,status text,response jsonb);
