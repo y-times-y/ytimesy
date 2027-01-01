@@ -8,6 +8,7 @@ import {
 	GitPullRequest,
 	Laptop,
 	Search,
+	Settings,
 	SquarePen,
 } from "lucide-react-native";
 import {
@@ -75,7 +76,7 @@ function homeRows(chats: readonly Chat[], showAll: boolean): Row[] {
 
 const COMPUTER_SAYS: Record<ComputerNote["state"], string> = {
 	off: "Off, or ytimesy is not open there",
-	asking: "Allow this phone on your computer",
+	asking: "Waiting. Allow it there if asked",
 	denied: "Not allowed. Tap to ask again",
 	failed: "Could not be read. Tap to try again",
 };
@@ -368,6 +369,9 @@ export function Sidebar({
 				<Txt numberOfLines={1} size="label" style={styles.shrink} weight="500">
 					{account?.name || account?.email || "Account"}
 				</Txt>
+				<View style={styles.gear}>
+					<Icon of={Settings} size={19} />
+				</View>
 			</Press>
 		</View>
 	);
@@ -415,6 +419,7 @@ const styles = StyleSheet.create({
 		paddingHorizontal: space.lg,
 	},
 	linkIcon: { alignItems: "center", width: 24 },
+	gear: { marginLeft: "auto" },
 	account: {
 		alignItems: "center",
 		borderTopColor: color.line,

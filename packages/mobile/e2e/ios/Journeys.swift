@@ -453,7 +453,7 @@ final class Journeys: XCTestCase {
 		_ = try read("reset?computer=ask")
 		XCUIDevice.shared.system.open(URL(string: "exp://127.0.0.1:8091")!)
 		arrive()
-		see("Allow this phone on your computer", 25)
+		see("Allow it there if asked", 25)
 		keep("setup-c1-asks")
 		_ = try read("computer?allow=yes")
 		see("Speed up the shop page", 25)
