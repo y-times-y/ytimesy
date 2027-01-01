@@ -130,6 +130,35 @@ describe("localSetupCards", () => {
 		expect(card({ ...base, providers: ["xai"] }, "grok")?.done).toBe(true);
 	});
 
+	it("Grok in an app that signs in by itself: says when it was signed out, and needs nothing of the CLI", () => {
+		const ready = { ...base, grokSignIn: { status: "ready" } as const };
+		expect(card(ready, "grok")).toMatchObject({
+			action: "add-key",
+			grokSignIn: { status: "ready" },
+		});
+		expect(
+			card({ ...base, grokSignIn: { status: "signed-out" } }, "grok")?.line,
+		).toBe("Signed out on this computer");
+		// A CLI sign-in that works is in use already: one that is offered could not be read.
+		const cli = card(
+			{ ...ready, logins: { ...none, grokCli: { version: "1", login: true } } },
+			"grok",
+		);
+		expect(cli).toMatchObject({ action: "add-key", use: undefined });
+		// An xAI key set on this computer stays on offer beside it.
+		expect(
+			card({ ...ready, logins: { ...none, xaiEnvKey: true } }, "grok"),
+		).toMatchObject({
+			action: "use-env-key",
+			grokSignIn: { status: "ready" },
+		});
+		// Connected, or an older app: as before.
+		expect(
+			card({ ...ready, providers: ["xai"] }, "grok")?.grokSignIn,
+		).toBeUndefined();
+		expect(card(base, "grok")?.grokSignIn).toBeUndefined();
+	});
+
 	it("API key card is done when any of the four has a key", () => {
 		expect(card(base, "api-key")?.done).toBe(false);
 		expect(card({ ...base, providers: ["google"] }, "api-key")?.done).toBe(

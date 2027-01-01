@@ -99,6 +99,7 @@ export const CHANNELS = {
 	localPushRequest: "ytimesy:local-push-request",
 	localCodexSignIn: "ytimesy:local-codex-sign-in",
 	localCodexSignOut: "ytimesy:local-codex-sign-out",
+	localGrokSignIn: "ytimesy:local-grok-sign-in",
 	localCheckClaudeCode: "ytimesy:local-check-claude-code",
 	localUseLogin: "ytimesy:local-use-login",
 	// The command line tools on this computer (docs/local-execution.md, "Command line tools"). App pages only.

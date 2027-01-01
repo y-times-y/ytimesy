@@ -10,6 +10,7 @@ import {
 	devCliRegistry,
 	devComputerAnswers,
 	devFakeUpdate,
+	devGrokClock,
 	devHoldSends,
 	devMemoryLoad,
 	devMockKeychain,
@@ -20,6 +21,7 @@ import {
 	devVirtualDisplay,
 	localModelBaseUrl,
 	suppressNativeDialogs,
+	xaiBackendFetch,
 } from "./dev-hooks.ts";
 import { edgeAllowed } from "./navigation.ts";
 
@@ -431,4 +433,38 @@ it("software WebGL is for a driven run only, never an installed build", () => {
 	expect(devSoftwareGl({ packaged: true, env })).toBe(false);
 	expect(devSoftwareGl({ packaged: false, env })).toBe(true);
 	expect(devSoftwareGl({ packaged: false, env: {} })).toBe(false);
+});
+
+it("moves the Grok sign-in's clock by days only in an unpackaged app", () => {
+	const file = path.join(
+		fs.mkdtempSync(path.join(os.tmpdir(), "days-")),
+		"days",
+	);
+	const env = { YTIMESY_DEV_GROK_DAYS_FILE: file };
+	expect(devGrokClock({ packaged: true, env })).toBeUndefined();
+	expect(devGrokClock({ packaged: false, env: {} })).toBeUndefined();
+	const clock = devGrokClock({ packaged: false, env });
+	const ahead = () =>
+		Math.round(((clock?.now() ?? 0) - Date.now()) / 86_400_000);
+	expect(ahead()).toBe(0);
+	fs.writeFileSync(file, "4");
+	expect(ahead()).toBe(4);
+});
+
+it("sends xAI's API and its sign-in to the development backend, nothing else", async () => {
+	const asked: string[] = [];
+	const fetcher = xaiBackendFetch("http://127.0.0.1:1/xai", (async (
+		url: string,
+	) => {
+		asked.push(url);
+		return new Response();
+	}) as unknown as typeof fetch);
+	await fetcher("https://api.x.ai/v1/models");
+	await fetcher("https://auth.x.ai/oauth2/token");
+	await fetcher("https://example.com/v1");
+	expect(asked).toEqual([
+		"http://127.0.0.1:1/xai/models",
+		"http://127.0.0.1:1/xai/oauth2/token",
+		"https://example.com/v1",
+	]);
 });

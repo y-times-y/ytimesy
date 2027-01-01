@@ -30,7 +30,12 @@ import {
 } from "./device-move-to-cloud";
 import { deviceSubagentToolDeps } from "./device-subagent-deps";
 import type { ChatBranchRecord } from "./device-workspace";
-import { deviceXaiFetch, parseXaiLogin } from "./device-xai";
+import {
+	deviceXaiFetch,
+	parseXaiLogin,
+	type XaiLocalLogin,
+	XaiLoginExpired,
+} from "./device-xai";
 import { canWakeHelper, parkWaitingHelper } from "./local-delegation";
 import { devicePushRequests, takeRefusedPush } from "./local-push-requests";
 import type { TurnBoxTurnSession } from "./turn-box-client";
@@ -111,6 +116,8 @@ export type DeviceModelLogins = {
 	apiKey(provider: LocalProvider): Promise<string | null>;
 	/** Whether Grok here is on the person's plan (true) or an xAI key (false). */
 	grokPlan?(): boolean;
+	/** The Grok sign-in with a working token, renewed by the app for the one `refreshToken` came with. */
+	renewXai?(refreshToken: string): Promise<XaiLocalLogin>;
 	/** Keeps a plan's refreshed login (the keychain). */
 	saveLogin?(provider: LocalProvider, login: string): Promise<void>;
 };
@@ -315,13 +322,16 @@ export async function deviceTurnPorts(
 					...(input.fetch ? { fetch: input.fetch } : {}),
 				})
 			: null;
-	// Grok with the user's xAI sign-in (the Grok CLI's login, device-xai.ts):
+	// Grok with the user's xAI sign-in on this computer (device-xai.ts):
 	// the key's value is the login, and requests carry its refreshed token.
 	const xaiLogin = route.provider === "xai" ? parseXaiLogin(apiKey) : null;
 	const xaiFetch = xaiLogin
 		? deviceXaiFetch({
 				login: xaiLogin,
-				save: async (login) => input.logins.saveLogin?.("xai", login),
+				renew: async (refreshToken) => {
+					if (!input.logins.renewXai) throw new XaiLoginExpired();
+					return input.logins.renewXai(refreshToken);
+				},
 				...(input.fetch ? { transport: input.fetch } : {}),
 			})
 		: null;

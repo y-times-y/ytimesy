@@ -733,6 +733,19 @@ export type LocalChatsState = {
 		  }
 		| { readonly status: "failed"; readonly message: string };
 	/**
+	 * Grok's own sign-in on this computer: possible ("ready"), ended by xAI
+	 * ("signed-out"), in progress, or why the last one failed. Absent in older
+	 * apps, which cannot make one.
+	 */
+	readonly grokSignIn?:
+		| { readonly status: "ready" | "signed-out" }
+		| {
+				readonly status: "pending";
+				readonly userCode: string;
+				readonly verificationUrl: string;
+		  }
+		| { readonly status: "failed"; readonly message: string };
+	/**
 	 * Whether the person's other devices may use the chats on this computer,
 	 * and whether it asks before a new one. Kept here. Absent in older apps.
 	 */
@@ -804,6 +817,12 @@ export interface LocalChatsBridge {
 	codexSignIn?(): Promise<LocalChatsState>;
 	/** Forgets the ChatGPT plan's sign-in on this computer. */
 	codexSignOut?(): Promise<LocalChatsState>;
+	/**
+	 * Starts signing in to the user's Grok plan on this computer: the state
+	 * carries the code to approve; the app finishes by itself and keeps the
+	 * sign-in alive. Absent in older apps.
+	 */
+	grokSignIn?(): Promise<LocalChatsState>;
 	/** Looks again for the Claude Code CLI (and, in newer apps, Git) on this computer. */
 	checkClaudeCode?(): Promise<LocalChatsState>;
 	/**

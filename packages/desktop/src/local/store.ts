@@ -76,6 +76,8 @@ type Saved = {
 	planModels?: Partial<Record<LocalProvider, LocalPlanModel[]>>;
 	/** When each of those lists was read (epoch ms). */
 	planModelsReadAt?: Partial<Record<LocalProvider, number>>;
+	/** xAI ended the Grok sign-in kept here, and nothing took its place. */
+	grokSignedOut?: true;
 };
 
 const EMPTY: Saved = { version: 1, keys: {}, folders: [] };
@@ -167,6 +169,7 @@ export class LocalChatsStore {
 				...(value.planModelsReadAt
 					? { planModelsReadAt: value.planModelsReadAt }
 					: {}),
+				...(value.grokSignedOut === true ? { grokSignedOut: true } : {}),
 			};
 		} catch {
 			return structuredClone(EMPTY);
@@ -274,7 +277,19 @@ export class LocalChatsStore {
 			delete this.plain.keys[provider];
 			this.dropPlanModels(provider);
 		}
+		if (provider === "xai") delete this.saved.grokSignedOut;
 		this.write();
+	}
+
+	/** xAI no longer accepts the Grok sign-in kept here: it goes, and the app says so until there is another. */
+	async endGrokSignIn() {
+		await this.setKey("xai", null);
+		this.saved.grokSignedOut = true;
+		this.write();
+	}
+
+	grokSignedOut() {
+		return this.saved.grokSignedOut === true;
 	}
 
 	private dropPlanModels(provider: LocalProvider) {

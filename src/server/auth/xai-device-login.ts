@@ -16,14 +16,12 @@ import {
 } from "../adapters/subscription-accounts";
 import { seal, unseal } from "./token-vault";
 import {
-	postXaiOAuth,
-	XAI_DEVICE_GRANT,
-	XAI_OAUTH_CLIENT_ID,
-	XAI_OAUTH_REFERRER,
-	XAI_OAUTH_SCOPE,
-	xaiOAuthJson,
-	xaiTokenResponse,
-} from "./xai-oauth";
+	pollXaiDeviceCode,
+	requestXaiDeviceCode,
+	XAI_CODE_EXPIRED,
+	XAI_POLL_SAFETY_MARGIN_MS,
+	XAI_SLOW_DOWN_MS,
+} from "./xai-device-flow";
 import { saveXaiSubscription, xaiTokensJson } from "./xai-subscription";
 
 /**
@@ -44,9 +42,6 @@ export type XaiDeviceLogin =
 	| { readonly status: "failed"; readonly message: string };
 
 const PURPOSE = "xai-device-login";
-const LOGIN_LIFETIME_MS = 15 * 60_000;
-/** OpenCode and Kilo wait this much past xAI's interval between polls. */
-const POLL_SAFETY_MARGIN_MS = 3_000;
 
 const pendingLogin = z.object({
 	deviceCode: z.string().min(1),
@@ -60,19 +55,6 @@ const pendingLogin = z.object({
 });
 type PendingLogin = z.infer<typeof pendingLogin>;
 
-const deviceCodeResponse = z.object({
-	device_code: z.string().min(1),
-	user_code: z.string().min(1),
-	verification_uri: z.string().url(),
-	verification_uri_complete: z.string().url().nullish(),
-	expires_in: z.number().positive().nullish(),
-	interval: z.number().positive().nullish(),
-});
-const deviceError = z.object({
-	error: z.string().optional(),
-	error_description: z.string().optional(),
-});
-
 function disabled(): never {
 	throw new Error("Grok sign-in is not available.");
 }
@@ -83,17 +65,6 @@ function pendingView(login: PendingLogin): XaiDeviceLogin {
 		userCode: login.userCode,
 		verificationUrl: login.verificationUrl,
 	};
-}
-
-/** Only an https link on xAI's own domain is shown to the user. */
-function xaiPage(value: string): string {
-	const url = new URL(value);
-	if (
-		url.protocol !== "https:" ||
-		!(url.hostname === "x.ai" || url.hostname.endsWith(".x.ai"))
-	)
-		throw new Error("xAI sign-in returned an unexpected page.");
-	return url.href;
 }
 
 async function openPending(sealed: string | null | undefined, userId: string) {
@@ -146,34 +117,9 @@ export async function startXaiDeviceLogin(
 		);
 		if (waiting?.addAs === options.addAs) return existing;
 	}
-	let response: Response;
-	try {
-		// OpenCode's device request: client_id, scope and its referrer.
-		response = await postXaiOAuth("/device/code", {
-			client_id: XAI_OAUTH_CLIENT_ID,
-			scope: XAI_OAUTH_SCOPE,
-			referrer: XAI_OAUTH_REFERRER,
-		});
-	} catch {
-		throw new Error("Could not reach xAI; retry shortly.");
-	}
-	if (!response.ok) {
-		await response.body?.cancel().catch(() => {});
-		throw new Error("Could not start xAI sign-in; retry shortly.");
-	}
-	const code = deviceCodeResponse.parse(await xaiOAuthJson(response));
 	const now = Date.now();
 	const login: PendingLogin = {
-		deviceCode: code.device_code,
-		userCode: code.user_code,
-		verificationUrl: xaiPage(
-			code.verification_uri_complete ?? code.verification_uri,
-		),
-		intervalMs: Math.max((code.interval ?? 5) * 1000, 1000),
-		expiresAt: Math.min(
-			now + (code.expires_in ?? 300) * 1000,
-			now + LOGIN_LIFETIME_MS,
-		),
+		...(await requestXaiDeviceCode()),
 		nextPollAt: now,
 		...(options.addAs ? { addAs: options.addAs } : {}),
 	};
@@ -264,64 +210,25 @@ export async function advanceXaiDeviceLogin(
 		if (login.expiresAt <= now)
 			return await finish({
 				status: "failed",
-				message: "The xAI code expired. Sign in again.",
+				message: XAI_CODE_EXPIRED,
 			});
 		if (now < login.nextPollAt) {
 			await client.query("commit");
 			return pendingView(login);
 		}
-		let poll: Response;
-		try {
-			poll = await postXaiOAuth("/token", {
-				grant_type: XAI_DEVICE_GRANT,
-				client_id: XAI_OAUTH_CLIENT_ID,
-				device_code: login.deviceCode,
-			});
-		} catch {
-			// Unreachable for now: poll again next interval.
+		const poll = await pollXaiDeviceCode(login.deviceCode);
+		if (poll.status === "waiting") {
+			const intervalMs =
+				login.intervalMs + (poll.slowDown ? XAI_SLOW_DOWN_MS : 0);
 			return await keep({
 				...login,
-				nextPollAt: now + login.intervalMs + POLL_SAFETY_MARGIN_MS,
+				intervalMs,
+				nextPollAt: now + intervalMs + XAI_POLL_SAFETY_MARGIN_MS,
 			});
 		}
-		if (!poll.ok) {
-			const error = deviceError.safeParse(
-				await xaiOAuthJson(poll).catch(() => ({})),
-			);
-			const code = error.success ? error.data.error : undefined;
-			// RFC 8628 §3.5: pending keeps the interval; slow_down adds 5 s.
-			if (code === "authorization_pending")
-				return await keep({
-					...login,
-					nextPollAt: now + login.intervalMs + POLL_SAFETY_MARGIN_MS,
-				});
-			if (code === "slow_down") {
-				const intervalMs = login.intervalMs + 5_000;
-				return await keep({
-					...login,
-					intervalMs,
-					nextPollAt: now + intervalMs + POLL_SAFETY_MARGIN_MS,
-				});
-			}
-			return await finish({
-				status: "failed",
-				message:
-					code === "access_denied" || code === "authorization_denied"
-						? "xAI sign-in was declined. Sign in again."
-						: code === "expired_token"
-							? "The xAI code expired. Sign in again."
-							: "xAI sign-in could not be completed. Sign in again.",
-			});
-		}
-		const tokens = xaiTokenResponse.safeParse(
-			await xaiOAuthJson(poll).catch(() => null),
-		);
-		if (!tokens.success || !tokens.data.refresh_token)
-			return await finish({
-				status: "failed",
-				message: "xAI returned an incomplete sign-in. Sign in again.",
-			});
-		const discovered = await discoverModels(tokens.data.access_token);
+		if (poll.status === "failed") return await finish(poll);
+		const { tokens } = poll;
+		const discovered = await discoverModels(tokens.access_token);
 		const models = xaiSubscriptionModels(discovered);
 		if (login.addAs) {
 			// Another account: the main sign-in is untouched and waits its turn.
@@ -332,7 +239,7 @@ export async function advanceXaiDeviceLogin(
 					extraAccountSeal(
 						userId,
 						accountId,
-						xaiTokensJson(userId, slotRowId, tokens.data),
+						xaiTokensJson(userId, slotRowId, tokens),
 					),
 			});
 			if (added === "added") return await finish({ status: "connected" });
@@ -343,7 +250,7 @@ export async function advanceXaiDeviceLogin(
 				});
 			// No main sign-in yet: this one becomes it.
 		}
-		await saveXaiSubscription(client, userId, tokens.data, models);
+		await saveXaiSubscription(client, userId, tokens, models);
 		return await finish({ status: "connected" });
 	} catch (cause) {
 		await client.query("rollback").catch(() => undefined);

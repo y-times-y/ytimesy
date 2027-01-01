@@ -28,7 +28,18 @@ export type LocalSetupCard = {
 	readonly use?: LocalLoginSource;
 	/** One plain extra line (a login that was found but cannot be used). */
 	readonly note?: string;
+	/** Grok in an app that can sign in by itself, while Grok is not connected. */
+	readonly grokSignIn?: NonNullable<LocalChatsState["grokSignIn"]>;
 };
+
+/** Why Grok is not usable on this computer, in an app that can sign in to it. */
+export function grokSignInLine(
+	signIn: NonNullable<LocalChatsState["grokSignIn"]>,
+): string {
+	return signIn.status === "signed-out"
+		? "Signed out on this computer"
+		: "Not signed in on this computer";
+}
 
 const API_KEY_PROVIDERS = ["openai", "anthropic", "google", "openrouter"];
 
@@ -48,9 +59,16 @@ export function localSetupCards(state: LocalChatsState): LocalSetupCard[] {
 				: "sign-in";
 
 	const grokEnv = !has("xai") && logins?.xaiEnvKey === true;
-	const grokUse = !has("xai") && !grokEnv && logins?.grokCli.login === true;
+	// An app that signs in by itself needs nothing of the Grok CLI.
+	const grokSignIn = has("xai") ? undefined : state.grokSignIn;
+	const grokUse =
+		!has("xai") && !grokEnv && !grokSignIn && logins?.grokCli.login === true;
 	const grokCliUnusable =
-		!has("xai") && !grokEnv && !grokUse && logins?.grokCli.unusable === true;
+		!has("xai") &&
+		!grokEnv &&
+		!grokSignIn &&
+		!grokUse &&
+		logins?.grokCli.unusable === true;
 
 	return [
 		{
@@ -71,13 +89,17 @@ export function localSetupCards(state: LocalChatsState): LocalSetupCard[] {
 		{
 			key: "grok",
 			title: "Grok",
-			line: "Runs here with your Grok login or xAI key",
+			line:
+				grokSignIn?.status === "signed-out"
+					? grokSignInLine(grokSignIn)
+					: "Runs here with your Grok login or xAI key",
 			done: has("xai"),
 			action: grokUse ? "use-grok-cli" : grokEnv ? "use-env-key" : "add-key",
 			use: grokUse ? "grok-cli" : grokEnv ? "xai-env" : undefined,
 			note: grokCliUnusable
 				? "The Grok CLI has no sign-in to reuse. Run grok login, or add an xAI key."
 				: undefined,
+			...(grokSignIn ? { grokSignIn } : {}),
 		},
 		{
 			key: "api-key",

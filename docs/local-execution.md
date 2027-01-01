@@ -324,7 +324,12 @@ turn starts from the chat's history. Only chats this computer keeps alone move.
 
 **Logins.** API keys (Anthropic, OpenAI, Google, OpenRouter, xAI) are pasted
 in Settings › This computer and kept in the keychain. Grok with an xAI key is
-an OpenAI-compatible connection to `api.x.ai`, as in the cloud. The ChatGPT
+an OpenAI-compatible connection to `api.x.ai`, as in the cloud. The Grok plan is
+signed in to from the model list or Settings (`grok-sign-in.ts`, the cloud's
+device-code flow in `xai-device-flow.ts`) and kept as the `xai` entry. xAI ends a
+sign-in nobody uses for weeks, so the app's main process renews it after three to
+four days; it is the only place that renews, chats included, because each renewal
+retires the token before it. Only a refusal by xAI signs out. The ChatGPT
 plan (Codex) is signed in to from the app (`device-codex.ts`): the device-code
 flow the cloud uses, the login kept in the keychain as the `codex` entry (a
 page can never write it), refreshed by the runner and saved back. A Codex turn
@@ -596,7 +601,8 @@ versions or paths to ytimesy.
   version would hide or show models the route's own request shape does not match.
   The pin therefore stays, and the CLI's version is not shown. Its sign-in is not
   needed either: a ChatGPT plan signs in from the app.
-- *Grok* chats call xAI with the Grok CLI's sign-in or an xAI key, never the CLI.
+- *Grok* chats call xAI with a sign-in made in the app, the Grok CLI's sign-in or an
+  xAI key, never the CLI.
 
 **Proof.** `packages/desktop/src/local/cli-tools/*.test.ts` and
 `cli-tools-exposure.test.ts` cover detection, the allow-list, the registry,

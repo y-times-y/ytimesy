@@ -36,6 +36,7 @@
 	"packages/desktop/e2e/journeys/first-repository-web.e2e.ts": 15,
 	"packages/desktop/e2e/journeys/first-screen.e2e.ts": 27,
 	"packages/desktop/e2e/journeys/grok-own-models.e2e.ts": 19,
+	"packages/desktop/e2e/journeys/grok-sign-in.e2e.ts": 22,
 	"packages/desktop/e2e/journeys/helper-model-choice.e2e.ts": 11,
 	"packages/desktop/e2e/journeys/helper-report-cards.e2e.ts": 19,
 	"packages/desktop/e2e/journeys/helpers-panel-aligned.e2e.ts": 20,

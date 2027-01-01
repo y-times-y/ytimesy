@@ -62,7 +62,9 @@ describe("a used-up Grok plan", () => {
 				refreshToken: "r",
 				expiresAt: Date.now() + 3_600_000,
 			},
-			save: async () => undefined,
+			renew: async () => {
+				throw new Error("not asked");
+			},
 			transport: (async () =>
 				new Response(body, { status })) as unknown as typeof fetch,
 		})("https://api.x.ai/v1/responses", { method: "POST", body: "{}" });
@@ -83,49 +85,43 @@ describe("a used-up Grok plan", () => {
 
 describe("deviceXaiFetch", () => {
 	const ok = () => new Response("{}", { status: 200 });
-	const tokens = (access: string, refresh = "refresh-2") => ({
-		access_token: access,
-		refresh_token: refresh,
-		expires_in: 3600,
+	const renewed = (accessToken: string) => ({
+		accessToken,
+		refreshToken: "refresh-2",
+		expiresAt: Date.now() + 3_600_000,
 	});
 	const bearerOf = (call: unknown[]) =>
 		new Headers((call[1] as RequestInit).headers).get("authorization");
 
 	it("sends a fresh token as is, without refreshing", async () => {
 		const transport = vi.fn(async () => ok());
-		const refresh = vi.fn();
+		const renew = vi.fn();
 		const fetcher = deviceXaiFetch({
 			login: {
 				accessToken: "a",
 				refreshToken: "r",
 				expiresAt: Date.now() + 3_600_000,
 			},
-			save: async () => {},
+			renew,
 			transport: transport as never,
-			refresh,
 		});
 		await fetcher("https://api.x.ai/v1/models", {});
-		expect(refresh).not.toHaveBeenCalled();
+		expect(renew).not.toHaveBeenCalled();
 		expect(bearerOf(transport.mock.calls[0] as never)).toBe("Bearer a");
 	});
 
-	it("refreshes an expired token first and keeps the new login", async () => {
+	it("renews an expired sign-in first, and goes on with the new one", async () => {
 		const transport = vi.fn(async () => ok());
-		const save = vi.fn(async (_login: string) => {});
-		const refresh = vi.fn(async (_token: string) => tokens("a2"));
+		const renew = vi.fn(async (_token: string) => renewed("a2"));
 		const fetcher = deviceXaiFetch({
 			login: { accessToken: "a", refreshToken: "r", expiresAt: 1 },
-			save,
+			renew,
 			transport: transport as never,
-			refresh,
 		});
 		await fetcher("https://api.x.ai/v1/models", {});
-		expect(refresh).toHaveBeenCalledWith("r");
+		await fetcher("https://api.x.ai/v1/models", {});
+		expect(renew.mock.calls).toEqual([["r"]]);
 		expect(bearerOf(transport.mock.calls[0] as never)).toBe("Bearer a2");
-		expect(parseXaiLogin(save.mock.calls[0]?.[0] as string)).toMatchObject({
-			accessToken: "a2",
-			refreshToken: "refresh-2",
-		});
 	});
 
 	it("on a 401 refreshes once and retries", async () => {
@@ -139,9 +135,8 @@ describe("deviceXaiFetch", () => {
 				refreshToken: "r",
 				expiresAt: Date.now() + 3_600_000,
 			},
-			save: async () => {},
+			renew: async () => renewed("a3"),
 			transport: transport as never,
-			refresh: async () => tokens("a3"),
 		});
 		const response = await fetcher("https://api.x.ai/v1/x", {
 			method: "POST",
@@ -158,7 +153,7 @@ describe("deviceXaiFetch", () => {
 				refreshToken: "r",
 				expiresAt: Date.now() + 3_600_000,
 			},
-			save: async () => {},
+			renew: async () => renewed("a4"),
 			transport: (async () =>
 				new Response(
 					JSON.stringify({
@@ -180,14 +175,13 @@ describe("deviceXaiFetch", () => {
 	it("says the sign-in expired when xAI rejects the refresh token", async () => {
 		const fetcher = deviceXaiFetch({
 			login: { accessToken: "a", refreshToken: "r", expiresAt: 1 },
-			save: async () => {},
 			transport: (async () => ok()) as never,
-			refresh: async () => {
+			renew: async () => {
 				throw new XaiLoginExpired();
 			},
 		});
 		await expect(fetcher("https://api.x.ai/v1/models", {})).rejects.toThrow(
-			/grok login/,
+			/Sign in with Grok again/,
 		);
 	});
 });

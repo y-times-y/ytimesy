@@ -393,6 +393,15 @@ function codexStream(
 	return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
 }
 
+/** What the app asks of xAI's sign-in: whether its code was approved, or new tokens for a refresh token. */
+export type XaiTokenAsk =
+	| { readonly deviceCode: true }
+	| { readonly refreshToken: string };
+export type XaiTokenAnswer =
+	| { readonly accessToken: string; readonly refreshToken: string }
+	| "pending"
+	| "refused";
+
 export async function startScriptedModel(
 	options: {
 		holdMs?: () => number;
@@ -418,6 +427,8 @@ export async function startScriptedModel(
 		}) => Decision;
 		/** The model ids xAI lists for the signed-in account. */
 		xaiModels?: () => readonly string[];
+		/** xAI's sign-in (auth.x.ai): every token asked for, and what is answered. */
+		xaiToken?: (asked: XaiTokenAsk) => XaiTokenAnswer;
 	} = {},
 ) {
 	const requests: ModelRequest[] = [];
@@ -436,6 +447,43 @@ export async function startScriptedModel(
 			if (url.includes("/wham/usage")) {
 				response.setHeader("content-type", "application/json");
 				return response.end(JSON.stringify({ rate_limit: null }));
+			}
+			// xAI's sign-in: a code to approve, then tokens that end when they are used to get new ones.
+			if (url === "/xai/oauth2/device/code") {
+				response.setHeader("content-type", "application/json");
+				return response.end(
+					JSON.stringify({
+						device_code: "e2e-device",
+						user_code: "GROK-2468",
+						verification_uri: "https://accounts.x.ai/oauth2/device",
+						expires_in: 300,
+						interval: 1,
+					}),
+				);
+			}
+			if (url === "/xai/oauth2/token") {
+				const form = new URLSearchParams(Buffer.concat(chunks).toString());
+				const refreshToken = form.get("refresh_token");
+				const answer =
+					options.xaiToken?.(
+						refreshToken ? { refreshToken } : { deviceCode: true },
+					) ?? "pending";
+				response.setHeader("content-type", "application/json");
+				if (typeof answer === "object")
+					return response.end(
+						JSON.stringify({
+							access_token: answer.accessToken,
+							refresh_token: answer.refreshToken,
+							expires_in: 6 * 3600,
+						}),
+					);
+				response.statusCode = 400;
+				return response.end(
+					JSON.stringify({
+						error:
+							answer === "pending" ? "authorization_pending" : "invalid_grant",
+					}),
+				);
 			}
 			// What xAI lists for this Grok login or key (GET /v1/models).
 			if (url === "/xai/models") {

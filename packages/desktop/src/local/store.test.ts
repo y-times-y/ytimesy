@@ -296,3 +296,19 @@ it("does not list a login this app cannot unseal as connected (the runner would 
 		"anthropic",
 	]);
 });
+
+it("remembers that xAI ended the Grok sign-in, until another login or the person's own removal", async () => {
+	const store = await LocalChatsStore.open(directory, cipher);
+	await store.setKey("xai", "{}");
+	expect(store.grokSignedOut()).toBe(false);
+	await store.endGrokSignIn();
+	expect(store.keys().xai).toBeUndefined();
+	const reopened = await LocalChatsStore.open(directory, cipher);
+	expect(reopened.grokSignedOut()).toBe(true);
+	await reopened.setKey("openai", "sk-1");
+	expect(reopened.grokSignedOut()).toBe(true);
+	await reopened.setKey("xai", "xai-1");
+	expect(reopened.grokSignedOut()).toBe(false);
+	await reopened.setKey("xai", null);
+	expect(reopened.grokSignedOut()).toBe(false);
+});

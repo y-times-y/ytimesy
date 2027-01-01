@@ -32,7 +32,11 @@ import {
 	startDeviceRunner,
 } from "../../../../src/server/jobs/device-runner.ts";
 import type { DeviceCustomize } from "../../../../src/server/jobs/device-turn-ports.ts";
-import { parseXaiLogin } from "../../../../src/server/jobs/device-xai.ts";
+import {
+	parseXaiLogin,
+	type XaiLocalLogin,
+	XaiLoginExpired,
+} from "../../../../src/server/jobs/device-xai.ts";
 import type { ClaudePids } from "../../../../src/server/jobs/local-claude-background.ts";
 import { claudeCliUpdated } from "../../../../src/server/jobs/local-claude-config.ts";
 import {
@@ -205,6 +209,13 @@ export type RunnerWorkerMessage =
 			readonly mode: "dark" | "light";
 			readonly width: number;
 	  }
+	/** A chat's Grok token ran out: the main process renews the sign-in, for every chat (grok-sign-in.ts). */
+	| {
+			readonly type: "renew-grok";
+			readonly id: number;
+			/** The one the chat's token came with. */
+			readonly refreshToken: string;
+	  }
 	/** A plan's login the runner refreshed: kept in the keychain by the main process. */
 	| {
 			readonly type: "save-login";
@@ -251,6 +262,15 @@ export type RunnerWorkerCommand =
 			readonly id: number;
 			readonly ok: boolean;
 			readonly value?: HtmlPreviewCapture;
+			readonly error?: string;
+	  }
+	| {
+			readonly type: "renew-grok-answer";
+			readonly id: number;
+			/** The sign-in to go on with (xaiLoginJson). */
+			readonly login?: string;
+			/** xAI refused it: the person signs in again. */
+			readonly expired?: boolean;
 			readonly error?: string;
 	  }
 	| {
@@ -378,6 +398,22 @@ const htmlPreview: HtmlPreviewPort = (input) =>
 			html: input.html,
 			mode: input.mode,
 			width: input.width,
+		} satisfies RunnerWorkerMessage);
+	});
+
+let nextGrokRenewal = 1;
+const grokRenewals = new Map<
+	number,
+	{ resolve: (login: XaiLocalLogin) => void; reject: (error: Error) => void }
+>();
+const renewGrok = (refreshToken: string) =>
+	new Promise<XaiLocalLogin>((resolve, reject) => {
+		const id = nextGrokRenewal++;
+		grokRenewals.set(id, { resolve, reject });
+		parentPort?.postMessage({
+			type: "renew-grok",
+			id,
+			refreshToken,
 		} satisfies RunnerWorkerMessage);
 	});
 
@@ -689,6 +725,7 @@ const runner = startDeviceRunner({
 	logins: {
 		apiKey: async (provider) => keys[provider] ?? null,
 		grokPlan: () => parseXaiLogin(keys.xai ?? "") !== null,
+		renewXai: renewGrok,
 		saveLogin: async (provider, login) => {
 			keys = { ...keys, [provider]: login };
 			parentPort?.postMessage({
@@ -1003,6 +1040,22 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 		else
 			waiting?.reject(
 				new Error(message.error ?? "The app could not draw the page."),
+			);
+	}
+	if (message?.type === "renew-grok-answer") {
+		const waiting = grokRenewals.get(message.id);
+		grokRenewals.delete(message.id);
+		const login = message.login ? parseXaiLogin(message.login) : null;
+		if (login && message.login) {
+			keys = { ...keys, xai: message.login };
+			waiting?.resolve(login);
+		} else
+			waiting?.reject(
+				message.expired
+					? new XaiLoginExpired()
+					: new Error(
+							message.error ?? "The Grok sign-in could not be renewed.",
+						),
 			);
 	}
 	if (message?.type === "customize-answer") {
