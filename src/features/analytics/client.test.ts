@@ -74,6 +74,7 @@ describe("PostHog client", () => {
 			surface: "workspace",
 			// Every event says where it came from: the web, or the desktop app.
 			client: "web",
+			web_os: "other",
 			distinct_id: "anonymous",
 			token: "phc_test",
 			$process_person_profile: undefined,

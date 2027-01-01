@@ -14,6 +14,8 @@ The official `posthog-js` SDK loads asynchronously after hydration. Analytics ne
 | `first_step` | step | Before a first message: typed something, or opened the model picker; once per step and page load, never the text or the model |
 | `inspector_opened` | panel | Files, diff, terminal, or desktop opened |
 
+Every browser event also says `client` (`web` or `desktop`) and, on the web, `web_os`: `android`, `ios`, `mac`, `windows`, `linux` or `other`, never a version or a model.
+
 Internal user IDs identify signed-in users; logout resets identity. Anonymous IDs persist in local storage. Do Not Track is respected. Development events are labeled `environment=development`; filter them out for production analysis.
 
 Autocapture, pageviews/pageleaves, exceptions, surveys, and feature flags are disabled. A runtime schema allowlist removes prompts, source, paths, repository names, URLs, referrers, keys, raw errors, and arbitrary SDK metadata. The public ingestion token, distinct ID, person-processing flag, environment, session/window identifiers, and GeoIP-disable flag are retained alongside allowed event properties. Replay snapshots use a separate allowlisted payload after the SDK's recorder applies the privacy controls below. The project's **Discard client IP data** setting is enabled; the SDK's deprecated `ip` option is not used. PostHog still receives network requests; disabling stored IP data is not transport-level anonymity. Initial verification events sent before enabling discard retained an IP; this setting is not retroactive.

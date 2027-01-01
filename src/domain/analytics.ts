@@ -197,15 +197,32 @@ export const analyticsEvents = {
 };
 export type AnalyticsEvent = keyof typeof analyticsEvents;
 
+/** The system a browser runs on, one word: no version, no model, no browser. */
+function webOs(browser: {
+	readonly userAgent: string;
+	readonly maxTouchPoints: number;
+}) {
+	const ua = browser.userAgent;
+	if (/Android/.test(ua)) return "android" as const;
+	if (/iPhone|iPad|iPod/.test(ua)) return "ios" as const;
+	if (/Windows/.test(ua)) return "windows" as const;
+	// An iPad's Safari says it is a Mac; no Mac has a touch screen.
+	if (/Macintosh/.test(ua))
+		return browser.maxTouchPoints > 1 ? ("ios" as const) : ("mac" as const);
+	if (/Linux|X11|CrOS/.test(ua)) return "linux" as const;
+	return "other" as const;
+}
+
 /**
  * Where a browser event came from, added to every event the page sends:
- * the web, or the desktop app with its version and OS (never anything about
- * the computer beyond that).
+ * the web with the kind of system its browser runs on, or the desktop app with
+ * its version and OS (never anything about the device beyond that).
  */
 export function analyticsClientContext(
 	desktop: { readonly appVersion: string; readonly platform: string } | null,
+	browser: { readonly userAgent: string; readonly maxTouchPoints: number },
 ) {
-	if (!desktop) return { client: "web" as const };
+	if (!desktop) return { client: "web" as const, web_os: webOs(browser) };
 	const version = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]{1,20})?$/.test(
 		desktop.appVersion,
 	)
