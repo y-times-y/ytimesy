@@ -105,6 +105,8 @@ jobs:
       # A push to main leaves runners for the checks a deploy or a pull request
       # waits for (2026-12-29: they sat in the queue for over 20 minutes).
       parallel: ${{ github.event_name == 'push' && 4 || 8 }}
+      # Measured 2027-01-01 on all of them: 11 minutes a runner instead of 19.
+      at_once: 2
 
   # About 66 minutes of journeys on a Mac (tests/slow-files.json), five shards of
   # about 17 plus five of setup; a hosted Mac can take 27 for the same journeys. The job named e2e (the one people and scripts
