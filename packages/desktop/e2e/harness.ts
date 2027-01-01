@@ -900,7 +900,8 @@ const run = async () => {
   // As the real CLI (2.1.357): its own command, no model turn and no words of its own.
   const compact = async (message) => {
     out({ type: 'system', subtype: 'status', status: 'compacting', session_id: session });
-    await new Promise((done) => setTimeout(done, 1500));
+    // Seconds, as a real one: at 1.5 s the ring said so for under a second, and a slow runner missed it.
+    await new Promise((done) => setTimeout(done, 5000));
     out({ type: 'system', subtype: 'status', status: null, compact_result: 'success', session_id: session });
     out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
     contextTokens = 41000;
