@@ -9,6 +9,8 @@ import {
 	storedCapabilities,
 } from "#/domain/local-capabilities";
 import {
+	CHATS_CLOSED_REFUSAL,
+	chatsClosedToCaller,
 	FORK_ORIGIN_REQUEST_ID,
 	isExistingChatOnDevice,
 	REMOTE_STARTS_REFUSAL,
@@ -231,8 +233,16 @@ export async function assertLocalPlaceAllowed(
 	// start (remote-starts.ts); work with no request is not checked here.
 	const caller = await callerDeviceId(userId);
 	if (caller !== undefined && caller !== place.deviceId) {
-		if (!(await deviceRemoteStarts(userId, place.deviceId)))
-			throw new Error(REMOTE_STARTS_REFUSAL);
+		const access = await deviceRemoteAccess(userId, place.deviceId);
+		if (
+			chatsClosedToCaller({
+				deviceId: place.deviceId,
+				remoteReads: access?.reads,
+				callerDeviceId: caller,
+			})
+		)
+			throw new Error(CHATS_CLOSED_REFUSAL);
+		if (!access?.starts) throw new Error(REMOTE_STARTS_REFUSAL);
 	}
 	if (!deviceSeenRecently(device.last_seen_at, now, device.hub_connected))
 		throw new Error(
@@ -243,15 +253,38 @@ export async function assertLocalPlaceAllowed(
 }
 
 /**
- * Whether the person's other devices may start chats on this computer; null
- * when the computer is not theirs or was removed.
+ * What the person's other devices may do on this computer: start chats
+ * (`starts`), use the chats there (`reads`); null when the computer is not
+ * theirs or was removed.
  */
-export async function deviceRemoteStarts(userId: string, deviceId: string) {
-	const result = await database().query<{ remote_starts: boolean }>(
-		"select remote_starts from local_device where id=$1 and user_id=$2 and revoked_at is null",
+export async function deviceRemoteAccess(
+	userId: string,
+	deviceId: string,
+): Promise<{ starts: boolean; reads: boolean } | null> {
+	const result = await database().query<{ starts: boolean; reads: boolean }>(
+		"select remote_starts as starts,remote_reads as reads from local_device where id=$1 and user_id=$2 and revoked_at is null",
 		[deviceId, userId],
 	);
-	return result.rows[0] ? result.rows[0].remote_starts : null;
+	return result.rows[0] ?? null;
+}
+
+/** Whether the person's other devices may start chats on this computer; null when not theirs or removed. */
+export async function deviceRemoteStarts(
+	userId: string,
+	deviceId: string,
+): Promise<boolean | null> {
+	return (await deviceRemoteAccess(userId, deviceId))?.starts ?? null;
+}
+
+/** The computer a chat lives on when it closed its chats to other devices; null for any other chat. */
+export async function chatComputerClosed(userId: string, sessionId: string) {
+	const result = await database().query<{ id: string }>(
+		`select d.id from agent_session s
+		 join local_device d on d.id=s.device_id and d.user_id=s.user_id and d.revoked_at is null
+		 where s.id=$1 and s.user_id=$2 and s.execution_place='device' and not d.remote_reads`,
+		[sessionId, userId],
+	);
+	return result.rows[0]?.id ?? null;
 }
 
 /** Turns "Let my other devices start chats here" on or off; false when it is not their live computer. */

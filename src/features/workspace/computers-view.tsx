@@ -41,7 +41,7 @@ export type ComputerEntry = {
 const REFUSALS: Record<string, string> = {
 	"computer-off": "offline",
 	"computer-gone": "No longer paired",
-	"reads-off": "Reading is off on this computer",
+	"reads-off": "Closed to your other devices",
 	denied: "This computer did not allow this browser.",
 	"rate-limited": "Too many requests. Try again in a moment.",
 	unavailable: "Not available yet",
@@ -52,7 +52,7 @@ export function computerLine(
 	entry: Pick<ComputerEntry, "online" | "remoteReads" | "list">,
 ): string {
 	if (!entry.online) return "offline";
-	if (!entry.remoteReads) return "Reading is off on this computer";
+	if (!entry.remoteReads) return "Closed to your other devices";
 	const { list } = entry;
 	if (list.status === "error") return REFUSALS[list.code] ?? "Could not read";
 	if (list.status === "idle" || list.status === "loading") return "Reading";

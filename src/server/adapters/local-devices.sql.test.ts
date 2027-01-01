@@ -698,7 +698,10 @@ it("remote starts are off for a new computer, and for one paired before the sett
 	expect((await devices.listLocalDevices("alice"))[0]?.remote_starts).toBe(
 		false,
 	);
-	expect(await devices.deviceRemoteStarts("alice", laptop)).toBe(false);
+	expect(await devices.deviceRemoteAccess("alice", laptop)).toEqual({
+		starts: false,
+		reads: true,
+	});
 	// A database from before the migration: its paired computer takes the default.
 	const old = new PGlite();
 	await old.exec(`create table public.local_device(id uuid primary key,user_id text);
@@ -722,13 +725,16 @@ it("turns remote starts on and off only for the owner's live computer", async ()
 	});
 	expect(await devices.setDeviceRemoteStarts("bob", laptop, true)).toBe(false);
 	expect(await devices.setDeviceRemoteStarts("alice", laptop, true)).toBe(true);
-	expect(await devices.deviceRemoteStarts("alice", laptop)).toBe(true);
-	expect(await devices.deviceRemoteStarts("bob", laptop)).toBeNull();
+	expect(await devices.deviceRemoteAccess("alice", laptop)).toEqual({
+		starts: true,
+		reads: true,
+	});
+	expect(await devices.deviceRemoteAccess("bob", laptop)).toBeNull();
 	await devices.revokeLocalDevice("alice", laptop);
 	expect(await devices.setDeviceRemoteStarts("alice", laptop, false)).toBe(
 		false,
 	);
-	expect(await devices.deviceRemoteStarts("alice", laptop)).toBeNull();
+	expect(await devices.deviceRemoteAccess("alice", laptop)).toBeNull();
 	// A removed computer is told apart from one that never existed.
 	expect(await devices.localDeviceRevoked("alice", laptop)).toBe(true);
 	expect(await devices.localDeviceRevoked("bob", laptop)).toBe(false);
@@ -836,4 +842,16 @@ describe("whether a chat is an existing chat on a computer (the fork-origin mark
 		);
 		expect(await existing(laptop)).toBe(false);
 	});
+});
+
+it("names the computer of a chat only while it is closed to other devices, and only to its owner", async () => {
+	const laptop = await cloudWorld();
+	await devices.setDeviceRemoteReads("alice", laptop, false);
+	// In the cloud: the setting of a computer has no say.
+	expect(await devices.chatComputerClosed("alice", chat)).toBeNull();
+	await moveOf(laptop);
+	expect(await devices.chatComputerClosed("alice", chat)).toBe(laptop);
+	expect(await devices.chatComputerClosed("bob", chat)).toBeNull();
+	await devices.setDeviceRemoteReads("alice", laptop, true);
+	expect(await devices.chatComputerClosed("alice", chat)).toBeNull();
 });
