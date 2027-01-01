@@ -7,7 +7,9 @@
  *   node --import tsx scripts/release-preflight.ts cli --tag cli-v0.1.3
  *
  * All three: the commit is on main and the CI workflow's `check` finished
- * green on it (a run still in progress is waited for). Desktop and CLI also:
+ * green on it (a run still in progress is waited for). A web deploy may also
+ * start on a pull request's green result when it tested exactly these files.
+ * Desktop and CLI also:
  * the tag names a real version, newer than the last published one; the CLI's
  * package.json says the same version; the desktop changelog has its section.
  * Reads only (git, the GitHub API, the npm registry); writes nothing.
@@ -139,6 +141,44 @@ export function journeysProblem(runs: readonly CheckRun[]): string | null {
 		: null;
 }
 
+/** The newest artifact ci.yml left for a tree of files, if any. */
+type TestedTree = { readonly fork: boolean; readonly expired: boolean };
+
+/**
+ * Whether a pull request's run settles a deploy of the same files. "missing"
+ * leaves the decision to main's own run; only the journeys' failure stops it.
+ */
+export function testedTreeVerdict(input: {
+	readonly artifact: TestedTree | null;
+	/** The check runs of the pull request's commit. */
+	readonly checks: readonly CheckRun[];
+	/** Its runs of the E2E workflow, newest first; none when no path matched. */
+	readonly journeys: readonly {
+		readonly status: string;
+		readonly conclusion: string | null;
+	}[];
+}): CiVerdict {
+	const missing = (detail: string): CiVerdict => ({ state: "missing", detail });
+	if (!input.artifact || input.artifact.expired || input.artifact.fork)
+		return missing("No pull request here tested exactly these files.");
+	if (ciVerdict(input.checks, CI_CHECK).state !== "passed")
+		return missing("The pull request that tested these files is not green.");
+	const journeys = input.journeys[0];
+	if (!journeys) return { state: "passed" };
+	if (journeys.status !== "completed")
+		return {
+			state: "running",
+			detail: `The pull request's journeys are ${journeys.status}.`,
+		};
+	if (journeys.conclusion === "success") return { state: "passed" };
+	return journeys.conclusion === "failure"
+		? {
+				state: "failed",
+				detail: "The pull request's journeys failed (E2E workflow).",
+			}
+		: missing("The pull request's journeys did not finish.");
+}
+
 function run(command: string, args: readonly string[]): string {
 	return execFileSync(command, args, {
 		encoding: "utf8",
@@ -156,9 +196,62 @@ function tryRun(command: string, args: readonly string[]): string | null {
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
+const api = <T>(path: string, jq: string): T =>
+	JSON.parse(run("gh", ["api", path, "--jq", jq])) as T;
+
+/** What a pull request's run says about this commit's files; main decides when GitHub does not say. */
+function pullRequestVerdict(repository: string, sha: string): CiVerdict {
+	try {
+		return readPullRequestVerdict(repository, sha);
+	} catch (error) {
+		return {
+			state: "missing",
+			detail: `Could not read the pull request's result: ${error instanceof Error ? error.message.split("\n")[0] : error}`,
+		};
+	}
+}
+
+function readPullRequestVerdict(repository: string, sha: string): CiVerdict {
+	const tree = run("git", ["rev-parse", `${sha}^{tree}`]);
+	const [found] = api<
+		{
+			expired: boolean;
+			created_at: string;
+			workflow_run: {
+				head_sha: string;
+				head_repository_id: number;
+				repository_id: number;
+			};
+		}[]
+	>(
+		`repos/${repository}/actions/artifacts?name=tested-tree-${tree}&per_page=100`,
+		".artifacts",
+	).sort((a, b) => b.created_at.localeCompare(a.created_at));
+	if (!found)
+		return testedTreeVerdict({ artifact: null, checks: [], journeys: [] });
+	const head = found.workflow_run.head_sha;
+	return testedTreeVerdict({
+		artifact: {
+			expired: found.expired,
+			fork:
+				found.workflow_run.head_repository_id !==
+				found.workflow_run.repository_id,
+		},
+		checks: api(
+			`repos/${repository}/commits/${head}/check-runs?per_page=100`,
+			".check_runs",
+		),
+		journeys: api(
+			`repos/${repository}/actions/workflows/e2e.yml/runs?head_sha=${head}&per_page=20`,
+			".workflow_runs | sort_by(.created_at) | reverse",
+		),
+	});
+}
+
 async function ciProblem(
 	sha: string,
 	waitMinutes: number,
+	pullRequestCounts: boolean,
 ): Promise<string | null> {
 	const repository = process.env.GITHUB_REPOSITORY;
 	if (!repository) return "GITHUB_REPOSITORY is not set.";
@@ -175,6 +268,15 @@ async function ciProblem(
 		const verdict = ciVerdict(runs, CI_CHECK);
 		if (verdict.state === "passed") return journeysProblem(runs);
 		if (verdict.state === "failed") return verdict.detail;
+		if (pullRequestCounts) {
+			const tested = pullRequestVerdict(repository, sha);
+			if (tested.state === "passed") {
+				console.log("A pull request passed with exactly these files.");
+				return journeysProblem(runs);
+			}
+			if (tested.state === "failed") return tested.detail;
+			console.log(tested.detail);
+		}
 		if (Date.now() >= deadline)
 			return `${verdict.detail} Waited ${waitMinutes} minutes.`;
 		console.log(`${verdict.detail} Waiting.`);
@@ -276,6 +378,7 @@ async function main() {
 		const problem = await ciProblem(
 			sha,
 			Number(option("--wait-minutes") ?? 30),
+			product === "web",
 		);
 		if (problem) problems.push(problem);
 	}
