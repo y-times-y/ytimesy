@@ -1982,13 +1982,11 @@ export class Desktop {
 		const chip = `document.querySelector('[data-kind=local-folder] [aria-label="Project folder"]')`;
 		await must(this.c, chip, "the composer's folder picker", 15_000);
 		if (!(await this.chipText(chip)).includes(name)) {
-			await this.clickChip(chip);
-			const add = `[...document.querySelectorAll('.project-picker-new')].find(e => e.textContent.includes('New project'))`;
-			await must(this.c, add, `"New project…"`, 10_000);
-			await this.c.eval(`${add}.click()`, false);
-			const open = `document.querySelector('.open-folder')`;
-			await must(this.c, open, `"Open a folder on this computer"`, 20_000);
-			await this.c.eval(`${open}.click()`, false);
+			// Allowed as in Settings > This computer, then picked: no project is made
+			// for it until the first message (New project makes one at once: the
+			// project-menu journey).
+			await this.c.eval(`window.ytimesyDesktop.local.addFolder()`);
+			await this.inFolder(name);
 			await must(
 				this.c,
 				`${chip}?.textContent.includes(${JSON.stringify(name)})`,

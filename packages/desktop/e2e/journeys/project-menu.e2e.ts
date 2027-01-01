@@ -77,3 +77,49 @@ test("the project's name and New project open one menu", () =>
 		},
 		{ repos: ["shop-app"] },
 	));
+
+test("a folder opened from the menu's New project is the new thread's project, and its first message is answered", () =>
+	journey(
+		context,
+		"project-menu-first-message",
+		async (app) => {
+			const click = (expression: string) =>
+				app.c.eval(`${expression}.click()`, false);
+			const name = `document.querySelector('[data-kind=local-folder] [aria-label="Project folder"]')`;
+			await app.c.eval(
+				`document.querySelector('.sidebar-section-add')?.click()`,
+				false,
+			);
+			await waitUntil(
+				() => app.c.eval<boolean>(`Boolean(${name})`, false),
+				"the project menu's button",
+			);
+			await click(name);
+			const add = `[...document.querySelectorAll('.project-picker-new')].find((e) => e.textContent.includes('New project'))`;
+			await waitUntil(
+				() => app.c.eval<boolean>(`Boolean(${add})`, false),
+				"New project",
+			);
+			await click(add);
+			const open = `document.querySelector('.project-picker .open-folder')`;
+			await waitUntil(
+				() => app.c.eval<boolean>(`Boolean(${open})`, false),
+				"Open a folder on this computer",
+			);
+			await click(open);
+			await waitUntil(
+				() =>
+					app.c.eval<boolean>(
+						`!document.querySelector('.project-picker') && Boolean(${name}?.textContent.includes('shop-app'))`,
+						false,
+					),
+				"the menu closed on the new project",
+			);
+			expect((await app.projects()).map((project) => project.name)).toContain(
+				"shop-app",
+			);
+			const chat = await app.startChat("Write the release notes");
+			await app.waitForReply(chat.chatId, "Write the release notes");
+		},
+		{ repos: ["shop-app"] },
+	));
