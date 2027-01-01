@@ -179,3 +179,20 @@ it("a Super agent that woke by itself is no news; one the person asked is", asyn
 	);
 	expect(await ringsAfter("wake")).toBe(1);
 });
+
+it("a note about the machine is no work left: the thread's end still rings", async () => {
+	await registerPhone({ id: "s1", userId: "alice" }, { token: phoneA, ...all });
+	const note = (id: string) =>
+		db.query(
+			"insert into agent_peer_inbox(id,recipient_id,message) values($1,$2,'note')",
+			[id, chat],
+		);
+	await note(`fresh-machine:${chat}`);
+	await note(`setup-catch-up:${chat}`);
+	await tellPhones(chat);
+	expect(sent).toHaveLength(1);
+	// A message waiting for the agent does go on.
+	await note("message");
+	await tellPhones(chat);
+	expect(sent).toHaveLength(1);
+});

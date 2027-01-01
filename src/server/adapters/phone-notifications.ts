@@ -73,7 +73,9 @@ const ENDED_THREAD_SQL = `with phones as (
 	   where i.session_id=s.id and i.kind='userMessage'
 	   order by i.position desc limit 1),'person')<>all($2::text[]) end as asked,
 	 exists(select 1 from api_turn t where t.session_id=s.id and t.state in ('queued','running'))
-	  or exists(select 1 from agent_peer_inbox q where q.recipient_id=s.id and not q.accepted) as "goesOn",
+	  or exists(select 1 from agent_peer_inbox q where q.recipient_id=s.id and not q.accepted
+	   -- Notes about the machine wait for a next turn and never start one.
+	   and q.id not like 'fresh-machine:%' and q.id not like 'setup-catch-up:%') as "goesOn",
 	 (select jsonb_agg(jsonb_build_object('token',token,'needsYou',needs_you,'finished',finished)) from phones) as phones
 	from agent_session s where s.id=$1 and exists(select 1 from phones)`;
 

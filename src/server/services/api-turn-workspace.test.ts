@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { INSTALL_STATE_PATH } from "#/domain/fresh-machine-setup";
 import { guestMetadataBlockCommand } from "#/domain/guest-network-guard";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import { deferredApiTurnWorkspace } from "./api-turn-workspace";
@@ -579,4 +580,46 @@ it("tells the caller the VM once it runs, before its checkout", async () => {
 		{ onRunning: (vm) => order.push(`running ${vm}`) },
 	)();
 	expect(order).toEqual(["running vm-root", "checkout"]);
+});
+
+it("says on a machine that booted fresh that its packages are not there yet, before any command can run", async () => {
+	const marks = () =>
+		vi
+			.mocked(machines.exec)
+			.mock.calls.filter(([, command]) => command.includes(INSTALL_STATE_PATH));
+	await deferredApiTurnWorkspace(
+		machines,
+		root,
+		new AbortController().signal,
+	)();
+	expect(marks()).toEqual([]);
+	mocks.root.mockImplementationOnce(async () => ({
+		session: root,
+		providerRef: "vm-fresh",
+		bootedFresh: true,
+	}));
+	await deferredApiTurnWorkspace(
+		machines,
+		root,
+		new AbortController().signal,
+	)();
+	expect(marks()).toHaveLength(1);
+	// A subagent's machine gets no install of its own.
+	mocks.child.mockImplementationOnce(async (_machines, input) => ({
+		session: input.task,
+		providerRef: "vm-child",
+		bootedFresh: true,
+	}));
+	await deferredApiTurnWorkspace(
+		machines,
+		{
+			...root,
+			id: "child",
+			parentSessionId: "root",
+			agentRole: "writer",
+		} as AgentSessionRecord,
+		new AbortController().signal,
+	)().catch(() => undefined);
+	expect(mocks.child).toHaveBeenCalledTimes(1);
+	expect(marks()).toHaveLength(1);
 });

@@ -3,6 +3,10 @@ import {
 	BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS,
 	MEMORY_KILL_LINE,
 } from "#/domain/background-command";
+import {
+	INSTALL_LINES,
+	INSTALL_STATE_PATH,
+} from "#/domain/fresh-machine-setup";
 import { HEAVY_SLOTS_DIRECTORY, isHeavyJob } from "#/domain/heavy-jobs";
 import { posixShellCommand } from "#/domain/posix-command";
 import { SOURCE_AGENT_SECRETS } from "#/domain/project-secret";
@@ -48,7 +52,7 @@ def turn():
         if time.monotonic()-since>=limit: return None, limit
         time.sleep(.2)
     return None, 0
-held,waited=turn() if sys.argv[6:]==['heavy'] else (None,0)
+held,waited=turn() if 'heavy' in sys.argv[6:] else (None,0)
 if waited>=1: print('[Waited '+str(round(waited))+' s for other heavy commands on this shared machine.]',file=sys.stderr,flush=True)
 record=root/(sys.argv[2]+'.json')
 def expendable():
@@ -61,6 +65,22 @@ def memory_kills():
     # How many processes the kernel ended for memory since the machine started.
     try: return int(next(line.split()[1] for line in open('/proc/vmstat') if line.startswith('oom_kill ')))
     except (OSError,StopIteration,ValueError): return None
+def install_state():
+    # The fresh machine's own install (fresh-machine-setup.ts); only the agent's commands speak of it.
+    path=pathlib.Path('${INSTALL_STATE_PATH}')
+    try: word,_,value=path.read_text().strip().partition(' '); age=time.time()-path.stat().st_mtime
+    except OSError: return None
+    if word=='starting' and age>600: return None
+    if word=='exit': return None if value=='0' else 'failed (exit '+value+')'
+    if word=='running' and value:
+        try: os.kill(int(value),0)
+        except ProcessLookupError: return 'did not finish'
+        except (OSError,ValueError): pass
+    return 'running'
+def first_time(what):
+    try: os.close(os.open('${INSTALL_STATE_PATH}.told-'+what,os.O_CREAT|os.O_EXCL|os.O_WRONLY)); return True
+    except OSError: return False
+installing=install_state() if 'agent' in sys.argv[6:] else None
 kills=memory_kills()
 environment=os.environ.copy()
 environment.pop('FORCE_COLOR',None)
@@ -89,6 +109,13 @@ finally:
     record.unlink(missing_ok=True)
 code=result if result>=0 else 128-result
 if kills is not None and (memory_kills() or 0)>kills: print('${MEMORY_KILL_LINE}',file=sys.stderr,flush=True)
+if installing:
+    now=install_state()
+    if now=='running':
+        if first_time('running') or code: print(${JSON.stringify(INSTALL_LINES.running)},file=sys.stderr,flush=True)
+    elif now:
+        if first_time('failed'): print(${JSON.stringify(INSTALL_LINES.failed)}.replace('%s',now),file=sys.stderr,flush=True)
+    elif first_time('finished') or code: print(${JSON.stringify(INSTALL_LINES.finished)},file=sys.stderr,flush=True)
 sys.exit(code)`;
 
 /**
@@ -158,6 +185,8 @@ export function scopedShellCommand(input: {
 	command: string;
 	seconds: number;
 	commandId?: string;
+	/** The agent's own command: it is told when the machine still installs the project's packages. */
+	agent?: boolean;
 }) {
 	if (input.commandId) commandScopeRoot(input.commandId);
 	return posixShellCommand([
@@ -178,6 +207,7 @@ export function scopedShellCommand(input: {
 		),
 		String(input.seconds),
 		...(isHeavyJob(input.command) ? ["heavy"] : []),
+		...(input.agent ? ["agent"] : []),
 	]);
 }
 

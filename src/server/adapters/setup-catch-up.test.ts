@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { freshMachineNotice } from "#/domain/fresh-machine-setup";
 import { injectServerPeerMessages } from "./server-peer-inbox";
 import {
 	finishSetupCatchUp,
@@ -44,7 +43,7 @@ const pending = async (sessionId: string) =>
 		)
 	).rows.length;
 
-it("a fresh machine's agent gets one notice; its catch-up stays out of the inbox until setup is saved", async () => {
+it("a fresh machine leaves nothing waiting in its chat's inbox until setup is saved", async () => {
 	const task = await chat();
 	await markFreshChatMachine(task);
 	await markFreshChatMachine(task);
@@ -56,7 +55,7 @@ it("a fresh machine's agent gets one notice; its catch-up stays out of the inbox
 		undefined,
 		ready,
 	);
-	expect(delivered).toEqual([{ role: "user", content: freshMachineNotice() }]);
+	expect(delivered).toEqual([]);
 	expect(ready).not.toHaveBeenCalled();
 	// Only the catch-up's dormant row is left, invisible to the heartbeat.
 	expect(await pending(task)).toBe(0);

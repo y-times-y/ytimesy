@@ -71,20 +71,31 @@ describe("background installs", () => {
 		const { home, repo, run } = guest();
 		const command = backgroundInstallCommand({
 			installs: [
-				{ directory: repo, install: "echo one > installed.txt; exit 3" },
+				{
+					directory: repo,
+					install: 'echo one > installed.txt; cat "$HOME/state" > seen; exit 3',
+				},
 				{ directory: repo, install: "echo two >> installed.txt" },
 			],
 			files: FRESH_INSTALL_FILES,
+			statePath: join(home, "state"),
 			prelude: "true",
 			terminal: "ytimesy-install-test",
 		});
 		expect(run(command).trim()).toBe("started");
 		const status = run(installStatusWaitCommand(FRESH_INSTALL_FILES, 20));
 		expect(parseInstallStatus(status)).toEqual({ state: "done", exitCode: 3 });
+		// What the command wrapper reads (api-command-scope.ts).
+		expect(
+			run(
+				`for _ in $(seq 20); do grep -q exit "$HOME/state" && break; sleep 0.2; done; cat "$HOME/state"`,
+			),
+		).toBe("exit 3\n");
 		// A failure does not stop the next repository.
 		expect(readFileSync(join(repo, "installed.txt"), "utf8")).toBe(
 			"one\ntwo\n",
 		);
+		expect(readFileSync(join(repo, "seen"), "utf8")).toMatch(/^running \d+\n$/);
 		expect(readFileSync(join(home, FRESH_INSTALL_FILES.log), "utf8")).toContain(
 			"echo one",
 		);
