@@ -81,6 +81,11 @@ test("a computer's chats open in the person's browser with no question, which re
 				const release = app.model.hold(long);
 				await web.send(long);
 				await app.waitForState(chatId, "running");
+				// (a Stop that comes before the model was asked leaves nothing to count)
+				await until(
+					"the model is asked",
+					async () => app.model.requestsFor(long).length > 0,
+				);
 				await web.page.locator(STOP).click({ timeout: 20_000 });
 				await app.waitForState(chatId, "idle", 20_000);
 				release();
