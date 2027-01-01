@@ -1947,8 +1947,8 @@ export class Desktop {
 	}
 
 	/**
-	 * A new chat in a folder added from the composer's folder picker ("Add
-	 * project folder…", answered with the first repository), then a first message.
+	 * A new chat in a folder added from the composer's menu ("New
+	 * project…", then "Open a folder on this computer", answered with the first repository), then a first message.
 	 */
 	async startChatInAddedFolder(
 		text: string,
@@ -1983,9 +1983,12 @@ export class Desktop {
 		await must(this.c, chip, "the composer's folder picker", 15_000);
 		if (!(await this.chipText(chip)).includes(name)) {
 			await this.clickChip(chip);
-			const add = `[...document.querySelectorAll('[role=option]')].find(e => e.textContent.includes('Add project folder'))`;
-			await must(this.c, add, `"Add project folder…"`, 10_000);
+			const add = `[...document.querySelectorAll('.project-picker-new')].find(e => e.textContent.includes('New project'))`;
+			await must(this.c, add, `"New project…"`, 10_000);
 			await this.c.eval(`${add}.click()`, false);
+			const open = `document.querySelector('.open-folder')`;
+			await must(this.c, open, `"Open a folder on this computer"`, 20_000);
+			await this.c.eval(`${open}.click()`, false);
 			await must(
 				this.c,
 				`${chip}?.textContent.includes(${JSON.stringify(name)})`,

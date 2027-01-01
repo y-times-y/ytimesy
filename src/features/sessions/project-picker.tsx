@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Folder } from "lucide-react";
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
 	Popover,
 	PopoverContent,
@@ -14,11 +14,8 @@ export function ProjectPicker({
 	projects,
 	selectedProject,
 	onSelectProject,
-	open,
-	onOpenChange,
-	adding: addingRequested,
-	onAddingChange,
 	headline = false,
+	...menu
 }: {
 	projects: Project[];
 	selectedProject?: Project;
@@ -30,6 +27,99 @@ export function ProjectPicker({
 	onAddingChange?: (adding: boolean) => void;
 	/** The picker is the project's name in the new chat's headline (new-chat-headline.tsx). */
 	headline?: boolean;
+}) {
+	// With no project at all there is no list: the picker opens straight on adding one.
+	const firstProject = !selectedProject && projects.length === 0;
+	const title =
+		selectedProject?.name ||
+		selectedProject?.fullName ||
+		(firstProject ? FIRST_PROJECT_LABEL : CHOOSE_PROJECT_LABEL);
+	return (
+		<ProjectMenu
+			{...menu}
+			headline={headline}
+			projects={projects}
+			rows={(query) =>
+				projectChoices({
+					projects,
+					query,
+					selectedProjectId: selectedProject?.id,
+				}).map(({ project, name, owner, selected }) => ({
+					id: project.id,
+					name,
+					owner,
+					local: Boolean(project.localFolderId),
+					selected,
+				}))
+			}
+			onChoose={onSelectProject}
+			onAdded={(project) => onSelectProject(project.id)}
+			startsAdding={firstProject}
+			title={title}
+			label={headline && selectedProject ? projectFolderName(title) : title}
+			named={Boolean(selectedProject)}
+			empty={firstProject || (headline && !selectedProject)}
+			aria-label="Project"
+		/>
+	);
+}
+
+/** One row of the project menu. */
+export type ProjectMenuRow = {
+	readonly id: string;
+	readonly name: string;
+	readonly owner?: string;
+	/** A folder on this computer, among repositories. */
+	readonly local?: boolean;
+	readonly title?: string;
+	readonly selected: boolean;
+};
+
+/**
+ * The one project menu: search, the projects, and New project (every way to
+ * add one) always in view under them. A cloud chat's picker and a computer's
+ * folder picker (local-folder-chip.tsx) are both this.
+ */
+export function ProjectMenu({
+	rows: rowsFor,
+	onChoose,
+	projects,
+	onAdded,
+	open,
+	onOpenChange,
+	adding: addingRequested,
+	onAddingChange,
+	startsAdding = false,
+	headline = false,
+	label,
+	title,
+	named,
+	empty = false,
+	"aria-label": ariaLabel,
+	action,
+}: {
+	/** The rows matching what is typed. */
+	rows: (query: string) => readonly ProjectMenuRow[];
+	onChoose: (id: string) => void;
+	projects: readonly Project[];
+	/** A project was added from New project. */
+	onAdded: (project: Project) => void;
+	open?: boolean;
+	onOpenChange?: (open: boolean) => void;
+	adding?: boolean;
+	onAddingChange?: (adding: boolean) => void;
+	/** Nothing to list: the menu is New project alone. */
+	startsAdding?: boolean;
+	headline?: boolean;
+	label: string;
+	title?: string;
+	/** The label is a chosen project's name. */
+	named: boolean;
+	/** Drawn as the page's one call to action. */
+	empty?: boolean;
+	"aria-label": string;
+	/** One more way in, above New project. */
+	action?: { readonly label: string; readonly onChoose: () => void };
 }) {
 	const listId = useId();
 	const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
@@ -48,39 +138,23 @@ export function ProjectPicker({
 	const [activeIndex, setActiveIndex] = useState(0);
 	const input = useRef<HTMLInputElement>(null);
 	const { trigger, side, shift, edges } = useMenuPlace(pickerOpen, 380);
-	const choices = useMemo(
-		() =>
-			projectChoices({
-				projects,
-				query,
-				selectedProjectId: selectedProject?.id,
-			}),
-		[projects, query, selectedProject?.id],
-	);
+	const choices = rowsFor(query);
 	const active = Math.min(activeIndex, Math.max(choices.length - 1, 0));
-	const firstProject = !selectedProject && projects.length === 0;
-	const triggerLabel =
-		selectedProject?.name ||
-		selectedProject?.fullName ||
-		(firstProject ? FIRST_PROJECT_LABEL : CHOOSE_PROJECT_LABEL);
-
-	const shownLabel =
-		headline && selectedProject
-			? projectFolderName(triggerLabel)
-			: triggerLabel;
 
 	function reset() {
 		setQuery("");
 		setActiveIndex(0);
 		setAddingProject(false);
 	}
-	function choose(id: string) {
-		onSelectProject(id);
+	function close() {
 		setPickerOpen(false);
 		reset();
 	}
-	// With no project at all there is no list: the picker opens straight on adding one.
-	const showAdding = addingProject || firstProject;
+	function choose(id: string) {
+		onChoose(id);
+		close();
+	}
+	const showAdding = addingProject || startsAdding;
 
 	return (
 		<Popover
@@ -93,15 +167,13 @@ export function ProjectPicker({
 			<PopoverTrigger
 				ref={trigger}
 				className="context-select project-select"
-				aria-label="Project"
+				aria-label={ariaLabel}
 				// No project yet: the workspace's one call to action, drawn as a pill.
-				data-empty={firstProject || (headline && !selectedProject) || undefined}
-				title={triggerLabel}
+				data-empty={empty || undefined}
+				title={title ?? label}
 			>
-				{headline && selectedProject ? null : (
-					<Folder size={14} aria-hidden="true" />
-				)}
-				<span>{shownLabel}</span>
+				{headline && named ? null : <Folder size={14} aria-hidden="true" />}
+				<span>{label}</span>
 				<ChevronDown className="size-3" />
 			</PopoverTrigger>
 			<PopoverContent
@@ -121,8 +193,11 @@ export function ProjectPicker({
 				{showAdding ? (
 					<AddProjectPanel
 						projects={projects}
-						onBack={firstProject ? undefined : () => setAddingProject(false)}
-						onAdded={(project) => choose(project.id)}
+						onBack={startsAdding ? undefined : () => setAddingProject(false)}
+						onAdded={(project) => {
+							onAdded(project);
+							close();
+						}}
 					/>
 				) : null}
 				{showAdding ? null : (
@@ -147,7 +222,7 @@ export function ProjectPicker({
 									} else if (event.key === "Enter") {
 										event.preventDefault();
 										const row = choices[active];
-										if (row) choose(row.project.id);
+										if (row) choose(row.id);
 									}
 								}}
 								aria-label="Search projects"
@@ -167,14 +242,15 @@ export function ProjectPicker({
 						>
 							{choices.map((row, index) => (
 								<ProjectRow
-									key={row.project.id}
+									key={row.id}
 									id={`${listId}-${index}`}
 									name={row.name}
 									owner={row.owner}
-									local={Boolean(row.project.localFolderId)}
+									local={row.local}
+									title={row.title}
 									selected={row.selected}
 									active={index === active}
-									onChoose={() => choose(row.project.id)}
+									onChoose={() => choose(row.id)}
 									onHover={() => setActiveIndex(index)}
 								/>
 							))}
@@ -185,6 +261,18 @@ export function ProjectPicker({
 							) : null}
 						</div>
 						<hr className="project-picker-divider" />
+						{action ? (
+							<button
+								type="button"
+								className="project-picker-new"
+								onClick={() => {
+									close();
+									action.onChoose();
+								}}
+							>
+								{action.label}
+							</button>
+						) : null}
 						<button
 							type="button"
 							className="project-picker-new"
@@ -212,6 +300,7 @@ export function ProjectRow({
 	name,
 	owner,
 	local = false,
+	title,
 	selected,
 	active = false,
 	onChoose,
@@ -222,6 +311,7 @@ export function ProjectRow({
 	owner?: string;
 	/** A folder on this computer (not a repository). */
 	local?: boolean;
+	title?: string;
 	selected: boolean;
 	active?: boolean;
 	onChoose: () => void;
@@ -239,7 +329,7 @@ export function ProjectRow({
 			data-active={active ? "true" : undefined}
 			onClick={onChoose}
 			onMouseMove={onHover}
-			title={owner ? `${owner}/${name}` : name}
+			title={title ?? (owner ? `${owner}/${name}` : name)}
 		>
 			<span className="project-picker-name">
 				<strong>{name}</strong>

@@ -223,9 +223,9 @@ try {
 		);
 		await waitFor(
 			c,
-			`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('Continue a session'))`,
+			`[...document.querySelectorAll('[role=option], .project-picker-new')].some(e => e.textContent.includes('Continue a session'))`,
 		);
-		await clickText(c, "[role=option]", "Continue a session");
+		await clickText(c, ".project-picker-new", "Continue a session");
 		row.dialog = await waitFor(
 			c,
 			`document.querySelector('.agent-sessions-row')`,

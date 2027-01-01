@@ -604,8 +604,8 @@ html[data-app-scheme="light"] .chat-place-option:hover:not([data-disabled]):not(
 html[data-app-scheme="light"] .chat-place-option[data-active="true"] { background: var(--accent, rgba(0, 0, 0, 0.1)); color: var(--foreground, #141414); }
 html[data-app-scheme="light"] .local-warning-row .settings-row-icon { color: #814d00; }
 html[data-app-scheme="light"] .local-requirements .settings-row[data-ok="false"] .settings-row-icon { color: #814d00; }
-html[data-app-scheme="light"] .session-context .where-it-runs .menu-select-trigger, html[data-app-scheme="light"] .session-context .local-folder-chip .menu-select-trigger { color: rgba(0, 0, 0, 0.5); }
-html[data-app-scheme="light"] .session-context .where-it-runs .menu-select-trigger:hover, html[data-app-scheme="light"] .session-context .local-folder-chip .menu-select-trigger:hover { color: #141414; }
+html[data-app-scheme="light"] .session-context .where-it-runs .menu-select-trigger { color: rgba(0, 0, 0, 0.5); }
+html[data-app-scheme="light"] .session-context .where-it-runs .menu-select-trigger:hover { color: #141414; }
 html[data-app-scheme="light"] .local-error { color: var(--destructive, #d3353e); }
 /* src/features/local-import/agent-session-list.css */
 html[data-app-scheme="light"] .agent-sessions-skel { background: rgba(0, 0, 0, 0.039); }
@@ -968,7 +968,6 @@ html[data-app-scheme="light"] .base-branch-current:hover { color: rgba(0, 0, 0, 
 html[data-app-scheme="light"] .base-branch-from { color: rgba(0, 0, 0, 0.35); }
 :where(html[data-app-scheme="light"]) .session-launcher[data-layout="chat"] .session-composer { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); }
 html[data-app-scheme="light"] .session-launcher[data-layout="chat"] .session-composer:has(textarea:focus-visible) { box-shadow: inset 0 0 0 1px #7f7f7f, 0 1px 4px rgba(0, 0, 0, 0.07); }
-html[data-app-scheme="light"] .new-chat-headline > .local-folder-chip .menu-select-trigger { border: 1px solid rgba(0, 0, 0, 0.122); background: rgba(0, 0, 0, 0.039); color: #141414; }
 html[data-app-scheme="light"] .session-exploration > summary:hover .session-activity-title { color: rgba(0, 0, 0, 0.7); }
 html[data-app-scheme="light"] .session-tool-verb { color: #2b2b2b; }
 html[data-app-scheme="light"] .session-tool-target { color: #5c5c5c; }

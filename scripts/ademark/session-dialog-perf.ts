@@ -446,7 +446,7 @@ try {
 		await realClick(c, '.local-folder-chip [data-slot="menu-select-trigger"]');
 		await waitFor(
 			c,
-			`[...document.querySelectorAll('[role=option]')].some((e) => e.textContent.includes('Continue a session'))`,
+			`[...document.querySelectorAll('[role=option], .project-picker-new')].some((e) => e.textContent.includes('Continue a session'))`,
 			5000,
 		);
 		const seen = await c.eval<any>(
@@ -457,7 +457,7 @@ try {
 			throw new Error(`no Continue a session option: ${JSON.stringify(seen)}`);
 		// A person takes a moment between opening the menu and choosing.
 		await delay(400);
-		await realClick(c, "[role=option]", "Continue a session");
+		await realClick(c, ".project-picker-new", "Continue a session");
 		const t0 = await c.eval<number>(`__perf.click`, false);
 		return t0;
 	};
@@ -524,11 +524,11 @@ try {
 		await realClick(c, '.local-folder-chip [data-slot="menu-select-trigger"]');
 		await waitFor(
 			c,
-			`[...document.querySelectorAll('[role=option]')].some((e) => e.textContent.includes('Continue a session'))`,
+			`[...document.querySelectorAll('[role=option], .project-picker-new')].some((e) => e.textContent.includes('Continue a session'))`,
 			5000,
 		);
 		await delay(400);
-		await realClick(c, "[role=option]", "Continue a session");
+		await realClick(c, ".project-picker-new", "Continue a session");
 		const w0 = await c.eval<number>(`__perf.click`, false);
 		results.warmOpen = await readOpen(w0);
 		// Typing: 10 real keystrokes, 150 ms apart; time to the next paint after each.

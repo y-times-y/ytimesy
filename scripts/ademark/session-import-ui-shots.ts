@@ -1004,11 +1004,11 @@ try {
 		);
 		await waitFor(
 			c,
-			`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('Continue a session'))`,
+			`[...document.querySelectorAll('[role=option], .project-picker-new')].some(e => e.textContent.includes('Continue a session'))`,
 		);
 		await delay(300);
 		await snap(c, "05-folder-menu");
-		await clickText(c, "[role=option]", "Continue a session");
+		await clickText(c, ".project-picker-new", "Continue a session");
 		await waitFor(c, `document.querySelector('.agent-sessions-row')`);
 		await delay(400);
 		await snap(c, "06-dialog");
