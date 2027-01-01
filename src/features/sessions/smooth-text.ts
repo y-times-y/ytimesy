@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { revealedLength, type TextArrival } from "#/domain/smooth-reveal";
 
 /**
+ * New words show at most 60 times a second (a little under 1000 / 60, so a
+ * frame that comes early still counts). Each step draws the reply again, and
+ * on a 120 Hz screen twice as many steps kept typing waiting.
+ */
+const STEP_MS = 15;
+
+/**
  * A streaming reply's text as it should show: new text is held back and
  * revealed at a steady pace (revealedLength) instead of in the bursts the
  * progress stream delivers. Text present when it mounts shows at once, and
@@ -43,7 +50,13 @@ export function useSmoothText(text: string, streaming: boolean): string {
 		current.arrivals.push({ end: text.length, at: arrivedAt });
 		if (frame.current) return;
 		let last = performance.now();
+		let drawn = 0;
 		const step = (now: number) => {
+			if (now - drawn < STEP_MS) {
+				frame.current = requestAnimationFrame(step);
+				return;
+			}
+			drawn = now;
 			const next = revealedLength({
 				text: current.text,
 				shown: current.shown,
