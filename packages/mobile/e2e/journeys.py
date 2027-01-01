@@ -450,6 +450,8 @@ def pulls():
     write("Only in the browser")
     shot("pull-line")
     tap("Add to review")
+    see("Review · 1")
+    time.sleep(0.6)  # The sheet leaves first.
     shot("pull-files")
     tap("Review · 1")
     see("Review #131")
