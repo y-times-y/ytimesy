@@ -1,4 +1,4 @@
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import {
 	type ComputerProjectPlace,
@@ -9,8 +9,12 @@ import type { ListedComputer } from "#/domain/local-capabilities";
 import type { LocalThreadRow } from "#/domain/local-thread-list";
 import type { Project } from "#/domain/projects";
 import type { SidebarChat } from "#/domain/sidebar-chats";
-import { noteComputerChat } from "#/features/sessions/session-source";
 import {
+	noteComputerChat,
+	onChatMoved,
+} from "#/features/sessions/session-source";
+import {
+	COMPUTER_LIST_KEY,
 	COMPUTER_LIST_REFRESH_MS,
 	computerListQuery,
 } from "./computer-list-query";
@@ -51,6 +55,21 @@ export function useComputerSidebar(devices: Devices) {
 			}),
 		),
 	});
+	// A chat the page saw move to the cloud changes its row now, not at the
+	// computer's next read: it leaves that list and joins the server's, which may
+	// have had no record of it (or of its project) before the move.
+	const queryClient = useQueryClient();
+	const reads = listed.length > 0;
+	useEffect(
+		() =>
+			reads
+				? onChatMoved(() => {
+						for (const key of [COMPUTER_LIST_KEY, "agent-sessions", "projects"])
+							void queryClient.invalidateQueries({ queryKey: [key] });
+					})
+				: undefined,
+		[reads, queryClient],
+	);
 	const signature = lists.map((list) => list.dataUpdatedAt).join(",");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: rebuilt when a computer's list is read again.
 	const sidebar = useMemo(() => {

@@ -107,14 +107,17 @@ function expectMovingTurn(items: Items) {
 	expect(end[0], shown).toBeGreaterThan((yes[0] as number) + 1);
 }
 
-for (const [source, label, from, options] of [
-	["claude-code", "Claude Code", "app", { claudeCode: true }],
-	["anthropic", "an API key", "browser", {}],
+// 2027-01-01: the server has no record of a New project's chat before the move,
+// and the browser's row went on saying it ran on the computer for up to 20 s.
+for (const [source, label, from, options, newProject] of [
+	["claude-code", "Claude Code", "app", { claudeCode: true }, false],
+	["anthropic", "an API key", "browser", {}, false],
+	["anthropic", "an API key in a new project", "browser", {}, true],
 ] as const)
 	test(`a chat on ${label}, moved to the cloud from the ${from}, says so in its toggle, its row and its composer within seconds, in the app and in a browser, without opening another chat`, () =>
 		journey(
 			context,
-			`toggle-after-move-${source}`,
+			`toggle-after-move-${source}${newProject ? "-new-project" : ""}`,
 			async (app) => {
 				const server = await serverOf(context);
 				let web: WebPage | null = null;
@@ -127,6 +130,7 @@ for (const [source, label, from, options] of [
 					undoPlan = await connectChatGptPlan(context, "gpt-6.1-terra");
 					await app.reload();
 					const first = "Say hello to the team";
+					if (newProject) await app.addProjectFromFolder();
 					const { chatId } = await app.startChatInAddedFolder(first, {
 						source,
 					});
