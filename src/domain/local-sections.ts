@@ -46,6 +46,8 @@ export type LocalSectionRow = {
 	readonly logo: string;
 	/** The login or key that serves the row, when it is usable. */
 	readonly via: LocalProvider | null;
+	/** A maker's model the person's plan covers (Grok): no price of a key. */
+	readonly inPlan?: true;
 	/**
 	 * The installed CLI is older than this model needs: the row is locked
 	 * until the CLI is updated (cli-model-requirements.ts).
@@ -96,6 +98,8 @@ export function localSections(
 	options: {
 		/** The Claude Code CLI's installed version, once read (null or absent: nothing is locked). */
 		readonly claudeCodeVersion?: string | null;
+		/** Grok here is on the person's plan; absent for an xAI key, and in an app that does not say. */
+		readonly grokPlan?: boolean;
 	} = {},
 ): LocalSection[] {
 	const routes = new Set(models.map((model) => model.id));
@@ -156,6 +160,9 @@ export function localSections(
 					priceId: model.openRouterId,
 					logo: author === "x-ai" ? "grok" : author,
 					via,
+					...(via === "xai" && options.grokPlan
+						? { inPlan: true as const }
+						: {}),
 				},
 			];
 		});
@@ -166,7 +173,9 @@ export function localSections(
 			name: AUTHOR_LABELS[author] ?? author,
 			plan: null,
 			line: served?.via
-				? `Using your ${localKeyName(served.via)} key`
+				? served.inPlan
+					? "Using your Grok plan"
+					: `Using your ${localKeyName(served.via)} key`
 				: "Needs a key",
 			locked: !served,
 			rows,

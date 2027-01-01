@@ -296,13 +296,14 @@ export function HarnessPicker({
 	const [localSource, setLocalSource] = useState<string | null>(null);
 	// A model the installed Claude Code is too old for stays listed, locked, with its update.
 	const claudeCodeVersion = claudeCodeVersionOf(useCliTools());
-	const allLocalSections = useMemo(
-		() => localSections(localModels, { claudeCodeVersion }),
-		[localModels, claudeCodeVersion],
-	);
-	// Only the app this computer's keys are in can sign in here; an older one has no state for it.
+	// Only the app this computer's keys are in says how Grok is used here; an older one does not.
 	const localChats = useLocalChats();
+	const grokPlan = onAddLocalKey ? localChats?.grokPlan : undefined;
 	const grokSignIn = onAddLocalKey ? localChats?.grokSignIn : undefined;
+	const allLocalSections = useMemo(
+		() => localSections(localModels, { claudeCodeVersion, grokPlan }),
+		[localModels, claudeCodeVersion, grokPlan],
+	);
 	const sections = useMemo(
 		() => (localOnly ? allLocalSections : []),
 		[localOnly, allLocalSections],
@@ -406,7 +407,12 @@ export function HarnessPicker({
 	}
 	// The card shows the row last hovered or focused, and the selected model
 	// until then, so the reasoning slider it carries is there at once.
-	const shownDetail = detail ?? selectedModelSpec(harnessId, modelId, model);
+	const selectedSpec = selectedModelSpec(harnessId, modelId, model);
+	const shownDetail =
+		detail ??
+		(selectedSpec && grokPlan && parseLocalRouteId(modelId)?.provider === "xai"
+			? { ...selectedSpec, plan: true }
+			: selectedSpec);
 	const detailSelected =
 		shownDetail !== null &&
 		shownDetail.provider === harnessId &&
@@ -1332,7 +1338,9 @@ export function LocalModels({
 								title={
 									section.plan
 										? `${section.line}. Runs on this computer, in a folder you pick. Never used for training.`
-										: "The request is made by this computer with your key, not by ytimesy."
+										: section.rows.some((row) => row.inPlan)
+											? "The request is made by this computer with your Grok plan, not by ytimesy."
+											: "The request is made by this computer with your key, not by ytimesy."
 								}
 							>
 								{section.plan
@@ -1395,7 +1403,7 @@ export function LocalModels({
 									label: row.label,
 									logo: row.logo,
 									priceId: row.priceId,
-									plan: section.plan !== null,
+									plan: section.plan !== null || row.inPlan === true,
 								} as const;
 								const chosen = !locked && row.route === selectedRoute;
 								return (
@@ -1438,9 +1446,9 @@ export function LocalModels({
 											) : (
 												<ModelRowMeta
 													priceId={row.priceId}
-													plan={section.plan !== null}
+													plan={spec.plan}
 													priceTitle={
-														section.plan ? undefined : "Billed to your own key"
+														spec.plan ? undefined : "Billed to your own key"
 													}
 													selected={chosen}
 												/>
