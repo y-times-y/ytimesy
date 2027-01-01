@@ -139,6 +139,7 @@ if (
 		wake: () => ipcRenderer.send(CHANNELS.localWake),
 		codexSignIn: () => ipcRenderer.invoke(CHANNELS.localCodexSignIn),
 		codexSignOut: () => ipcRenderer.invoke(CHANNELS.localCodexSignOut),
+		grokSignIn: () => ipcRenderer.invoke(CHANNELS.localGrokSignIn),
 		checkClaudeCode: () => ipcRenderer.invoke(CHANNELS.localCheckClaudeCode),
 		useLogin: (source) =>
 			ipcRenderer.invoke(CHANNELS.localUseLogin, { source }),

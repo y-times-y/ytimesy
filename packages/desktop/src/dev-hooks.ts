@@ -309,6 +309,8 @@ export function localModelBaseUrl(env: Env) {
 const CODEX_BACKEND = "https://chatgpt.com/backend-api";
 /** Where a Grok plan's (or an xAI key's) model requests go. */
 const XAI_API = "https://api.x.ai/v1";
+/** Where a Grok sign-in is made and renewed. */
+const XAI_SIGN_IN = "https://auth.x.ai/oauth2";
 
 /**
  * A plan's backend at another base URL on this computer (the end-to-end
@@ -352,8 +354,28 @@ const redirected =
 
 /** What is for ChatGPT's Codex backend goes to `base`. */
 export const codexBackendFetch = redirected(CODEX_BACKEND);
-/** What is for xAI's API goes to `base`. */
-export const xaiBackendFetch = redirected(XAI_API);
+/** What is for xAI's API goes to `base`, and its sign-in to `base`/oauth2. */
+export const xaiBackendFetch = (base: string, inner: typeof fetch = fetch) =>
+	redirected(XAI_API)(base, redirected(XAI_SIGN_IN)(`${base}/oauth2`, inner));
+
+/**
+ * A driven run's days: the Grok sign-in's clock is ahead by the number of days
+ * in this file, and its age is looked at often, so a journey need not wait for
+ * them (journeys/grok-sign-in.e2e.ts). Never in an installed build.
+ */
+export function devGrokClock(input: { packaged: boolean; env: Env }) {
+	const file = input.packaged
+		? undefined
+		: input.env.YTIMESY_DEV_GROK_DAYS_FILE || undefined;
+	if (!file) return undefined;
+	return {
+		lookEveryMs: 500,
+		now: () =>
+			Date.now() +
+			(fs.existsSync(file) ? Number(fs.readFileSync(file, "utf8")) || 0 : 0) *
+				86_400_000,
+	};
+}
 
 /**
  * A development run (mock keychain: keys are not OS-protected anyway) saves the

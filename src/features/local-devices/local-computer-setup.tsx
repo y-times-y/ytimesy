@@ -30,6 +30,7 @@ import { ModelProviderLogo } from "../sessions/model-provider-logo";
 import { SubscriptionMark } from "../sessions/subscription-mark";
 import { SettingsSwitch } from "../workspace/settings-switch";
 import { defaultComputerName } from "./computer-name";
+import { GrokSignInCode, useGrokSignIn } from "./grok-sign-in";
 import {
 	pairLocalDeviceFn,
 	renewLocalDeviceFn,
@@ -587,6 +588,7 @@ function ModelCard({
 			{label}
 		</button>
 	);
+	const startGrok = useGrokSignIn();
 	const error = act.error ? (
 		<p role="alert" className="local-error">
 			{shownError(act.error)}
@@ -690,6 +692,42 @@ function ModelCard({
 				</>
 			);
 			break;
+	}
+	const grok = card.grokSignIn;
+	if (grok?.status === "pending") {
+		actions = null;
+		notes = (
+			<div className="settings-row-note">
+				<GrokSignInCode signIn={grok} />
+			</div>
+		);
+	} else if (grok) {
+		const problem =
+			grok.status === "failed"
+				? grok.message
+				: startGrok.error
+					? shownError(startGrok.error)
+					: null;
+		actions = (
+			<>
+				{button(
+					startGrok.isPending ? "Starting…" : "Sign in with Grok",
+					() => startGrok.mutate(),
+					{ disabled: startGrok.isPending },
+				)}
+				{actions}
+			</>
+		);
+		notes = (
+			<>
+				{problem && !startGrok.isPending ? (
+					<p role="alert" className="local-error">
+						{problem}
+					</p>
+				) : null}
+				{notes}
+			</>
+		);
 	}
 	const { meta, title } = cardMeta(card);
 	return (

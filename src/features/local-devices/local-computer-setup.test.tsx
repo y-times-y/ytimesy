@@ -183,3 +183,36 @@ it("says where the history lives per mode, and nothing about it until the mode i
 	expect(unknown).not.toContain("history");
 	expect(unknown).not.toContain("saved on this computer");
 });
+
+it("signs in to Grok here, with the code while it waits and why it failed", () => {
+	const ready = render({ ...base, grokSignIn: { status: "ready" } });
+	expect(ready).toContain("Sign in with Grok");
+	expect(ready).toContain("Add key");
+	expect(render({ ...base, grokSignIn: { status: "signed-out" } })).toContain(
+		"Signed out on this computer",
+	);
+	const waiting = render({
+		...base,
+		grokSignIn: {
+			status: "pending",
+			userCode: "ABCD-1234",
+			verificationUrl: "https://accounts.x.ai/device",
+		},
+	});
+	expect(waiting).toContain("ABCD-1234");
+	expect(waiting).toContain('href="https://accounts.x.ai/device"');
+	expect(waiting).not.toContain("Sign in with Grok");
+	const failed = render({
+		...base,
+		grokSignIn: { status: "failed", message: "xAI sign-in was declined." },
+	});
+	expect(failed).toContain("xAI sign-in was declined.");
+	expect(failed).toContain("Sign in with Grok");
+});
+
+it("offers no Grok sign-in in an older app, or once Grok is connected", () => {
+	expect(render(base)).not.toContain("Sign in with Grok");
+	expect(
+		render({ ...base, providers: ["xai"], grokSignIn: { status: "ready" } }),
+	).not.toContain("Sign in with Grok");
+});

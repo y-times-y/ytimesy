@@ -967,6 +967,11 @@
 .model-picker-addkey:hover {
 	background: var(--list-hover-bg);
 }
+/* The code to approve, where "Sign in with Grok" was. */
+.model-picker-sign-in {
+	margin: 0 0 4px;
+	padding: 3px var(--list-row-pad-x);
+}
 /* The footer of a computer chat's picker: its name and whether it is online. */
 .model-picker-computer {
 	align-items: center;

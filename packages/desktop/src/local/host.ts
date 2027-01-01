@@ -61,6 +61,10 @@ import {
 	pushChatBranch,
 	git as runGit,
 } from "../../../../src/server/jobs/device-workspace.ts";
+import {
+	XaiLoginExpired,
+	xaiLoginJson,
+} from "../../../../src/server/jobs/device-xai.ts";
 import { folderAccessNotice } from "../../../../src/server/jobs/folder-access.ts";
 import type { ClaudePids } from "../../../../src/server/jobs/local-claude-background.ts";
 import { setFolderCheckSink } from "../../../../src/server/jobs/local-failure-sink.ts";
@@ -97,6 +101,7 @@ import {
 	devCliRegistry,
 	devCodexBackend,
 	devCrashRunnerFile,
+	devGrokClock,
 	devHoldSends,
 	devMemoryLoad,
 	devMemoryLoadFile,
@@ -149,6 +154,7 @@ import { createCliTools } from "./cli-tools/manager.ts";
 import { createCodexModels } from "./codex-models.ts";
 import { ensureChatFolder, planChatFolder } from "./ensure-chat-folder.ts";
 import { createGrokModels } from "./grok-models.ts";
+import { createGrokSignIn } from "./grok-sign-in.ts";
 import { isHeavyRead } from "./heavy-read.ts";
 import { createLeftoverGuard } from "./leftover-guard.ts";
 import {
@@ -611,6 +617,7 @@ export async function startLocalChats(input: {
 				askFirst: readCenter.askFirst(),
 			},
 			...(codexSignIn ? { codexSignIn } : {}),
+			grokSignIn: grok.state(),
 		};
 	};
 	/** xAI's API, or the development one (devXaiBackend). */
@@ -626,6 +633,28 @@ export async function startLocalChats(input: {
 			else broadcast();
 		},
 		fetch: xaiFetch,
+	});
+	/** The pages and the runner hear of another login, or of one gone. */
+	const loginsChanged = () => {
+		if (worker) updateRunner();
+		else broadcast();
+	};
+	const grokClock = devGrokClock({ packaged: app.isPackaged, env });
+	/** Grok's own sign-in here, and the one place that renews it (grok-sign-in.ts). */
+	const grok = createGrokSignIn({
+		key: () => store.keys().xai,
+		save: (login) => store.setKey("xai", login),
+		signedOut: () => store.grokSignedOut(),
+		endSignIn: () => store.endGrokSignIn(),
+		changed: loginsChanged,
+		renewed: () => {
+			loginsChanged();
+			// Its model list can be read again, when due.
+			void grokModels.refresh();
+		},
+		signedIn: () => newGrokLogin(),
+		fetch: xaiFetch,
+		...(grokClock ? { now: grokClock.now } : {}),
 	});
 	/** Another Grok login or key: the last one's models are not its own. */
 	const newGrokLogin = () => {
@@ -648,10 +677,12 @@ export async function startLocalChats(input: {
 				"xai",
 				await adoptGrokCliLogin(env.HOME ?? env.USERPROFILE ?? os.homedir()),
 			);
+			grok.cancel();
 			updateRunner();
 			newGrokLogin();
 		} else if (source === "xai-env") {
 			await store.setKey("xai", adoptXaiEnvKey(env));
+			grok.cancel();
 			updateRunner();
 			newGrokLogin();
 		} else throw new Error("Unknown login.");
@@ -1028,6 +1059,30 @@ export async function startLocalChats(input: {
 						);
 					return;
 				}
+				if (message.type === "renew-grok") {
+					const answer = (outcome: {
+						login?: string;
+						expired?: boolean;
+						error?: string;
+					}) =>
+						started.postMessage({
+							type: "renew-grok-answer",
+							id: message.id,
+							...outcome,
+						} satisfies RunnerWorkerCommand);
+					grok.renew(message.refreshToken).then(
+						(login) => answer({ login: xaiLoginJson(login) }),
+						(error: unknown) =>
+							answer({
+								expired: error instanceof XaiLoginExpired,
+								error:
+									error instanceof Error
+										? error.message
+										: "The Grok sign-in could not be renewed.",
+							}),
+					);
+					return;
+				}
 				if (worker !== started) return;
 				if (message.type === "read-approval") {
 					void readCenter
@@ -1134,18 +1189,11 @@ export async function startLocalChats(input: {
 				if (message.type === "save-login") {
 					// Only a sign-in provider's login, and only one already signed in.
 					const held = store.keys()[message.provider];
-					if (
-						(isLocalSignInProvider(message.provider) && held) ||
-						(message.provider === "xai" && held?.startsWith("{"))
-					)
+					if (isLocalSignInProvider(message.provider) && held)
 						void store
 							.setKey(message.provider, message.login)
 							// A renewed sign-in can read its model list when due.
-							.then(() =>
-								message.provider === "xai"
-									? grokModels.refresh()
-									: codexModels.refresh(),
-							)
+							.then(() => codexModels.refresh())
 							.catch(() => undefined);
 					return;
 				}
@@ -1832,6 +1880,7 @@ export async function startLocalChats(input: {
 		if (isLocalSignInProvider(provider) || isLocalCliProvider(provider))
 			throw new Error("Sign in to that plan from Settings › This computer.");
 		await store.setKey(provider, typeof key === "string" ? key : null);
+		if (provider === "xai") grok.cancel();
 		updateRunner();
 		if (provider === "xai") newGrokLogin();
 		return state();
@@ -2306,6 +2355,25 @@ export async function startLocalChats(input: {
 		updateRunner();
 		return codexState();
 	});
+	handle(CHANNELS.localGrokSignIn, async () => {
+		await grok.signIn();
+		broadcast();
+		return state();
+	});
+	// A sign-in nobody uses for weeks ends at xAI: it is renewed here every few
+	// days, a little after the start and after a sleep (the network comes back first).
+	const keepGrokSoon = () =>
+		setTimeout(
+			() => void grok.keepAlive(),
+			60_000 + Math.random() * 60_000,
+		).unref();
+	keepGrokSoon();
+	powerMonitor.on("resume", keepGrokSoon);
+	const grokTimer = setInterval(
+		() => void grok.keepAlive(),
+		grokClock?.lookEveryMs ?? 60 * 60_000,
+	);
+	grokTimer.unref();
 	void refreshCodexModels();
 	void grokModels.refresh();
 	// Each list is read again once a day; this only looks whether it is due.
@@ -2362,6 +2430,9 @@ export async function startLocalChats(input: {
 			app.off("browser-window-focus", lookForClaudeSignIn);
 			clearInterval(rolloutTimer);
 			clearInterval(planModelsTimer);
+			clearInterval(grokTimer);
+			powerMonitor.off("resume", keepGrokSoon);
+			grok.cancel();
 			stopRunner("all");
 		},
 		state,

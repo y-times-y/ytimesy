@@ -15,10 +15,10 @@ import {
 } from "../auth/xai-oauth";
 
 /**
- * Grok on the user's own xAI sign-in, from their computer: the login the Grok
- * CLI keeps in ~/.grok/auth.json (xAI's public OAuth client, the same one the
- * cloud's Grok plan sign-in uses) is taken into this computer's keychain, and
- * a local chat's requests to api.x.ai carry its access token, refreshed with
+ * Grok on the user's own xAI sign-in, from their computer: made in the app
+ * (grok-sign-in.ts) or taken from the login the Grok CLI keeps in
+ * ~/.grok/auth.json (xAI's public OAuth client, the same one the cloud's Grok
+ * plan sign-in uses), it is kept in this computer's keychain, and a local chat's requests to api.x.ai carry its access token, refreshed with
  * the refresh grant. Nothing of the login reaches ytimesy.
  */
 export type XaiLocalLogin = {
@@ -26,6 +26,8 @@ export type XaiLocalLogin = {
 	readonly refreshToken: string;
 	/** When the access token expires (epoch ms); 0 when unknown. */
 	readonly expiresAt: number;
+	/** When its tokens were last renewed (epoch ms); absent when not known. */
+	readonly renewedAt?: number;
 };
 
 const REFRESH_SKEW_MS = 2 * 60_000;
@@ -34,7 +36,7 @@ const REFRESH_SKEW_MS = 2 * 60_000;
 export class XaiLoginExpired extends Error {
 	constructor() {
 		super(
-			"Your Grok sign-in expired. Run `grok login`, then press Check again in Settings > This computer.",
+			"Your Grok sign-in expired. Sign in with Grok again in Settings > This computer.",
 		);
 		this.name = "XaiLoginExpired";
 	}
@@ -44,6 +46,7 @@ const stored = z.object({
 	accessToken: z.string().min(1),
 	refreshToken: z.string().min(1),
 	expiresAt: z.number(),
+	renewedAt: z.number().optional(),
 });
 
 /** The stored form of a sign-in (it is kept as the "xai" key's value). */
@@ -52,7 +55,22 @@ export function xaiLoginJson(login: XaiLocalLogin): string {
 		accessToken: login.accessToken,
 		refreshToken: login.refreshToken,
 		expiresAt: login.expiresAt,
+		...(login.renewedAt === undefined ? {} : { renewedAt: login.renewedAt }),
 	});
+}
+
+/** The sign-in with the tokens xAI just gave for it. */
+export function renewedXaiLogin(
+	before: Pick<XaiLocalLogin, "refreshToken">,
+	tokens: XaiTokenResponse,
+	now = Date.now(),
+): XaiLocalLogin {
+	return {
+		accessToken: tokens.access_token,
+		refreshToken: tokens.refresh_token ?? before.refreshToken,
+		expiresAt: xaiTokenExpiresAt(tokens, now),
+		renewedAt: now,
+	};
 }
 
 /** A stored sign-in, or null when the value is an API key (or anything else). */
@@ -97,12 +115,17 @@ export function grokCliLogin(parsed: unknown): XaiLocalLogin | null {
 /** The refresh grant at auth.x.ai; a spent or revoked token is XaiLoginExpired. */
 export async function refreshXaiLogin(
 	refreshToken: string,
+	fetcher?: typeof fetch,
 ): Promise<XaiTokenResponse> {
-	const response = await postXaiOAuth("/token", {
-		grant_type: "refresh_token",
-		refresh_token: refreshToken,
-		client_id: XAI_OAUTH_CLIENT_ID,
-	});
+	const response = await postXaiOAuth(
+		"/token",
+		{
+			grant_type: "refresh_token",
+			refresh_token: refreshToken,
+			client_id: XAI_OAUTH_CLIENT_ID,
+		},
+		fetcher,
+	);
 	if (!response.ok) {
 		const body = await response.text().catch(() => "");
 		if (xaiRefreshRejected(response.status, body)) throw new XaiLoginExpired();
@@ -129,27 +152,21 @@ async function unlessSpent(response: Response): Promise<Response> {
 
 /**
  * A fetch whose requests carry the sign-in's access token: refreshed before
- * it expires, and once more when xAI answers 401. A rotated login is saved.
+ * it expires, and once more when xAI answers 401. `renew` gives the
+ * sign-in to go on with, by the refresh token it had: the app renews for all
+ * its chats in one place, since each renewal retires the token before it.
  */
 export function deviceXaiFetch(input: {
 	readonly login: XaiLocalLogin;
-	readonly save: (login: string) => Promise<void>;
+	readonly renew: (refreshToken: string) => Promise<XaiLocalLogin>;
 	readonly transport?: typeof fetch;
-	readonly refresh?: (refreshToken: string) => Promise<XaiTokenResponse>;
 }): typeof fetch {
 	const transport = input.transport ?? globalThis.fetch;
-	const refresh = input.refresh ?? refreshXaiLogin;
 	let current = input.login;
 	let renewing: Promise<XaiLocalLogin> | undefined;
 	const renew = () => {
 		renewing ??= (async () => {
-			const tokens = await refresh(current.refreshToken);
-			current = {
-				accessToken: tokens.access_token,
-				refreshToken: tokens.refresh_token ?? current.refreshToken,
-				expiresAt: xaiTokenExpiresAt(tokens),
-			};
-			await input.save(xaiLoginJson(current)).catch(() => undefined);
+			current = await input.renew(current.refreshToken);
 			return current;
 		})().finally(() => {
 			renewing = undefined;

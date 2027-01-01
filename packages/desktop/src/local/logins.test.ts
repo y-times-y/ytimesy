@@ -197,7 +197,7 @@ describe("adopting a login", () => {
 				},
 				now,
 			}),
-		).rejects.toThrow(/grok login/);
+		).rejects.toThrow(/Sign in with Grok again/);
 	});
 	it("refuses a Grok file with no sign-in to reuse", async () => {
 		await expect(

@@ -40,6 +40,8 @@ import {
 	type Decision,
 	requestFacts,
 	startScriptedModel,
+	type XaiTokenAnswer,
+	type XaiTokenAsk,
 } from "../../../scripts/ademark/scripted-model";
 import {
 	claude21Records,
@@ -349,6 +351,8 @@ export class ScriptedModel {
 	wakeScript?: (request: ModelRequest & { toolsSince: number }) => Decision;
 	/** What xAI lists for this computer's Grok login (DesktopOptions.grokModels). */
 	grokModels: readonly string[] = ["grok-4.7", "grok-4.6"];
+	/** xAI's sign-in, for a journey that signs in to Grok; a code is never approved without it. */
+	grokToken?: (asked: XaiTokenAsk) => XaiTokenAnswer;
 	private holds = new Map<
 		string,
 		{ release: () => void; promise: Promise<void>; replying?: Promise<void> }
@@ -358,6 +362,7 @@ export class ScriptedModel {
 	async start() {
 		this.server = await startScriptedModel({
 			xaiModels: () => this.grokModels,
+			xaiToken: (asked) => this.grokToken?.(asked) ?? "pending",
 			decide: (info) => {
 				const body = info.body ?? "";
 				let model: string | null = null;

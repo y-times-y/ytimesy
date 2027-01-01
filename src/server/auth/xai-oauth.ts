@@ -24,8 +24,12 @@ export const xaiTokenResponse = z.object({
 export type XaiTokenResponse = z.infer<typeof xaiTokenResponse>;
 
 /** A form POST to the issuer (`/device/code` or `/token`). */
-export function postXaiOAuth(path: string, body: Record<string, string>) {
-	return fetch(`${XAI_OAUTH_ISSUER}${path}`, {
+export function postXaiOAuth(
+	path: string,
+	body: Record<string, string>,
+	fetcher: typeof fetch = fetch,
+) {
+	return fetcher(`${XAI_OAUTH_ISSUER}${path}`, {
 		method: "POST",
 		headers: {
 			"content-type": "application/x-www-form-urlencoded",

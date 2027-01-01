@@ -39,6 +39,7 @@ import {
 	localSections,
 	sectionsNeedingCliUpdate,
 } from "#/domain/local-sections";
+import { grokSignInLine } from "#/domain/local-setup-view";
 import { localSourceLogo } from "#/domain/local-sources";
 import { parseModelRouteId } from "#/domain/model-connection";
 import { apiPickerSections } from "#/domain/provider-access";
@@ -47,6 +48,11 @@ import {
 	updateCliTool,
 	useCliTools,
 } from "../local-devices/cli-tools-store";
+import {
+	GrokPickerSignIn,
+	type GrokSignInState,
+} from "../local-devices/grok-sign-in";
+import { useLocalChats } from "../local-devices/use-local-chats";
 import {
 	ModelPickerUsage,
 	useCloudUsageWindows,
@@ -294,6 +300,9 @@ export function HarnessPicker({
 		() => localSections(localModels, { claudeCodeVersion }),
 		[localModels, claudeCodeVersion],
 	);
+	// Only the app this computer's keys are in can sign in here; an older one has no state for it.
+	const localChats = useLocalChats();
+	const grokSignIn = onAddLocalKey ? localChats?.grokSignIn : undefined;
 	const sections = useMemo(
 		() => (localOnly ? allLocalSections : []),
 		[localOnly, allLocalSections],
@@ -544,6 +553,7 @@ export function HarnessPicker({
 								favoritesOnly={favoritesOnly}
 								onFavorites={() => setFavoritesOnly(!favoritesOnly)}
 								current={localCurrent}
+								grokSignIn={grokSignIn}
 								onPick={(id) => {
 									setLocalSource(id);
 									setFavoritesOnly(false);
@@ -703,6 +713,7 @@ export function HarnessPicker({
 									name={localName}
 									renderFavorite={renderFavorite("api")}
 									selectedRoute={harnessId === "api" ? modelId : ""}
+									grokSignIn={grokSignIn}
 									onAddKey={
 										onAddLocalKey
 											? () => {
@@ -1132,6 +1143,9 @@ function LocalSectionMark({
 	);
 }
 
+/** The Grok maker's section (local-sections.ts). */
+const GROK_SECTION = "x-ai";
+
 /**
  * The rail of a computer chat's picker: the cloud picker's rail (favorites,
  * the plan sources on the computer, then every maker). A maker no key on the
@@ -1144,6 +1158,7 @@ export function LocalSourceRail({
 	onFavorites,
 	current,
 	onPick,
+	grokSignIn,
 }: {
 	sections: readonly LocalSection[];
 	name: string;
@@ -1153,6 +1168,8 @@ export function LocalSourceRail({
 	current: string | null;
 	/** Show this section's models (a click also leaves favorites and search). */
 	onPick: (id: string) => void;
+	/** Grok can be signed in to here (GrokPickerSignIn). */
+	grokSignIn?: GrokSignInState;
 }) {
 	return (
 		<nav className="model-provider-rail" aria-label="Model providers">
@@ -1174,7 +1191,7 @@ export function LocalSourceRail({
 					data-locked={section.locked || undefined}
 					title={
 						section.locked
-							? `${section.name} · add a key to use`
+							? `${section.name} · ${grokSignIn && section.id === GROK_SECTION ? "sign in" : "add a key"} to use`
 							: `${section.name} · ${section.line} · on ${name}`
 					}
 					aria-label={section.name}
@@ -1263,6 +1280,7 @@ export function LocalModels({
 	selectedRoute,
 	onSelect,
 	onAddKey,
+	grokSignIn,
 	compact = false,
 }: {
 	sections: readonly LocalSection[];
@@ -1273,6 +1291,8 @@ export function LocalModels({
 	onSelect: (id: string) => void;
 	/** Opens Settings to the computer's keys; absent when this app cannot add one there. */
 	onAddKey?: () => void;
+	/** Grok's sign-in on this computer, in an app that can make one. */
+	grokSignIn?: GrokSignInState;
 	/** In search results: no caption, and nothing when nothing matches. */
 	compact?: boolean;
 }) {
@@ -1289,154 +1309,165 @@ export function LocalModels({
 			{sections.length === 0 ? (
 				<p className="model-picker-status">No models match.</p>
 			) : null}
-			{sections.map((section) => (
-				<div
-					key={section.id}
-					data-local-source={section.id}
-					data-locked={section.locked || undefined}
-				>
-					<div className="model-section-head">
-						<h3 className="inline-flex items-center gap-1.5">
-							<LocalSectionMark section={section} size={14} />
-							{section.name}
-						</h3>
-					</div>
-					{compact ? null : (
-						<p
-							className="model-browser-caption"
-							title={
-								section.plan
-									? `${section.line}. Runs on this computer, in a folder you pick. Never used for training.`
-									: "The request is made by this computer with your key, not by ytimesy."
-							}
-						>
-							{section.plan
-								? name === "This computer"
-									? "On this computer"
-									: `On ${name}`
-								: section.line}
-						</p>
-					)}
-					{section.locked ? (
-						onAddKey ? (
-							<button
-								type="button"
-								className="model-picker-addkey"
-								onClick={onAddKey}
+			{sections.map((section) => {
+				const signIn =
+					section.locked && section.id === GROK_SECTION
+						? grokSignIn
+						: undefined;
+				return (
+					<div
+						key={section.id}
+						data-local-source={section.id}
+						data-locked={section.locked || undefined}
+					>
+						<div className="model-section-head">
+							<h3 className="inline-flex items-center gap-1.5">
+								<LocalSectionMark section={section} size={14} />
+								{section.name}
+							</h3>
+						</div>
+						{compact ? null : (
+							<p
+								className="model-browser-caption"
+								title={
+									section.plan
+										? `${section.line}. Runs on this computer, in a folder you pick. Never used for training.`
+										: "The request is made by this computer with your key, not by ytimesy."
+								}
 							>
-								<KeyRound size={14} aria-hidden="true" />
-								<span>Add a key</span>
-							</button>
-						) : (
-							<p className="model-picker-status">{`Add a key on ${name}`}</p>
-						)
-					) : null}
-					{!compact && sectionsNeedingCliUpdate([section]).length > 0 ? (
-						<>
-							<button
-								type="button"
-								className="model-picker-addkey"
-								disabled={updating}
-								title="Newer Claude models need a newer Claude Code on this computer. Updating runs the update command after you agree."
-								onClick={() => void updateCliTool("claude")}
-							>
-								<RefreshCw size={14} aria-hidden="true" />
-								<span>
-									{updating
-										? (cli.line ?? "Updating Claude Code…")
-										: "Update Claude Code for newer models"}
-								</span>
-							</button>
-							{updateFailed ? (
-								<p className="model-picker-status" role="alert">
-									{updateFailed.message}
-									{updateFailed.manualCommand
-										? ` Run: ${updateFailed.manualCommand}`
-										: ""}
-								</p>
-							) : null}
-						</>
-					) : null}
-					<div className="model-picker-list">
-						{section.rows.map((row) => {
-							const needsUpdate = row.needsCliUpdate;
-							const locked = row.route === null || Boolean(needsUpdate);
-							const spec = {
-								id: row.route ?? `locked:${row.priceId}`,
-								provider: "api",
-								label: row.label,
-								logo: row.logo,
-								priceId: row.priceId,
-								plan: section.plan !== null,
-							} as const;
-							const chosen = !locked && row.route === selectedRoute;
-							return (
-								<div
-									className="model-picker-row"
-									key={row.route ?? row.priceId}
-									data-selected={chosen}
-									data-locked={locked || undefined}
+								{section.plan
+									? name === "This computer"
+										? "On this computer"
+										: `On ${name}`
+									: signIn
+										? grokSignInLine(signIn)
+										: section.line}
+							</p>
+						)}
+						{signIn ? <GrokPickerSignIn signIn={signIn} /> : null}
+						{section.locked ? (
+							onAddKey ? (
+								<button
+									type="button"
+									className="model-picker-addkey"
+									onClick={onAddKey}
 								>
-									<button
-										type="button"
-										className="model-picker-option"
-										data-model-option={locked ? undefined : true}
-										aria-pressed={locked ? undefined : chosen}
-										aria-disabled={locked || undefined}
-										title={
-											needsUpdate
-												? `Needs Claude Code ${needsUpdate.minimum} or newer`
-												: locked
-													? "Add a key to use this"
-													: `${row.label} · ${section.line}`
-										}
-										{...detail?.rowProps(spec)}
-										onClick={() => {
-											if (row.route) onSelect(row.route);
-										}}
+									<KeyRound size={14} aria-hidden="true" />
+									<span>Add a key</span>
+								</button>
+							) : (
+								<p className="model-picker-status">{`Add a key on ${name}`}</p>
+							)
+						) : null}
+						{!compact && sectionsNeedingCliUpdate([section]).length > 0 ? (
+							<>
+								<button
+									type="button"
+									className="model-picker-addkey"
+									disabled={updating}
+									title="Newer Claude models need a newer Claude Code on this computer. Updating runs the update command after you agree."
+									onClick={() => void updateCliTool("claude")}
+								>
+									<RefreshCw size={14} aria-hidden="true" />
+									<span>
+										{updating
+											? (cli.line ?? "Updating Claude Code…")
+											: "Update Claude Code for newer models"}
+									</span>
+								</button>
+								{updateFailed ? (
+									<p className="model-picker-status" role="alert">
+										{updateFailed.message}
+										{updateFailed.manualCommand
+											? ` Run: ${updateFailed.manualCommand}`
+											: ""}
+									</p>
+								) : null}
+							</>
+						) : null}
+						<div className="model-picker-list">
+							{section.rows.map((row) => {
+								const needsUpdate = row.needsCliUpdate;
+								const locked = row.route === null || Boolean(needsUpdate);
+								const spec = {
+									id: row.route ?? `locked:${row.priceId}`,
+									provider: "api",
+									label: row.label,
+									logo: row.logo,
+									priceId: row.priceId,
+									plan: section.plan !== null,
+								} as const;
+								const chosen = !locked && row.route === selectedRoute;
+								return (
+									<div
+										className="model-picker-row"
+										key={row.route ?? row.priceId}
+										data-selected={chosen}
+										data-locked={locked || undefined}
 									>
-										{section.plan ? (
-											<LocalRowMark provider={section.plan} size={16} />
-										) : (
-											<ModelProviderLogo provider={row.logo} size={16} />
-										)}
-										<span>{row.label}</span>
-										{needsUpdate ? (
-											<span className="model-picker-note">
-												{CLI_UPDATE_ROW_COPY}
-											</span>
-										) : (
-											<ModelRowMeta
-												priceId={row.priceId}
-												plan={section.plan !== null}
-												priceTitle={
-													section.plan ? undefined : "Billed to your own key"
-												}
-												selected={chosen}
-											/>
-										)}
-									</button>
-									{needsUpdate ? (
 										<button
 											type="button"
-											className="model-picker-update"
-											disabled={updating}
-											title={`Updates Claude Code to ${needsUpdate.minimum} or newer`}
-											onClick={() => void updateCliTool("claude")}
+											className="model-picker-option"
+											data-model-option={locked ? undefined : true}
+											aria-pressed={locked ? undefined : chosen}
+											aria-disabled={locked || undefined}
+											title={
+												needsUpdate
+													? `Needs Claude Code ${needsUpdate.minimum} or newer`
+													: locked
+														? signIn
+															? "Sign in to use this"
+															: "Add a key to use this"
+														: `${row.label} · ${section.line}`
+											}
+											{...detail?.rowProps(spec)}
+											onClick={() => {
+												if (row.route) onSelect(row.route);
+											}}
 										>
-											{updating ? "Updating…" : "Update"}
+											{section.plan ? (
+												<LocalRowMark provider={section.plan} size={16} />
+											) : (
+												<ModelProviderLogo provider={row.logo} size={16} />
+											)}
+											<span>{row.label}</span>
+											{needsUpdate ? (
+												<span className="model-picker-note">
+													{CLI_UPDATE_ROW_COPY}
+												</span>
+											) : (
+												<ModelRowMeta
+													priceId={row.priceId}
+													plan={section.plan !== null}
+													priceTitle={
+														section.plan ? undefined : "Billed to your own key"
+													}
+													selected={chosen}
+												/>
+											)}
 										</button>
-									) : null}
-									{!locked && row.route
-										? renderFavorite?.(row.route, row.label)
-										: null}
-									<ModelInfoButton spec={spec} />
-								</div>
-							);
-						})}
+										{needsUpdate ? (
+											<button
+												type="button"
+												className="model-picker-update"
+												disabled={updating}
+												title={`Updates Claude Code to ${needsUpdate.minimum} or newer`}
+												onClick={() => void updateCliTool("claude")}
+											>
+												{updating ? "Updating…" : "Update"}
+											</button>
+										) : null}
+										{!locked && row.route
+											? renderFavorite?.(row.route, row.label)
+											: null}
+										<ModelInfoButton spec={spec} />
+									</div>
+								);
+							})}
+						</div>
 					</div>
-				</div>
-			))}
+				);
+			})}
 		</>
 	);
 }

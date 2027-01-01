@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { OFFERED_API_MODELS } from "#/domain/api-model-list";
@@ -36,6 +37,7 @@ const openRouterKey: LocalSectionModel[] = OFFERED_API_MODELS.map((model) => ({
 	provider: "openrouter",
 }));
 
+const queries = new QueryClient();
 function list(
 	models: readonly LocalSectionModel[],
 	props: Partial<Parameters<typeof LocalModels>[0]> & { current?: string } = {},
@@ -43,23 +45,25 @@ function list(
 	const { current, ...rest } = props;
 	const sections = localSections(models);
 	return renderToStaticMarkup(
-		<LocalModels
-			selectedRoute={plans[0]?.id ?? ""}
-			onSelect={() => {}}
-			sections={
-				current
-					? sections.filter((section) => section.id === current)
-					: sections
-			}
-			renderFavorite={(_id, label) => (
-				<ModelFavoriteButton
-					label={label}
-					favorite={false}
-					onToggle={() => {}}
-				/>
-			)}
-			{...rest}
-		/>,
+		<QueryClientProvider client={queries}>
+			<LocalModels
+				selectedRoute={plans[0]?.id ?? ""}
+				onSelect={() => {}}
+				sections={
+					current
+						? sections.filter((section) => section.id === current)
+						: sections
+				}
+				renderFavorite={(_id, label) => (
+					<ModelFavoriteButton
+						label={label}
+						favorite={false}
+						onToggle={() => {}}
+					/>
+				)}
+				{...rest}
+			/>
+		</QueryClientProvider>,
 	);
 }
 
@@ -133,6 +137,49 @@ describe("a locked maker", () => {
 		const remote = list(plans, { current: "google", name: "Mac mini" });
 		expect(remote).not.toContain("model-picker-addkey");
 		expect(remote).toContain("Add a key on Mac mini");
+	});
+});
+
+describe("Grok without a sign-in on this computer", () => {
+	const grok = (grokSignIn?: Parameters<typeof LocalModels>[0]["grokSignIn"]) =>
+		list(plans, { current: "x-ai", onAddKey: () => {}, grokSignIn });
+
+	it("says why in one line and signs in from the list; a key still works too", () => {
+		const html = grok({ status: "signed-out" });
+		expect(html).toContain("Signed out on this computer");
+		expect(html).toContain("Sign in with Grok");
+		expect(html).toContain("Add a key</span>");
+		expect(html).toContain("Sign in to use this");
+		expect(html).not.toContain("Needs a key");
+		expect(grok({ status: "ready" })).toContain(
+			"Not signed in on this computer",
+		);
+	});
+
+	it("shows the code to approve while it waits, and why it failed", () => {
+		const html = grok({
+			status: "pending",
+			userCode: "ABCD-1234",
+			verificationUrl: "https://accounts.x.ai/device",
+		});
+		expect(html).toContain("ABCD-1234");
+		expect(html).toContain('href="https://accounts.x.ai/device"');
+		expect(html).not.toContain("Sign in with Grok");
+		const failed = grok({ status: "failed", message: "The code expired." });
+		expect(failed).toContain("The code expired.");
+		expect(failed).toContain("Sign in with Grok");
+	});
+
+	it("is as before in an older app, and for every other maker", () => {
+		expect(grok()).toContain("Needs a key");
+		expect(grok()).not.toContain("Sign in with Grok");
+		expect(
+			list(plans, {
+				current: "google",
+				onAddKey: () => {},
+				grokSignIn: { status: "ready" },
+			}),
+		).not.toContain("Sign in with Grok");
 	});
 });
 
