@@ -32,12 +32,14 @@ import { LandingHeader } from "./landing-page";
 it("shows the pitch, the benchmark, and sign-in, sign-up, terms, privacy and support", () => {
 	const html = renderToStaticMarkup(<LandingPage />);
 	const text = html.replace(/<[^>]+>/g, " ");
-	expect(text).toContain("The coding agent app that builds its own features");
+	expect(text).toContain(
+		"A team of coding agents on the plan you already pay for",
+	);
 	expect(text).toContain("Terminal-Bench 4.0");
 	const flat = text.replace(/\s+/g, " ");
 	// A coding agent first; that the app changes when asked is its standout feature.
 	const told = [
-		"Run a team of agents on your Mac or on our cloud machines, with the Claude, ChatGPT or Grok plan you already have.",
+		"Our own harness for your Claude, ChatGPT or Grok plan. Use it on your Mac, in the cloud and from your phone.",
 		"Our own harness. Your subscription.",
 		"One tool for files: bash.",
 		"Missing a feature? The app builds it.",

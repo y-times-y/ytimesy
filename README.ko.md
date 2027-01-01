@@ -9,31 +9,33 @@
 
 # ytimesy
 
-### 스스로 기능을 만드는 코딩 에이전트 앱.
+### 이미 쓰고 있는 요금제로 움직이는 코딩 에이전트 팀.
 
-<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="macOS용 앱 다운로드" width="180"></a>
+<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="macOS용 앱 다운로드" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="Android용 앱 다운로드" width="180"></a> <img src="docs/images/ios-soon.svg" alt="iOS 앱 곧 출시" width="180">
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
 [![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
 
-[**웹사이트**](https://ytimesy.com) · [**Mac용 다운로드**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**아키텍처**](docs/architecture.md) · [**기여하기**](CONTRIBUTING.md)
+[**웹사이트**](https://ytimesy.com) · [**Mac용 다운로드**](https://ytimesy.com/download/mac) · [**Android용 다운로드**](https://ytimesy.com/download/android) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**아키텍처**](docs/architecture.md) · [**기여하기**](CONTRIBUTING.md)
 
-**자체 하네스를, 이미 쓰고 있는 Claude, ChatGPT, Grok 요금제로.** 에이전트 팀을 내 Mac이나 ytimesy의 클라우드 머신에서 실행하고, 둘 다 어떤 브라우저에서든 제어하세요.
+**자체 하네스를, 이미 쓰고 있는 Claude, ChatGPT, Grok 요금제로.** 에이전트 팀을 내 Mac이나 ytimesy의 클라우드 머신에서 실행하고, 둘 다 어떤 브라우저나 Android 휴대폰에서든 제어하세요.
 
-없는 기능은 말만 하면 앱이 만듭니다. 프로젝트마다 **Super agent**도 있어서 작업을 나누고, 진행 상황을 확인하고, 결정이 필요하면 물어봅니다.
+프로젝트마다 **Super agent**가 있어서 작업을 나누고, 진행 상황을 확인하고, 결정이 필요하면 물어봅니다.
 
-<img src="docs/images/hero.svg" alt="Super agent와 스레드가 있는 ytimesy 앱. 요청을 입력하면 앱 전체가 그 모습으로 바뀜: 거대한 행성, 만화 페이지, 여름 저녁, 16비트 마을, 그리고 다시 기본 모습" width="900">
+<img src="docs/images/hero.webp" alt="Super agent가 스레드 세 개를 시작하고 오른쪽에 작업 중으로 표시됨. 스레드 하나를 열면 명령, 코드, 변경 내용, 통과한 테스트가 보임. Super agent로 돌아와 질문 하나에 답하면 세 개 모두 완료됨" width="900">
 
 </div>
 
 ---
 
-## 데스크톱 앱 다운로드
+## 앱 다운로드
 
 [**Mac용 다운로드**](https://ytimesy.com/download/mac) (Apple 실리콘용) · [Intel Mac](https://ytimesy.com/download) · [모든 버전](https://github.com/y-times-y/ytimesy/releases)
 
-`.dmg`를 열고 ytimesy를 응용 프로그램 폴더로 드래그한 다음, 실행해서 로그인하세요. Windows와 Linux는 아직 지원하지 않습니다. 앱은 스스로 업데이트됩니다. 새 버전이 준비되면 오른쪽 아래에 알림이 나타나 **Restart to update**(재시작하여 업데이트) 또는 **Remind me later**(나중에 알림)를 선택할 수 있습니다.
+`.dmg`를 열고 ytimesy를 응용 프로그램 폴더로 드래그한 다음, 실행해서 로그인하세요. 앱은 스스로 업데이트됩니다. 새 버전이 준비되면 오른쪽 아래에 알림이 나타나 **Restart to update**(재시작하여 업데이트) 또는 **Remind me later**(나중에 알림)를 선택할 수 있습니다.
+
+Android에서는 휴대폰으로 [Android 다운로드](https://ytimesy.com/download/android)를 여세요. iOS는 곧 출시되며, Windows와 Linux는 아직 지원하지 않습니다.
 
 데스크톱 앱이 ytimesy에 더해 주는 기능:
 
@@ -100,7 +102,7 @@ ytimesy는 다른 에이전트를 조작하는 화면이 아니라 그 자체가
 - **말만 하면 새 기능.** 앱에서 원하는 것을 말하면 패널, 페이지, 명령, 도구를 추가합니다. T3 Code에서는 에이전트가 앱의 모습을 바꿀 수 있고, 더 큰 변경은 직접 포크를 실행해야 합니다. Orca에는 설치하거나 직접 작성하는 플러그인이 있습니다.
 - **클라우드 머신 포함.** 토글 하나로 스레드를 내 Mac에서 ytimesy가 제공하는 머신으로 옮기며, 컴퓨터가 꺼져 있어도 계속 작업합니다. T3 Code와 Orca도 노트북 밖에서 에이전트를 실행할 수 있지만, 직접 설정한 머신이나 클라우드 계정을 사용합니다.
 
-이미 쓰고 있는 에이전트들을 하나의 인터페이스로 묶고 싶다면 두 도구 모두 좋은 선택이며, 둘 다 ytimesy에는 아직 없는 Windows, Linux, 휴대폰 앱이 있습니다. 2026년 12월 27일 기준 각 프로젝트의 README와 문서를 바탕으로 비교했습니다.
+이미 쓰고 있는 에이전트들을 하나의 인터페이스로 묶고 싶다면 두 도구 모두 좋은 선택이며, 둘 다 ytimesy에는 아직 없는 Windows, Linux, iOS 앱이 있습니다. 2026년 12월 27일 기준 각 프로젝트의 README와 문서를 바탕으로 비교했습니다.
 
 ## 동작 방식
 

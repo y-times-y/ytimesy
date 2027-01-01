@@ -28,7 +28,7 @@ export function feedXml(posts: readonly BlogPost[]) {
 		return `<item><title>${escapeXml(post.title)}</title><link>${url}</link><guid>${url}</guid><pubDate>${date}</pubDate><description>${escapeXml(post.description)}</description></item>`;
 	});
 	return `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>ytimesy blog</title><link>${SITE_ORIGIN}/blog</link><description>Notes from the team building ytimesy, the coding agent app that builds its own features.</description><language>en</language><atom:link href="${SITE_ORIGIN}${FEED_PATH}" rel="self" type="application/rss+xml"/>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>ytimesy blog</title><link>${SITE_ORIGIN}/blog</link><description>Notes from the team building ytimesy, a team of coding agents on the plan you already pay for.</description><language>en</language><atom:link href="${SITE_ORIGIN}${FEED_PATH}" rel="self" type="application/rss+xml"/>
 ${items.join("\n")}
 </channel></rss>
 `;

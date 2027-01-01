@@ -9,31 +9,33 @@
 
 # ytimesy
 
-### O app de agentes de programação que cria os próprios recursos.
+### Uma equipe de agentes de programação no plano que você já paga.
 
-<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="Baixar o app para macOS" width="180"></a>
+<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="Baixar o app para macOS" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="Baixar o app para Android" width="180"></a> <img src="docs/images/ios-soon.svg" alt="App para iOS em breve" width="180">
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
 [![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
 
-[**Site**](https://ytimesy.com) · [**Baixar para Mac**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Arquitetura**](docs/architecture.md) · [**Como contribuir**](CONTRIBUTING.md)
+[**Site**](https://ytimesy.com) · [**Baixar para Mac**](https://ytimesy.com/download/mac) · [**Android**](https://ytimesy.com/download/android) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Arquitetura**](docs/architecture.md) · [**Como contribuir**](CONTRIBUTING.md)
 
-**Nosso próprio harness, no plano do Claude, ChatGPT ou Grok que você já tem.** Rode uma equipe de agentes no seu Mac ou nas nossas máquinas na nuvem e controle os dois de qualquer navegador.
+**Nosso próprio harness, no plano do Claude, ChatGPT ou Grok que você já tem.** Rode uma equipe de agentes no seu Mac ou nas nossas máquinas na nuvem e controle os dois de qualquer navegador ou do seu celular Android.
 
-Falta algum recurso? Peça, e o app cria. Cada projeto também ganha um **Super agent**, que divide o trabalho, acompanha cada parte e pergunta a você quando algo precisa de uma decisão.
+Cada projeto ganha um **Super agent**, que divide o trabalho, acompanha cada parte e pergunta a você quando algo precisa de uma decisão.
 
-<img src="docs/images/hero.svg" alt="O app do ytimesy com o Super agent e suas threads. Um pedido é digitado e o app inteiro muda para aquele visual: planetas gigantes, uma página de mangá, uma tarde de verão, uma vila em 16 bits, e de volta ao clássico" width="900">
+<img src="docs/images/hero.webp" alt="O Super agent inicia três threads, que aparecem em andamento à direita. Uma thread é aberta com seus comandos, código, diff e testes aprovados. De volta ao Super agent, uma pergunta é respondida e as três terminam" width="900">
 
 </div>
 
 ---
 
-## Baixe o app desktop
+## Baixe os apps
 
 [**Baixar para Mac**](https://ytimesy.com/download/mac) (Apple Silicon) · [Mac com Intel](https://ytimesy.com/download) · [Todas as versões](https://github.com/y-times-y/ytimesy/releases)
 
-Abra o `.dmg`, arraste o ytimesy para a pasta Aplicativos, abra o app e faça login. Windows e Linux ainda não estão disponíveis. O app se atualiza sozinho: quando uma nova versão está pronta, um aviso no canto inferior direito oferece **Restart to update** (reiniciar para atualizar) ou **Remind me later** (lembrar depois).
+Abra o `.dmg`, arraste o ytimesy para a pasta Aplicativos, abra o app e faça login. O app se atualiza sozinho: quando uma nova versão está pronta, um aviso no canto inferior direito oferece **Restart to update** (reiniciar para atualizar) ou **Remind me later** (lembrar depois).
+
+No Android, abra o [download para Android](https://ytimesy.com/download/android) no celular. iOS chega em breve; Windows e Linux ainda não estão disponíveis.
 
 O que o app desktop acrescenta ao ytimesy:
 
@@ -100,7 +102,7 @@ O [T3 Code](https://github.com/pingdotgg/t3code) e o [Orca](https://github.com/s
 - **Recursos novos é só pedir.** Diga no app o que você quer, e ele adiciona o painel, a página, o comando ou a ferramenta. No T3 Code, um agente pode mudar o visual do app, e mudanças maiores exigem rodar o seu próprio fork. O Orca tem plugins que você instala ou escreve.
 - **Máquinas na nuvem incluídas.** Um toggle leva uma thread do seu Mac para uma máquina fornecida pelo ytimesy, e ela continua trabalhando com o seu computador desligado. O T3 Code e o Orca também rodam agentes fora do seu notebook, em máquinas ou contas de nuvem que você configura.
 
-Se você quer uma interface única sobre agentes que já usa, os dois são boas escolhas, e ambos têm apps para Windows, Linux e celular, que o ytimesy ainda não tem. Comparação feita a partir do README e da documentação de cada projeto em 27 de dezembro de 2026.
+Se você quer uma interface única sobre agentes que já usa, os dois são boas escolhas, e ambos têm apps para Windows, Linux e iOS, que o ytimesy ainda não tem. Comparação feita a partir do README e da documentação de cada projeto em 27 de dezembro de 2026.
 
 ## Como funciona
 

@@ -9,31 +9,33 @@
 
 # ytimesy
 
-### The coding agent app that builds its own features.
+### A team of coding agents on the plan you already pay for.
 
-<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="Download app for macOS" width="180"></a>
+<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="Download app for macOS" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="Download app for Android" width="180"></a> <img src="docs/images/ios-soon.svg" alt="iOS app coming soon" width="180">
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
 [![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
 
-[**Website**](https://ytimesy.com) · [**Download for Mac**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Architecture**](docs/architecture.md) · [**Contributing**](CONTRIBUTING.md)
+[**Website**](https://ytimesy.com) · [**Download for Mac**](https://ytimesy.com/download/mac) · [**Android**](https://ytimesy.com/download/android) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Architecture**](docs/architecture.md) · [**Contributing**](CONTRIBUTING.md)
 
-**Our own harness, on the Claude, ChatGPT or Grok plan you already have.** Run a team of agents on your Mac or on our cloud machines, and control both from any browser.
+**Our own harness. Your Claude, ChatGPT or Grok plan.** Run a team of agents on your Mac or on our cloud machines, and control both from any browser or your Android phone.
 
-Missing a feature? Ask, and the app builds it. Every project also gets a **Super agent** that splits the work, checks on it and asks you when something needs a decision.
+Every project gets a **Super agent** that splits the work, checks on it and asks you when something needs a decision.
 
-<img src="docs/images/hero.svg" alt="The ytimesy app with the Super agent and its threads. A request is typed and the whole app changes into that look: giant planets, a manga page, a summer evening, a 16-bit village, and back to classic" width="900">
+<img src="docs/images/hero.webp" alt="The Super agent starts three threads, which show as working on the right. One thread opens with its commands, code, diff and passing tests. Back in the Super agent, one question is answered and all three finish" width="900">
 
 </div>
 
 ---
 
-## Download the desktop app
+## Download the apps
 
 [**Download for Mac**](https://ytimesy.com/download/mac) (Apple silicon) · [Intel Mac](https://ytimesy.com/download) · [All versions](https://github.com/y-times-y/ytimesy/releases)
 
-Open the `.dmg`, drag ytimesy to Applications, open it and sign in. Windows and Linux are not available yet. The app updates itself: when a new version is ready, a note at the bottom right offers **Restart to update** or **Remind me later**.
+Open the `.dmg`, drag ytimesy to Applications, open it and sign in. The app updates itself: when a new version is ready, a note at the bottom right offers **Restart to update** or **Remind me later**.
+
+On Android, open the [Android download](https://ytimesy.com/download/android) on your phone. iOS is coming soon; Windows and Linux are not available yet.
 
 What the desktop app adds to ytimesy:
 
@@ -100,7 +102,7 @@ One toggle moves a thread from your Mac to its own cloud machine. It keeps worki
 - **New features by asking.** Say what you want in the app, and it adds the panel, page, command or tool. In T3 Code an agent can restyle the app, and larger changes mean running your own fork. Orca has plugins you install or write.
 - **Cloud machines included.** One toggle moves a thread from your Mac to a machine ytimesy provides, and it keeps working while your computer is off. T3 Code and Orca can also run agents away from your laptop, on machines or cloud accounts you set up.
 
-If you want one interface over agents you already run, both are good choices, and both have Windows, Linux and phone apps that ytimesy does not have yet. Compared from each project's README and docs on 27 December 2026.
+If you want one interface over agents you already run, both are good choices, and both have Windows, Linux and iOS apps that ytimesy does not have yet. Compared from each project's README and docs on 27 December 2026.
 
 ## How it works
 
