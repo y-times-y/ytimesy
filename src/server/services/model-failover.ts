@@ -24,6 +24,7 @@ import {
 	nextTurnFailover,
 	prepaidKind,
 	type RouteLabel,
+	refusedRouteKeys,
 	routeConnectionKey,
 	routeKey,
 	SUBSCRIPTION_KEY,
@@ -38,6 +39,7 @@ import { hasClaudeSubscription } from "../adapters/claude-subscription";
 import { codexSubscriptionCatalog } from "../adapters/codex-subscription";
 import { listModelConnections } from "../adapters/model-connections";
 import { loadModelFailoverPreferences } from "../adapters/model-failover-preferences";
+import { rememberModelRefusal } from "../adapters/model-refusals";
 import {
 	lastSettledTurnFailover,
 	planSpentUntil,
@@ -105,6 +107,9 @@ export function apiFailoverConnections(
 		provider: connection.provider,
 		baseUrl: connection.baseUrl,
 		revision: connection.revision,
+		...(connection.refusedModels
+			? { refusedModels: connection.refusedModels }
+			: {}),
 		// A subscription waiting for the user to sign in again serves nothing.
 		models: (connection.subscription &&
 		connection.subscription.status !== "ready"
@@ -196,6 +201,12 @@ export async function planModelFailover(input: {
 	const previous = turnFailover(turn.failover);
 	const original = chosenRoute(turn);
 	const serving = previous?.route ?? original;
+	if (input.reason === "no-allowance" && serving.connectionId)
+		await rememberModelRefusal(turn.user_id, {
+			connectionId: serving.connectionId,
+			connectionRevision: serving.connectionRevision,
+			modelId: serving.modelId,
+		});
 	const preferences = await loadModelFailoverPreferences(turn.user_id);
 	const policy = turnFailoverPolicy({
 		enabled: preferences.enabled,
@@ -225,7 +236,12 @@ export async function planModelFailover(input: {
 		original,
 		connections: fallbackConnections,
 		order: preferences.connectionOrder,
-		tried: [...(previous?.tried ?? []), routeKey(original), routeKey(serving)],
+		tried: [
+			...(previous?.tried ?? []),
+			routeKey(original),
+			routeKey(serving),
+			...refusedRouteKeys(connections),
+		],
 		excludedConnections: excludedFailoverConnections(
 			previous,
 			serving,
@@ -258,12 +274,15 @@ export async function planModelFailover(input: {
 
 /**
  * A turn the user explicitly continued on a fallback (the "Continue on …"
- * answer): it starts on that route, with the chosen one already tried.
+ * answer): it starts on that route, with the chosen one already tried. A
+ * person may continue on a model their account was refused for; `automatic`
+ * (nobody chose it now) may not.
  */
 export async function pinnedTurnFailover(
 	userId: string,
 	original: ModelRoute,
 	key: string,
+	automatic = false,
 ): Promise<TurnFailover> {
 	const connections = await failoverConnections(userId);
 	const preferences = await loadModelFailoverPreferences(userId);
@@ -271,7 +290,10 @@ export async function pinnedTurnFailover(
 		original,
 		connections,
 		order: preferences.connectionOrder,
-		tried: [routeKey(original)],
+		tried: [
+			routeKey(original),
+			...(automatic ? refusedRouteKeys(connections) : []),
+		],
 	}).find((row) => routeKey(row.route) === key);
 	if (!candidate)
 		throw new Error(
@@ -311,7 +333,7 @@ export async function stickyTurnFailover(
 			now: Date.now(),
 		});
 		if (!key) return undefined;
-		const failover = await pinnedTurnFailover(userId, original, key);
+		const failover = await pinnedTurnFailover(userId, original, key, true);
 		console.info(
 			JSON.stringify({ event: "turn.started_on_fallback", sessionId }),
 		);

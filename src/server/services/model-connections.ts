@@ -21,6 +21,7 @@ import {
 	saveModelConnection,
 } from "#/server/adapters/model-connections";
 import { modelEndpointTransport } from "#/server/adapters/model-endpoint";
+import { forgettingModelRefusal } from "#/server/adapters/model-refusals";
 import { devAllowsAnyModel } from "#/server/adapters/openrouter-official";
 import { seal, unseal } from "#/server/auth/token-vault";
 import {
@@ -135,16 +136,22 @@ export async function connectionModelAccess(
 	userId: string,
 	connection: StoredModelConnection,
 	transport: typeof globalThis.fetch,
+	modelId: string,
 ): Promise<{ apiKey: string; fetch: typeof globalThis.fetch }> {
 	if (!connection.subscription)
 		return {
 			apiKey: await connectionApiKey(userId, connection),
-			fetch: transport,
+			fetch: forgettingModelRefusal(userId, connection, modelId, transport),
 		};
 	await xaiSubscriptionAccessToken(userId, connection.id);
 	return {
 		apiKey: SUBSCRIPTION_KEY_PLACEHOLDER,
-		fetch: xaiSubscriptionFetch(userId, connection.id, transport),
+		fetch: forgettingModelRefusal(
+			userId,
+			connection,
+			modelId,
+			xaiSubscriptionFetch(userId, connection.id, transport),
+		),
 	};
 }
 
@@ -166,6 +173,7 @@ export function verifyApiModel(
 				userId,
 				connection,
 				transport.fetch,
+				modelId,
 			);
 			const model = connectedLanguageModel(
 				{ ...connection, apiKey: access.apiKey, modelId },

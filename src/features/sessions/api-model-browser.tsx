@@ -119,6 +119,9 @@ export function ApiModelBrowser({
 					...model,
 					author: modelAuthor,
 					connectionId: connection.id,
+					refused: connection.refusedModels?.includes(model.id)
+						? `${connection.subscription ? "Your Grok plan" : "This key"} refused this model a little while ago. You can still try it.`
+						: undefined,
 				})),
 		);
 	});
@@ -320,7 +323,12 @@ export function ApiModelBrowser({
 									? model.label
 									: `${AUTHOR_LABELS[model.author] ?? model.author} · ${model.label}`}
 							</span>
-							<ModelRowMeta priceId={model.id} plan={plan} selected={chosen} />
+							<ModelRowMeta
+								priceId={model.id}
+								plan={plan}
+								selected={chosen}
+								refused={model.refused}
+							/>
 						</button>
 						{renderFavorite?.(route, model.label)}
 						<ModelInfoButton spec={spec} />

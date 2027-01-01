@@ -51,6 +51,7 @@ import {
 import { database } from "./database";
 import { localDeviceActive, touchLocalDevice } from "./local-devices";
 import { loadModelConnection } from "./model-connections";
+import { forgetModelRefusal } from "./model-refusals";
 import { deliverNextSuggestion } from "./next-suggestion-delivery";
 import { queuedMessageSentNow } from "./peer-inbox-observation";
 import {
@@ -520,6 +521,7 @@ export async function authorizeTurnBoxModel(
 			subscription: "xai",
 			baseUrl: connection.baseUrl,
 			send: (url, init) => scope(() => send(url, init)),
+			...servedModel(grant.userId, connection, scope),
 		};
 	}
 	return {
@@ -528,6 +530,7 @@ export async function authorizeTurnBoxModel(
 		provider: connection.provider,
 		baseUrl: connection.baseUrl,
 		apiKey: await connectionApiKey(grant.userId, connection),
+		...servedModel(grant.userId, connection, scope),
 		...extraOrigin(
 			permittedLoadModelOrigin(
 				grant.userId,
@@ -537,6 +540,26 @@ export async function authorizeTurnBoxModel(
 		),
 	};
 }
+
+/** Clears a remembered refusal once its model answers; absent when nothing is remembered. */
+const servedModel = (
+	userId: string,
+	connection: {
+		readonly id: string;
+		readonly refusedModels?: readonly string[];
+	},
+	scope: <T>(run: () => Promise<T>) => Promise<T>,
+) => {
+	const refused = connection.refusedModels;
+	return refused?.length
+		? {
+				served: async (model: string) => {
+					if (refused.includes(model))
+						await scope(() => forgetModelRefusal(userId, connection.id, model));
+				},
+			}
+		: {};
+};
 
 const extraOrigin = (origin: string | undefined) =>
 	origin ? { permittedOrigin: origin } : {};

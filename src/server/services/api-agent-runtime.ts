@@ -166,6 +166,7 @@ async function prepareApiModel<T>(
 					input.userId,
 					connection as StoredModelConnection,
 					(transport as NonNullable<typeof transport>).fetch,
+					input.modelId,
 				);
 		return await run(
 			await apiModelRuntime(

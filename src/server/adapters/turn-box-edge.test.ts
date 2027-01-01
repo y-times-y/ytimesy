@@ -8,7 +8,9 @@ const mocks = vi.hoisted(() => ({
 	subscriptionFetch: vi.fn(),
 	xaiSend: vi.fn(),
 	xaiFetch: vi.fn(),
+	forget: vi.fn(async () => undefined),
 }));
+vi.mock("./model-refusals", () => ({ forgetModelRefusal: mocks.forget }));
 vi.mock("./database", () => ({
 	database: () => ({ query: async () => ({ rows: mocks.rows }) }),
 }));
@@ -162,5 +164,35 @@ describe("authorizeTurnBoxModel: which route a turn is", () => {
 			connectionKind: "key",
 			apiKey: "sk-real",
 		});
+	});
+
+	it("clears a remembered refusal when the model answers, and asks for no such work otherwise", async () => {
+		mocks.rows = [{ connection_id: "g1", connection_revision: "r" }];
+		const plan = {
+			id: "g1",
+			provider: "compatible",
+			baseUrl: "https://api.x.ai/v1",
+			subscription: { provider: "xai", status: "ready" },
+		};
+		const key = {
+			id: "c1",
+			provider: "openai",
+			baseUrl: "https://api.openai.com/v1",
+		};
+		for (const connection of [plan, key]) {
+			mocks.connection = connection;
+			expect(await authorizeTurnBoxModel(grant, scope)).not.toHaveProperty(
+				"served",
+			);
+			mocks.connection = { ...connection, refusedModels: ["grok-4.7"] };
+			mocks.forget.mockClear();
+			const answer = (await authorizeTurnBoxModel(grant, scope)) as {
+				served: (model: string) => Promise<unknown>;
+			};
+			await answer.served("grok-4.6");
+			expect(mocks.forget).not.toHaveBeenCalled();
+			await answer.served("grok-4.7");
+			expect(mocks.forget).toHaveBeenCalledWith("u", connection.id, "grok-4.7");
+		}
 	});
 });

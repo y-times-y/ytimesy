@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PublicModelConnection } from "#/domain/model-connection";
+import { refusedModelIds } from "#/domain/model-refusals";
 import {
 	grokPlanModels,
 	xaiSubscriptionEnabled,
@@ -10,7 +11,7 @@ import { requestMemo } from "./request-memo";
 export type StoredModelConnection = PublicModelConnection & {
 	sealedCredential: string;
 };
-const PUBLIC_COLUMNS = `id,provider,label,base_url as "baseUrl",models,revision,
+const PUBLIC_COLUMNS = `id,provider,label,base_url as "baseUrl",models,revision,plan_usage->'modelRefusals' as "modelRefusals",
 	case when kind='xai-subscription' then jsonb_build_object('provider','xai','status',status) end as subscription`;
 
 /** A SuperGrok subscription row exists only for its feature switch: off, nothing reads it. */
@@ -19,14 +20,20 @@ function visibleKinds() {
 }
 
 function publicRow<T extends PublicModelConnection>(
-	row: T & { subscription?: PublicModelConnection["subscription"] | null },
+	row: T & {
+		subscription?: PublicModelConnection["subscription"] | null;
+		modelRefusals?: unknown;
+	},
 ): T {
-	const { subscription, ...rest } = row;
-	return (
-		subscription
-			? { ...rest, models: grokPlanModels(rest.models ?? []), subscription }
-			: rest
-	) as T;
+	const { subscription, modelRefusals, ...rest } = row;
+	const refusedModels = refusedModelIds(modelRefusals, Date.now());
+	return {
+		...rest,
+		...(subscription
+			? { models: grokPlanModels(rest.models ?? []), subscription }
+			: {}),
+		...(refusedModels ? { refusedModels } : {}),
+	} as unknown as T;
 }
 
 export async function listModelConnections(
@@ -73,7 +80,7 @@ export async function saveModelConnection(
 	];
 	const result = replacing
 		? await database().query(
-				`update model_connection set provider=$3,label=$4,base_url=$5,sealed_credential=$6,models=$7::jsonb,revision=$8,updated_at=now() where id=$1 and user_id=$2 and kind='key' returning id`,
+				`update model_connection set provider=$3,label=$4,base_url=$5,sealed_credential=$6,models=$7::jsonb,revision=$8,plan_usage=null,updated_at=now() where id=$1 and user_id=$2 and kind='key' returning id`,
 				values,
 			)
 		: await database().query(

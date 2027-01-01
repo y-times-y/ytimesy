@@ -10,6 +10,12 @@ const PLAN = "22222222-2222-4222-8222-222222222222";
 const mocks = vi.hoisted(() => ({
 	saved: [] as object[],
 	connections: [] as object[],
+	remembered: [] as unknown[][],
+}));
+vi.mock("../adapters/model-refusals", () => ({
+	rememberModelRefusal: async (...args: unknown[]) => {
+		mocks.remembered.push(args);
+	},
 }));
 vi.mock("../adapters/database", () => ({
 	database: () => ({
@@ -71,6 +77,7 @@ const spentPlan = (child = false) =>
 
 beforeEach(() => {
 	mocks.saved = [];
+	mocks.remembered = [];
 	mocks.connections = [paidKey];
 });
 
@@ -101,4 +108,60 @@ it("keeps the choice of a person who saved one", async () => {
 		kind: "switch",
 		candidate: { connectionKey: GATEWAY, paid: true },
 	});
+});
+
+// Grok answered "your limit for this model is 0" a while ago (2027-01-01): a
+// turn is not sent there again just to be refused.
+it("passes over a model the plan was refused for, and asks before the paid key at once", async () => {
+	mocks.connections = [paidKey, { ...otherPlan, refusedModels: ["grok-4.7"] }];
+	expect(await spentPlan()).toMatchObject({
+		kind: "ask",
+		candidate: { connectionKey: GATEWAY, paid: true },
+	});
+	expect(mocks.remembered).toEqual([]);
+});
+
+it("still uses the connection's other models", async () => {
+	const opus = "anthropic/claude-opus-5.5";
+	mocks.connections = [
+		{
+			...paidKey,
+			models: [model, { ...model, id: opus, label: opus }],
+			refusedModels: [model.id],
+		},
+	];
+	expect(await spentPlan()).toMatchObject({
+		candidate: { connectionKey: GATEWAY, route: { modelId: opus } },
+	});
+});
+
+it("remembers the refusal, with failover on or off", async () => {
+	const refusedTurn = () =>
+		planModelFailover({
+			turn: {
+				id: "t1",
+				session_id: "s1",
+				user_id: "someone",
+				connection_id: PLAN,
+				connection_revision: "sg-rev",
+				model_id: "grok-4.7",
+				settings: {},
+				failover: null,
+			} as never,
+			reason: "no-allowance",
+			evaluation: false,
+			child: false,
+			allowCustom: true,
+		});
+	mocks.connections = [paidKey, otherPlan];
+	await refusedTurn();
+	mocks.saved = [
+		{ enabled: false, ask_before_paid: true, connection_order: [] },
+	];
+	await refusedTurn();
+	const entry = [
+		"someone",
+		{ connectionId: PLAN, connectionRevision: "sg-rev", modelId: "grok-4.7" },
+	];
+	expect(mocks.remembered).toEqual([entry, entry]);
 });

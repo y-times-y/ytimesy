@@ -112,6 +112,8 @@ export type PublicModelConnection = {
 		readonly provider: "xai";
 		readonly status: XaiSubscriptionStatus;
 	};
+	/** Models its account was refused for within the hour (model-refusals.ts): still pickable, never switched to. */
+	readonly refusedModels?: readonly string[];
 };
 
 type ApiModelReasoning = {

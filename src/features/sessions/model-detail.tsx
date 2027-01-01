@@ -63,6 +63,7 @@ export function ModelRowMeta({
 	selected,
 	note,
 	priceTitle,
+	refused,
 }: {
 	priceId: string;
 	plan: boolean;
@@ -71,10 +72,17 @@ export function ModelRowMeta({
 	note?: string;
 	/** The price cell's tooltip ("Billed to your own key"). */
 	priceTitle?: string;
+	/** The account was refused for this model a while ago: said in place of the price, with why on hover. */
+	refused?: string;
 }) {
-	const price = note ? null : modelPriceDisplay(priceId, plan);
+	const price = note || refused ? null : modelPriceDisplay(priceId, plan);
 	return (
 		<>
+			{refused ? (
+				<span className="model-picker-note" title={refused}>
+					Not allowed right now
+				</span>
+			) : null}
 			{note ? (
 				<span className="model-row-price" data-plan>
 					{note}

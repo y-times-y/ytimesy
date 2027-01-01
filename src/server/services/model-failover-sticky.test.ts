@@ -30,7 +30,9 @@ vi.mock("../adapters/codex-subscription", () => ({
 	codexSubscriptionCatalog: mocks.codexCatalog,
 }));
 
-const { stickyTurnFailover } = await import("./model-failover");
+const { pinnedTurnFailover, stickyTurnFailover } = await import(
+	"./model-failover"
+);
 const { routeKey } = await import("#/domain/model-failover");
 
 const claude = {
@@ -97,4 +99,31 @@ it("never blocks a send: a failing read starts the turn on its route", async () 
 	mocks.spent.mockRejectedValue(new Error("database down"));
 	mocks.last.mockResolvedValue(null);
 	expect(await stickyTurnFailover("user", "session", claude)).toBeUndefined();
+});
+
+it("does not start on a fallback its account was refused for, but the person may still continue on it", async () => {
+	const grok = {
+		id: "22222222-2222-4222-8222-222222222222",
+		provider: "compatible",
+		label: "SuperGrok",
+		baseUrl: "https://api.x.ai/v1",
+		revision: "sg-rev",
+		models: [
+			{ id: "grok-4.7", label: "Grok 4.7", toolStreamingVerified: true },
+		],
+		subscription: { provider: "xai", status: "ready" },
+	};
+	mocks.connections.mockResolvedValue([grok]);
+	mocks.last.mockResolvedValue(await lastTurnMovedTo("grok-4.7"));
+	expect(
+		(await stickyTurnFailover("user", "session", claude))?.route.modelId,
+	).toBe("grok-4.7");
+	mocks.connections.mockResolvedValue([
+		{ ...grok, refusedModels: ["grok-4.7"] },
+	]);
+	expect(await stickyTurnFailover("user", "session", claude)).toBeUndefined();
+	expect(
+		(await pinnedTurnFailover("user", claude, `${grok.id}|grok-4.7`)).route
+			.modelId,
+	).toBe("grok-4.7");
 });

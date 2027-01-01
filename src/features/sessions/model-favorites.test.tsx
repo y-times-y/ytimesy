@@ -89,6 +89,47 @@ describe("model favorite controls", () => {
 		},
 	);
 
+	it("marks a model the Grok plan was refused for, and still lets the person pick it", () => {
+		const client = new QueryClient();
+		const plan: PublicModelConnection = {
+			id: "33333333-3333-4333-8333-333333333333",
+			label: "Grok",
+			revision: "fixture",
+			provider: "compatible",
+			baseUrl: "https://api.x.ai/v1",
+			models: ["grok-4.7", "grok-4.6"].map((id) => ({
+				id,
+				label: id,
+				toolStreamingVerified: true,
+			})),
+			subscription: { provider: "xai", status: "ready" },
+			refusedModels: ["grok-4.7"],
+		};
+		client.setQueryData(["model-connections"], [plan]);
+		client.setQueryData(["browse-models"], []);
+		const html = renderToStaticMarkup(
+			createElement(
+				QueryClientProvider,
+				{ client },
+				createElement(ApiModelBrowser, {
+					author: "x-ai",
+					search: "",
+					source: "plan",
+					onSelect: () => {},
+				}),
+			),
+		);
+		const [, ...rows] = html.split('<div class="model-picker-row"');
+		const marked = rows.filter((row) => row.includes("Not allowed right now"));
+		expect(rows.length).toBeGreaterThan(1);
+		expect(marked).toHaveLength(1);
+		expect(marked[0]).toContain("Grok 4.7");
+		expect(marked[0]).toContain(
+			"Your Grok plan refused this model a little while ago. You can still try it.",
+		);
+		expect(marked[0]).not.toMatch(/disabled/);
+	});
+
 	it("lists favorites from every saved API connection, not just the preferred one", () => {
 		const client = new QueryClient();
 		const connection = (id: string, label: string): PublicModelConnection => ({

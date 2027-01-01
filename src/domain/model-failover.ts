@@ -152,7 +152,18 @@ export type FailoverConnection = {
 	readonly revision: string;
 	/** What this connection can serve now; empty when its catalog is unreachable. */
 	readonly models: readonly FailoverModel[];
+	/** Models its account was refused for a while ago: no turn switches to them by itself. */
+	readonly refusedModels?: readonly string[];
 };
+
+/** The routes (`routeKey`) no turn switches to by itself: their account was refused for them. */
+export function refusedRouteKeys(
+	connections: readonly FailoverConnection[],
+): string[] {
+	return connections.flatMap((row) =>
+		(row.refusedModels ?? []).map((modelId) => `${row.key}|${modelId}`),
+	);
+}
 
 export function failoverConnectionKind(connection: {
 	provider: ModelProvider;

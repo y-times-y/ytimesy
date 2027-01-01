@@ -98,6 +98,44 @@ describe("turn box model proxy", () => {
 		expect(init.redirect).toBe("manual");
 	});
 
+	it("says which model was served, for a key and a plan alike, and only when it was", async () => {
+		const served = vi.fn(async (_model: string) => undefined);
+		const key = await setup(ok({ served }));
+		const answer = await key.run();
+		expect(await answer.text()).toBe("data: hi\n\n");
+		expect(served.mock.calls).toEqual([["m"]]);
+		// The provider still gets the whole request.
+		const sent = (key.upstream.mock.calls[0] as [string, RequestInit])[1];
+		expect(await new Response(sent.body).text()).toBe('{"model":"m"}');
+		const google = await setup(
+			ok({
+				served,
+				provider: "google",
+				baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+			}),
+			"models/gemini-x:streamGenerateContent",
+		);
+		await google.run();
+		expect(served).toHaveBeenLastCalledWith("gemini-x");
+		served.mockClear();
+		const plan = (status: number) =>
+			setup({
+				kind: "ok",
+				connectionKind: "subscription",
+				subscription: "xai",
+				baseUrl: "https://api.x.ai/v1",
+				send: async () => new Response("{}", { status }),
+				served,
+			});
+		await (await plan(429)).run();
+		expect(served).not.toHaveBeenCalled();
+		await (await plan(200)).run();
+		expect(served.mock.calls).toEqual([["m"]]);
+		// Clearing a memory that fails never fails the answer.
+		served.mockRejectedValueOnce(new Error("database down"));
+		expect((await (await plan(200)).run()).status).toBe(200);
+	});
+
 	it("uses each provider's key header", async () => {
 		const anthropic = await setup(
 			ok({ provider: "anthropic", baseUrl: "https://api.anthropic.com/v1" }),

@@ -154,6 +154,7 @@ vi.mock("../adapters/claude-subscription", () => ({
 vi.mock("../services/claude-code-turn", () => ({
 	claudeCodeBridgeToolSet: () => ({}),
 	runClaudeCodeTurnStep: vi.fn(),
+	leavesClaudeCodeRunning: () => false,
 	stopClaudeCodeTurnRun: mocks.stopClaudeCode,
 }));
 vi.mock("../adapters/model-connections", () => {
@@ -893,6 +894,81 @@ it("moves a refused Claude Code turn to the ChatGPT plan before a paid key, and 
 	} finally {
 		delete process.env.YTIMESY_CLAUDE_SUBSCRIPTION_ENABLED;
 		connections.listModelConnections.mockResolvedValue([openRouter]);
+	}
+});
+
+it("asks about the paid key right away when the Claude plan is spent and Grok was refused earlier: no Grok request", async () => {
+	process.env.YTIMESY_CLAUDE_SUBSCRIPTION_ENABLED = "1";
+	const connections = vi.mocked(await import("../adapters/model-connections"));
+	const auth = vi.mocked(await import("../auth/codex-managed-auth"));
+	const claude = vi.mocked(await import("../services/claude-code-turn"));
+	const [openRouter] = await connections.listModelConnections("owner");
+	const grok = {
+		id: "22222222-2222-4222-8222-222222222222",
+		provider: "compatible" as const,
+		label: "Grok",
+		baseUrl: "https://api.x.ai/v1",
+		revision: "grok-rev",
+		models: [
+			{ id: "grok-4.7", label: "Grok 4.7", toolStreamingVerified: true },
+		],
+		subscription: { provider: "xai" as const, status: "ready" as const },
+	};
+	mocks.preferences.mockResolvedValue({
+		enabled: true,
+		askBeforePaid: true,
+		connectionOrder: [],
+	});
+	mocks.claudeStatus.mockResolvedValue({ status: "ready" });
+	mocks.owner.mockResolvedValue({
+		id: "session",
+		userId: "owner",
+		projectId: "project",
+		harness: "api",
+		parentSessionId: null,
+		taskAccess: null,
+		providerRef: "vm-1",
+	});
+	auth.hasManagedCodexAuth.mockResolvedValue(false);
+	claude.runClaudeCodeTurnStep.mockRejectedValue(
+		new SubscriptionUsageLimitReached(null),
+	);
+	const turn: ApiTurn = {
+		...codexTurn(),
+		connection_revision: claudeCodeTurnRevision(),
+		model_id: "claude-opus-5-5",
+	};
+	try {
+		// Without the memory the turn goes to Grok, which refuses again.
+		connections.listModelConnections.mockResolvedValue([openRouter, grok]);
+		expect(await runApiTurn({} as WorkspaceMachines, turn, step(1))).toBe(
+			"continue",
+		);
+		expect((afterCheckpoint(turn).failover as TurnFailover).route.modelId).toBe(
+			"grok-4.7",
+		);
+
+		mocks.finalize.mockClear();
+		connections.listModelConnections.mockResolvedValue([
+			openRouter,
+			{ ...grok, refusedModels: ["grok-4.7"] },
+		]);
+		const state = await runApiTurn({} as WorkspaceMachines, turn, step(1));
+		expect(state).not.toBe("continue");
+		const items = mocks.finalize.mock.calls.at(-1)?.[2] as SessionItem[];
+		const asked = items.find((item) => item.kind === "modelSwitch");
+		expect(asked).toMatchObject({
+			state: "awaitingApproval",
+			reason: "usage-limit",
+		});
+		expect(JSON.stringify(asked)).toContain("OpenRouter");
+		expect(JSON.stringify(items)).not.toContain("Grok");
+		expect(mocks.apiStep).not.toHaveBeenCalled();
+	} finally {
+		delete process.env.YTIMESY_CLAUDE_SUBSCRIPTION_ENABLED;
+		connections.listModelConnections.mockResolvedValue([openRouter]);
+		auth.hasManagedCodexAuth.mockResolvedValue(true);
+		claude.runClaudeCodeTurnStep.mockReset();
 	}
 });
 

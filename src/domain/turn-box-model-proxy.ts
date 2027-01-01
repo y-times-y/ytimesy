@@ -56,6 +56,31 @@ const MAX_SUBSCRIPTION_BODY_BYTES = 8 * 1024 * 1024;
 /** Only these paths of the Codex backend are served (native compaction is not run through the subscription transport). */
 const CODEX_PATHS = new Set(["/codex/responses"]);
 
+/** Told which model just answered; set only while the connection has a refused model remembered. */
+type ServedModel = (model: string) => Promise<unknown>;
+
+/** The model a request names: in its body, or in the path of Google's API. */
+function requestedModel(path: string, body: string): string | null {
+	const named = /^\/models\/([^/:?]+):/.exec(path)?.[1];
+	if (named) return decodeURIComponent(named);
+	try {
+		const { model } = JSON.parse(body) as { model?: unknown };
+		return typeof model === "string" ? model : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Never fails the answer it follows. */
+async function reportServed(
+	served: ServedModel | undefined,
+	response: Response,
+	model: string | null,
+) {
+	if (served && model && response.ok)
+		await served(model).catch(() => undefined);
+}
+
 export type TurnBoxModelAuthorization =
 	/**
 	 * A subscription route: the edge, which holds the OAuth tokens, sends the
@@ -69,6 +94,7 @@ export type TurnBoxModelAuthorization =
 			readonly subscription: keyof typeof SUBSCRIPTION_ORIGINS;
 			readonly baseUrl: string;
 			readonly send: (url: string, init: RequestInit) => Promise<Response>;
+			readonly served?: ServedModel;
 	  }
 	| {
 			readonly kind: "ok";
@@ -79,6 +105,7 @@ export type TurnBoxModelAuthorization =
 			readonly apiKey: string;
 			/** One extra origin this grant may reach (load tests only: load-model-origin.ts). */
 			readonly permittedOrigin?: string;
+			readonly served?: ServedModel;
 	  }
 	/** The lease is gone, or the turn has no API-key connection. */
 	| { readonly kind: "refused"; readonly status: 401 | 403 | 429 };
@@ -284,6 +311,15 @@ export async function proxyTurnBoxModel(
 	))
 		headers.set(name, value);
 	const target = `${authorization.baseUrl.replace(/\/+$/, "")}${path}`;
+	const model = authorization.served
+		? requestedModel(
+				path,
+				await request
+					.clone()
+					.text()
+					.catch(() => ""),
+			)
+		: null;
 	let response: Response;
 	try {
 		response = await (options.upstream ?? fetch)(target, {
@@ -305,6 +341,7 @@ export async function proxyTurnBoxModel(
 	}
 	if (response.status >= 400)
 		await logUpstreamError(response, authorization, log);
+	await reportServed(authorization.served, response, model);
 	const forwarded = new Headers({ "cache-control": "no-store" });
 	for (const [name, value] of response.headers) {
 		const lower = name.toLowerCase();
@@ -425,6 +462,12 @@ async function proxySubscription(
 		)
 			forwarded.set(name, value);
 	}
+	if (authorization.served)
+		await reportServed(
+			authorization.served,
+			response,
+			requestedModel(path, body),
+		);
 	// The stream is handed through untouched: no buffering, no transform.
 	return new Response(response.body, {
 		status: response.status,
