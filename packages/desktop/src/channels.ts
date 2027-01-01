@@ -17,6 +17,7 @@ export const CHANNELS = {
 	localPair: "ytimesy:local-pair",
 	localUnpair: "ytimesy:local-unpair",
 	localTurnOff: "ytimesy:local-turn-off",
+	localSetChatAccess: "ytimesy:local-set-chat-access",
 	localSetKey: "ytimesy:local-set-key",
 	localAddFolder: "ytimesy:local-add-folder",
 	localMemoryLoad: "ytimesy:local-memory-load",

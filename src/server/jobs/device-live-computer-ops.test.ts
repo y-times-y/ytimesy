@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	argsDigest,
 	COMPUTER_LIST_CHAT,
@@ -15,6 +18,7 @@ import {
 	generateTurnBoxKeyPair,
 	issueReadRequest,
 } from "#/domain/turn-box-grant";
+import { ReadApprovalCenter } from "../../../packages/desktop/src/local/read-approvals";
 import {
 	type LiveReadHandler,
 	LiveReadService,
@@ -445,5 +449,64 @@ describe("stop and place", () => {
 		).toMatchObject({
 			code: "unsupported",
 		});
+	});
+});
+
+describe("another device on the same account, with the computer's own rule (read-approvals.ts)", () => {
+	let directory: string;
+	beforeEach(() => {
+		directory = fs.mkdtempSync(path.join(os.tmpdir(), "yt-ops-access-"));
+	});
+	afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
+	const ruled = async (remoteReads = true) => {
+		const ask = vi.fn(async () => false);
+		const center = new ReadApprovalCenter({ directory, ask });
+		const t = await setup({
+			remoteReads,
+			decide: (viewer, hold) => center.decide(viewer, hold),
+		});
+		const send = async () =>
+			t.run(
+				await t.request({
+					op: "send",
+					chatId: CHAT,
+					args: {
+						messageId: "message-0101",
+						sealed: await t.sealed(CHAT, "message-0101"),
+					},
+				}),
+			);
+		const stop = async () =>
+			t.run(await t.request({ op: "stop", chatId: CHAT }));
+		return { t, ask, send, stop };
+	};
+
+	it("messages and stops a chat with no question", async () => {
+		const { t, ask, send, stop } = await ruled();
+		expect((await send()).terminal?.t).toBe("end");
+		expect((await stop()).terminal?.t).toBe("end");
+		expect(t.calls.send).toHaveLength(1);
+		expect(t.calls.stop).toEqual([CHAT]);
+		expect(ask).not.toHaveBeenCalled();
+	});
+
+	it("does neither while the computer lets no other device in", async () => {
+		const { t, send, stop } = await ruled(false);
+		expect((await send()).terminal).toMatchObject({ code: "reads-off" });
+		expect((await stop()).terminal).toMatchObject({ code: "reads-off" });
+		expect(t.calls.send).toEqual([]);
+		expect(t.calls.stop).toEqual([]);
+	});
+
+	it("still starts no new chat without the computer's own setting for that", async () => {
+		const { t } = await ruled();
+		const place = await t.run(
+			await t.request({
+				op: "place",
+				args: { newChat: { projectId: "p1", folderId: "f1" } },
+			}),
+		);
+		expect(place.terminal).toMatchObject({ code: "starts-off" });
+		expect(t.calls.place).toEqual([]);
 	});
 });

@@ -879,6 +879,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	const pullInbox = oneAtATime(async () => {
 		const inbox = options.hub?.inbox;
 		if (!inbox || refused || stopped) return;
+		// No other device is let in: what one sent stays at the server and expires.
+		if (options.hub?.reads && !options.hub.reads.remoteReads()) return;
 		try {
 			const rows = await client.inbox();
 			const done: string[] = [];

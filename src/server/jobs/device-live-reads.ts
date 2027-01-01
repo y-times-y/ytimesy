@@ -120,7 +120,7 @@ export type ReadLogEntry = {
 
 export interface ReadApprovals {
 	/**
-	 * Whether this viewer session may read. It may ask a person (calling
+	 * Whether this viewer session may use the chats here. It may ask a person (calling
 	 * `hold` with how long the viewer should wait). It never throws: a failure
 	 * or no answer is "deny".
 	 */
@@ -140,7 +140,7 @@ export type LiveReadOptions = {
 	readonly handler: LiveReadHandler;
 	/** This computer's sealing keys, newest first: a web send is opened with the one it was sealed to. Absent: sends are refused. */
 	readonly sealingKeys?: () => readonly SealingKey[];
-	/** The per-computer setting "let my other devices read chats on this computer". */
+	/** The per-computer setting "Let my other devices use chats here". */
 	readonly remoteReads: () => boolean;
 	readonly approvals: ReadApprovals;
 	readonly now?: () => number;
@@ -479,12 +479,19 @@ export class LiveReadService {
 		}
 		// subscribe
 		const { state } = context;
-		let reason: "slow-viewer" | "max" | null = null;
-		const stop = (why: "slow-viewer" | "max") => {
+		let reason: "slow-viewer" | "max" | "reads-off" | null = null;
+		const stop = (why: "slow-viewer" | "max" | "reads-off") => {
 			reason ??= why;
 			state.abort.abort();
 		};
+		// Turned off while this stream is open: nothing more is told.
+		const closed = () => {
+			if (this.options.remoteReads()) return false;
+			stop("reads-off");
+			return true;
+		};
 		const ping = setInterval(() => {
+			if (closed()) return;
 			void this.emit({ t: "ping" }, context).then((outcome) => {
 				if (outcome === "slow-viewer") stop("slow-viewer");
 			});
@@ -498,6 +505,7 @@ export class LiveReadService {
 				chatId,
 				args.rev ?? 0,
 				async (delta) => {
+					if (closed()) return;
 					const sent = await this.emit({ t: "delta", data: delta }, context);
 					if (sent === "slow-viewer") stop("slow-viewer");
 				},
@@ -509,12 +517,12 @@ export class LiveReadService {
 		}
 		// Ended by its own time limit: a clean end (the viewer subscribes again
 		// from its revision). Cancelled by the hub (the viewer left): nothing to say.
-		if (reason === "slow-viewer") return "slow-viewer";
+		if (reason === "slow-viewer" || reason === "reads-off") return reason;
 		return reason === "max" ? "ok" : "cancelled";
 	}
 }
 
-/** The first-read approval: the default when no dialog exists (a headless runner) is to deny, never allow. */
+/** Who is let in: the default when no dialog exists (a headless runner) is to deny, never allow. */
 export const denyAllApprovals: ReadApprovals = {
 	decide: async () => "deny",
 	log: () => undefined,

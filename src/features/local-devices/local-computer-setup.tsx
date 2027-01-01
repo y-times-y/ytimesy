@@ -33,6 +33,7 @@ import { defaultComputerName } from "./computer-name";
 import {
 	pairLocalDeviceFn,
 	renewLocalDeviceFn,
+	setRemoteReadsFn,
 	setRemoteStartsFn,
 } from "./local-devices.fn";
 import { DEVICES_KEY } from "./use-computers";
@@ -45,6 +46,11 @@ const ComputerUseSection = lazy(() => import("./computer-use-section"));
 /** The switch's tooltip: what it allows, and where it can be turned on. */
 const REMOTE_STARTS_TOOLTIP =
 	"Lets the web app, your phone and your other computers start new chats here. They can run code on this computer, in the folders you picked. Off: they can still message chats already here; only this app starts new ones. It can be turned on only in the app on this computer.";
+
+const USE_CHATS_TOOLTIP =
+	"Devices signed in to your account see the chats on this computer and can message them. Off: none of them can. It can be turned on only in the app on this computer.";
+const ASK_FIRST_TOOLTIP =
+	"This computer asks once for each new browser or phone. No answer within a minute is a no.";
 
 const KEY_LABEL: Record<string, string> = {
 	anthropic: "Anthropic",
@@ -62,11 +68,12 @@ const API_KEY_PROVIDERS: LocalProvider[] = [
 
 const open = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
 
-/** What the server lists for this computer (name and its remote-starts setting). */
+/** What the server lists for this computer (its name, and what other devices may do here). */
 export type ThisComputerListing = {
 	readonly id: string;
 	readonly name: string;
 	readonly remoteStarts: boolean;
+	readonly remoteReads: boolean;
 };
 
 /** A section head like every other settings tab: a title and one short line. */
@@ -175,8 +182,8 @@ export function LocalComputerSetup({
 
 /**
  * The computer itself: its name and status. It is paired by itself
- * (this-computer.tsx), so there is no step to turn on; the one setting is
- * whether the person's other devices may start chats here. Turn off is an
+ * (this-computer.tsx), so there is no step to turn on; the settings are what
+ * the person's other devices may do here. Turn off is an
  * advanced choice and is remembered.
  */
 function ComputerSection({
@@ -190,6 +197,7 @@ function ComputerSection({
 	const queryClient = useQueryClient();
 	const pair = useServerFn(pairLocalDeviceFn);
 	const renew = useServerFn(renewLocalDeviceFn);
+	const setRemoteReads = useServerFn(setRemoteReadsFn);
 	const setRemoteStarts = useServerFn(setRemoteStartsFn);
 	const turningOn = useMutation({
 		mutationFn: async () => {
@@ -235,6 +243,24 @@ function ComputerSection({
 		},
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: DEVICES_KEY }),
 	});
+	const access = useMutation({
+		mutationFn: async (allowed: boolean) => {
+			if (!state.deviceId) return;
+			const setHere = bridge?.local?.setChatAccess;
+			// Off is true here first, whatever the network does; on needs both.
+			if (!allowed) await setHere?.({ allowed });
+			await setRemoteReads({ data: { deviceId: state.deviceId, allowed } });
+			if (allowed) await setHere?.({ allowed });
+		},
+		onSettled: () => queryClient.invalidateQueries({ queryKey: DEVICES_KEY }),
+	});
+	const asking = useMutation({
+		mutationFn: async (askFirst: boolean) => {
+			await bridge?.local?.setChatAccess?.({ askFirst });
+		},
+	});
+	const othersAllowed =
+		device?.remoteReads !== false && state.chatAccess?.allowed !== false;
 	const status = state.paired
 		? [computerStatusLine(state), state.message].filter(Boolean).join(" · ")
 		: state.autoPair === true
@@ -283,6 +309,66 @@ function ComputerSection({
 				</li>
 				{state.paired ? (
 					<>
+						<li className="settings-row">
+							<div className="settings-row-text">
+								<label
+									htmlFor="remote-reads"
+									className="settings-row-title"
+									title={USE_CHATS_TOOLTIP}
+								>
+									Let my other devices use chats here
+								</label>
+								<span className="settings-row-meta" title={USE_CHATS_TOOLTIP}>
+									See and message the chats on this computer.
+								</span>
+							</div>
+							<div className="settings-row-actions">
+								<SettingsSwitch
+									id="remote-reads"
+									size="sm"
+									checked={device ? othersAllowed : undefined}
+									disabled={access.isPending}
+									aria-label="Let my other devices use chats here"
+									onCheckedChange={(allowed) => access.mutate(allowed)}
+								/>
+							</div>
+							{access.error ? (
+								<p role="alert" className="local-error">
+									{shownError(access.error)}
+								</p>
+							) : null}
+						</li>
+						{othersAllowed && state.chatAccess ? (
+							<li className="settings-row">
+								<div className="settings-row-text">
+									<label
+										htmlFor="ask-first"
+										className="settings-row-title"
+										title={ASK_FIRST_TOOLTIP}
+									>
+										Ask before a new device can use chats here
+									</label>
+									<span className="settings-row-meta" title={ASK_FIRST_TOOLTIP}>
+										You allow each one once, on this computer.
+									</span>
+								</div>
+								<div className="settings-row-actions">
+									<SettingsSwitch
+										id="ask-first"
+										size="sm"
+										checked={state.chatAccess.askFirst}
+										disabled={asking.isPending}
+										aria-label="Ask before a new device can use chats here"
+										onCheckedChange={(askFirst) => asking.mutate(askFirst)}
+									/>
+								</div>
+								{asking.error ? (
+									<p role="alert" className="local-error">
+										{shownError(asking.error)}
+									</p>
+								) : null}
+							</li>
+						) : null}
 						<li className="settings-row">
 							<div className="settings-row-text">
 								<label

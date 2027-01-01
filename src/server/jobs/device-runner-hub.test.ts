@@ -12,6 +12,7 @@ import {
 } from "#/domain/sealed-box";
 import { FAKE_DEVICE, FAKE_TURN, fakeEdge } from "../edge/turn-box-fake-edge";
 import type { HubSocket, HubSocketFactory } from "./device-hub-client";
+import { denyAllApprovals } from "./device-live-reads";
 import { startDeviceRunner } from "./device-runner";
 import { DeviceEdgeClient } from "./turn-box-client";
 
@@ -493,5 +494,49 @@ describe("the HTTP fallback poll", () => {
 		expect(fallbackPollDelayMs(3_000, 20 * 60_000)).toBe(12_000);
 		expect(fallbackPollDelayMs(3_000, 90 * 60_000)).toBe(15_000);
 		expect(fallbackPollDelayMs(600_000, 0)).toBe(600_000);
+	});
+
+	it("are left at the server, where they expire, while no other device is let in", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const hub = fakeHub();
+		const sealing = await generateSealingKey();
+		const reads = { on: false };
+		let pulls = 0;
+		const runner = startDeviceRunner({
+			edgeUrl: EDGE,
+			identity: edge.deviceIdentity,
+			logins: { apiKey: async () => null, saveLogin: async () => undefined },
+			allowed: () => false,
+			fetch: async (url, init) => {
+				if (new URL(String(url)).pathname === DEVICE_INBOX_PATH) {
+					pulls++;
+					return Response.json({ messages: [] });
+				}
+				return edge.fetchEdge(url, init);
+			},
+			now: () => edge.state.now,
+			pollMs: 600_000,
+			hub: {
+				socket: hub.factory,
+				backoff: { minMs: 20, maxMs: 100 },
+				pingMs: 60_000,
+				livenessMs: 120_000,
+				publicKey: () => sealing.publicKey,
+				reads: {
+					handler: {} as never,
+					remoteReads: () => reads.on,
+					approvals: denyAllApprovals,
+				},
+				inbox: { keys: () => [sealing], store: async () => undefined },
+			},
+		});
+		stops.push(() => runner.stop());
+		expect(await until(() => hub.current() !== undefined)).toBe(true);
+		hub.current()?.push({ t: "wake", why: "inbox" });
+		await new Promise((r) => setTimeout(r, 80));
+		expect(pulls).toBe(0);
+		reads.on = true;
+		hub.current()?.push({ t: "wake", why: "inbox" });
+		expect(await until(() => pulls === 1)).toBe(true);
 	});
 });

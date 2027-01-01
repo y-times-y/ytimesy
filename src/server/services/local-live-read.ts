@@ -308,6 +308,8 @@ export async function sendToLocalChat(
 	if (!placed.deviceId) return json("computer-gone", 404);
 	const device = await deps.device(input.userId, placed.deviceId);
 	if (!device) return json("computer-gone", 404);
+	// "Let my other devices use chats here" is off: no reading, no messages.
+	if (!device.remoteReads) return json("reads-off", 403);
 	// The setting gates starting NEW chats here. A message into a chat that
 	// already lives on this computer (a top-level chat placed on this very
 	// device) is a follow-up and passes while it is off. A send never creates
