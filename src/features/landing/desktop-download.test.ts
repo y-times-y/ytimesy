@@ -13,6 +13,7 @@ import {
 import { DownloadPage } from "./download-page";
 
 vi.mock("./app-preview", () => ({ AppPreview: () => null }));
+vi.mock("./sign-up-link", () => ({ SignUp: () => null }));
 vi.mock("./landing-page", () => ({
 	LandingHeader: () => null,
 	SiteFooter: () => null,

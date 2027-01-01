@@ -137,21 +137,29 @@ it("draws the preview in the app's open desktop layout whatever the visitor's wi
 	);
 });
 
-it("the hero has a plain Download button and a View on GitHub button, with no menu and no client-only state", () => {
+it("the hero has each device's own button, all in the HTML, and the other places below", () => {
 	const html = renderToStaticMarkup(<LandingPage />);
 	const hero = html.slice(
 		html.indexOf("landing-hero"),
 		html.indexOf("landing-shot-frame"),
 	);
-	// One button to the download page: no chevron, no menu.
-	expect(hero).toMatch(/<a[^>]*href="\/download"[^>]*>[\s\S]*Download<\/a>/);
-	expect(hero).not.toContain("More download options");
-	expect(hero).not.toContain("landing-split");
-	// The GitHub button goes to the repository.
+	// landing-page.css shows the one for data-visitor: nothing is decided here, so nothing snaps.
+	for (const [place, label] of [
+		["mac", "Download for Mac"],
+		["android", "Download for Android"],
+		["web", "Open the web app"],
+	]) {
+		expect(hero).toMatch(
+			new RegExp(
+				`<a[^>]*landing-for-${place}"[^>]*>(?:(?!</a>)[\\s\\S])*${label}</a>`,
+			),
+		);
+		expect(hero).toContain(`landing-also-${place}`);
+	}
+	expect(hero).toContain('href="/download/android"');
+	expect(hero).toContain("Also available for");
 	expect(hero).toContain(`href="${GITHUB_URL}"`);
 	expect(hero).toContain("View on GitHub");
-	// Nothing that depends on the visitor's system is drawn (no snap when it hydrates).
-	expect(hero).not.toContain("Download for Mac");
 });
 
 it("the header leads with Download and still offers the web app", () => {
@@ -180,7 +188,9 @@ it("the page closes on Download, with the web app as the quiet second choice", (
 		html.indexOf('class="landing-close"'),
 		html.indexOf("<footer"),
 	);
-	expect(close).toMatch(/<a[^>]*href="\/download"[^>]*>[\s\S]*?Download<\/a>/);
+	expect(close).toMatch(
+		/<a[^>]*href="\/download"[^>]*>[\s\S]*?Download for Mac<\/a>/,
+	);
 	expect(close).toMatch(
 		/<a[^>]*href="\/auth\/sign-up"[^>]*>Or use the web app<\/a>/,
 	);

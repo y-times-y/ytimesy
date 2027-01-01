@@ -1,34 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Download } from "lucide-react";
 import { Wordmark } from "#/components/brand/wordmark";
 import { YtimesyBrand } from "#/features/auth/onboarding-shell";
 import { GithubMark } from "#/features/workspace/github-mark";
 import { DISCORD_URL } from "./community-links";
 import { DiscordMark } from "./discord-mark";
-import { AppleMark } from "./hero-download-buttons";
+import { NO_SEARCH } from "./sign-up-link";
 import "./landing-page.css";
-
-/** The auth route's optional search parameters, all unset. */
-const NO_SEARCH = { error: undefined, redirectTo: undefined };
-
-export function SignUp({
-	className,
-	label,
-}: {
-	className: string;
-	label: string;
-}) {
-	return (
-		<Link
-			to="/auth/$path"
-			params={{ path: "sign-up" }}
-			search={NO_SEARCH}
-			className={className}
-		>
-			{label}
-		</Link>
-	);
-}
 
 /**
  * The site's top bar: the landing page, 404 and evidence page. Download is
@@ -88,7 +66,7 @@ export function LandingHeader({ signedIn = false }: { signedIn?: boolean }) {
 								className="landing-button landing-header-download"
 								to="/download"
 							>
-								<AppleMark size={14} />
+								<Download size={14} aria-hidden="true" />
 								Download
 							</Link>
 						</>

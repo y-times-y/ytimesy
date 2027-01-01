@@ -22,6 +22,7 @@ import { AuthProviders } from "../features/auth/auth-providers";
 import { IDENTITY_OPTIONS_KEY } from "../features/auth/identity-options";
 import { readIdentityOptionsFn } from "../features/auth/identity-options.fn";
 import { LegalUpdateNotice } from "../features/auth/legal-acceptance-prompt";
+import { VISITOR_BOOT_SCRIPT } from "../features/landing/visitor-system";
 import { ThisComputerLoader } from "../features/local-devices/this-computer-loader";
 import appTokensCss from "../features/mods/app-tokens.css?url";
 import { CustomizationFlagProvider } from "../features/mods/customization-flag";
@@ -182,6 +183,11 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 				<script
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
 					dangerouslySetInnerHTML={{ __html: DIAGNOSTIC_BOOT_SCRIPT }}
+					suppressHydrationWarning
+				/>
+				<script
+					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
+					dangerouslySetInnerHTML={{ __html: VISITOR_BOOT_SCRIPT }}
 					suppressHydrationWarning
 				/>
 				{/* Suggestions turned off hide before the first paint; on, the server is told. */}

@@ -113,6 +113,43 @@
 	}
 }
 
+/* One of these shows, for the visitor's device (visitor-system.ts); a Mac's without it. */
+:root:not([data-visitor="android"]) .landing .landing-for-android,
+:root:not([data-visitor="ios"], [data-visitor="other"])
+	.landing
+	.landing-for-web,
+:root:is([data-visitor="android"], [data-visitor="ios"], [data-visitor="other"])
+	.landing
+	.landing-for-mac,
+:root:not(
+		[data-visitor="android"],
+		[data-visitor="ios"],
+		[data-visitor="other"]
+	)
+	.landing
+	.landing-also-mac,
+:root:is([data-visitor="android"]) .landing .landing-also-android,
+:root:is([data-visitor="ios"], [data-visitor="other"])
+	.landing
+	.landing-also-web {
+	display: none;
+}
+.landing-also {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 4px 16px;
+}
+.landing-also > * {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+.landing-also > a {
+	color: #b5b5b5;
+	text-decoration: none;
+}
+
 /* Buttons and chips */
 .landing-button {
 	display: inline-flex;
