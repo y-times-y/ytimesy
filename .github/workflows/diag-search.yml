@@ -7,7 +7,7 @@ jobs:
   speed:
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    strategy: { matrix: { machine: [1] } }
+    strategy: { matrix: { machine: [1, 2] } }
     steps:
       - uses: actions/checkout@v4
       - name: Programs
@@ -36,5 +36,12 @@ jobs:
       - run: |
           sudo apt-get install -y -q strace linux-tools-common "linux-tools-$(uname -r)" time >/dev/null 2>&1 || true
           sudo sysctl -w kernel.perf_event_paranoid=-1
+      - name: Build the changed ripgrep
+        run: |
+          cd /opt/s && mkdir g
+          curl -fsSL https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-gnu.tar.gz | tar xz -C g && cp "$(find g -name rg -type f)" rg16gnu
+          git clone -q --depth 1 --branch 16.0.0 https://github.com/BurntSushi/ripgrep src && cd src && git apply "$GITHUB_WORKSPACE/.github/diag/single-read.patch"
+          rustup update -q stable && cargo build -q --profile release-lto --features pcre2 && cp target/release-lto/rg ../rgmine
+          RG_SINGLE_READ=1 cargo test -q --workspace --features pcre2 2>&1 | grep -E "^test result|FAILED|panicked|failed" | sort | uniq -c
       - name: Speed
         run: python3 .github/diag/search-speed.py

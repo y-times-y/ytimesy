@@ -1,25 +1,20 @@
 import subprocess as sp,os,re,time,statistics as st,random
-B={'rg16':'/opt/s/rg16','bgrep':'/opt/s/bgrep'}; Y=os.getcwd(); L='/opt/s/linux'
-def sh(c,cwd): return sp.run(c,shell=True,cwd=cwd,stdin=sp.DEVNULL,capture_output=True,text=True)
-for name,cwd,a in [('our repo: word',Y,"-n parseHeader ."),('our repo: list names only',Y,"--files ."),('linux: word',L,"-n PM_RESUME ."),('50 MB log: regex','/opt/s',"-n 'user_id=[0-9]+7 status=5[0-9][0-9]' log50.txt")]:
-    for b,p in B.items():
-        sh(f'{p} {a}',cwd)
-        x=sh(f'strace -f -c -o /tmp/s {p} {a} >/dev/null; sort -k4 -n -r /tmp/s | head -60',cwd).stdout
-        rows=[]
-        for l in x.split('\n'):
-            m=re.match(r'\s*([\d.]+)\s+([\d.]+)\s+(\d+)\s+(\d+)\s+(?:(\d+)\s+)?(\w+)$',l)
-            if m and m[6]!='total': rows.append((int(m[4]),m[6]))
-        rows.sort(reverse=True)
-        t=sh(f"perf stat -r 10 -e task-clock,context-switches,page-faults,cpu-migrations {p} {a} 2>&1 >/dev/null | grep -E 'task-clock|context|faults|elapsed|user|sys'",cwd).stdout
-        u=sh(f"for i in $(seq 20); do /usr/bin/time -f '%e %U %S %M' {p} {a} 2>&1 >/dev/null; done",cwd).stdout.split('\n')
-        v=[list(map(float,l.split())) for l in u if re.match(r'^[\d. ]+$',l) and len(l.split())==4]
-        print(f'\n### {name} | {b}: {sum(r[0] for r in rows)} system calls'); print('  ',', '.join(f'{n} {c}' for c,n in rows[:12]))
-        print('   user s, system s, memory KB (medians):',[st.median(c) for c in zip(*v)][1:]); print(t)
-    print('--- threads'); 
-    for j in (1,2,4,8):
-        T={b:[] for b in B}
-        for i in range(25 if cwd!=L else 8):
-            for b in random.sample(list(B),2):
-                t=time.perf_counter(); sh(f'{B[b]} -j{j} {a}',cwd); T[b].append((time.perf_counter()-t)*1000)
-        print(f'  -j{j}',{b:round(st.median(T[b]),1) for b in B})
-print(sh("nproc; /opt/s/rg16 --version; strace -f -e trace=clone3,clone -o /tmp/c /opt/s/bgrep -n parseHeader . >/dev/null; grep -c clone /tmp/c; strace -f -e trace=clone3,clone -o /tmp/c /opt/s/rg16 -n parseHeader . >/dev/null; grep -c clone /tmp/c; strace -f /opt/s/bgrep -n parseHeader src/domain 2>&1 >/dev/null | grep -A14 'openat.*analytics.ts\"' | head -16; echo =====; strace -f /opt/s/rg16 -n parseHeader src/domain 2>&1 >/dev/null | grep -A14 'openat.*analytics.ts\"' | head -16",Y).stdout)
+Y=os.getcwd(); L='/opt/s/linux'; S='/opt/s/'
+B={'rg16 musl':(S+'rg16',0),'rg16 gnu':(S+'rg16gnu',0),'built, off':(S+'rgmine',0),'built, ON':(S+'rgmine',1),'bgrep':(S+'bgrep',0)}
+def run(b,cwd,a):
+    p,on=B[b]; e={**os.environ}; 
+    if on: e['RG_SINGLE_READ']='1'
+    t=time.perf_counter(); r=sp.run([p]+a,cwd=cwd,env=e,stdin=sp.DEVNULL,stdout=sp.PIPE,stderr=sp.PIPE); return (time.perf_counter()-t)*1000,r
+random.seed(3); print('START'); print(f"{'':30}"+''.join(f'{b:>12}' for b in B)+'   ON vs off   same lines')
+for n,cwd,a,k in [('repo: word',Y,['-n','parseHeader','.'],60),('repo: common word',Y,['-n','useState','.'],60),('repo: list matches',Y,['-l','export function','.'],60),('repo: regex',Y,['-n',r'function \w+Token\(','.'],60),('repo: ignore case',Y,['-n','-i','unauthorized','.'],60),('repo: word, 1 thread',Y,['-j1','-n','parseHeader','.'],30),
+ ('linux: word',L,['-n','PM_RESUME','.'],15),('linux: regex',L,['-n','[A-Z]+_RESUME','.'],15),('linux: count',L,['-c','mutex_lock','.'],15),('linux: no fixed text',L,['-n',r'\w{5}\s+\w{5}\s+\w{5}\s+\w{5}\s+\w{5}','.'],6),('linux: word, 1 thread',L,['-j1','-n','PM_RESUME','.'],8),('1 big file: regex','/opt/s',['-n','user_id=[0-9]+7 status=5[0-9][0-9]','log50.txt'],20)]:
+    T={b:[] for b in B}; O={b:sorted(run(b,cwd,a)[1].stdout.split(b'\n')) for b in B}
+    for i in range(k):
+        o=list(B); random.shuffle(o)
+        for b in o: T[b].append(run(b,cwd,a)[0])
+    m={b:st.median(T[b]) for b in B}
+    print(f'{n:30}'+''.join(f'{m[b]:12.1f}' for b in B)+f"   {m['built, off']/m['built, ON']:.2f}x   {all(O[b]==O['rg16 gnu'] for b in B)} {len(O['rg16 gnu'])-1}",flush=True)
+for b,(p,on) in B.items():
+    sp.run(f"{'RG_SINGLE_READ=1 ' if on else ''}strace -f -c -o /tmp/s {p} -n parseHeader . >/dev/null",shell=True,cwd=Y,stdin=sp.DEVNULL)
+    c={m[2]:int(m[1]) for l in open('/tmp/s') if (m:=re.match(r'\s*[\d.]+\s+[\d.]+\s+\d+\s+(\d+)\s+(?:\d+\s+)?(\w+)$',l)) and m[2]!='total'}
+    print(b,'system calls',sum(c.values()),{k:c.get(k,0) for k in('open','openat','read','fcntl','close','statx','fstat')})

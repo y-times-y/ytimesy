@@ -1,0 +1,99 @@
+diff --git a/crates/searcher/src/searcher/mod.rs b/crates/searcher/src/searcher/mod.rs
+index 2b3d219..2d5e874 100644
+--- a/crates/searcher/src/searcher/mod.rs
++++ b/crates/searcher/src/searcher/mod.rs
+@@ -22,6 +22,49 @@ use crate::{
+ 
+ pub use self::mmap::MmapChoice;
+ 
++/// The size of the first read of a file by `HeadReader`.
++const HEAD_CAPACITY: usize = 64 * 1024;
++
++/// Reads a regular file with one `read` when it fits in the first buffer.
++///
++/// The BOM sniffer asks for three bytes, the line buffer for the rest and then
++/// once more to hear about the end: three system calls for a file of a few
++/// kilobytes. On a local file system a `read` of a regular file that returns
++/// less than it was asked for has reached the end, so one is enough.
++struct HeadReader<'a> {
++    file: &'a File,
++    buf: &'a mut [u8],
++    pos: usize,
++    len: usize,
++    started: bool,
++    eof: bool,
++}
++
++impl<'a> Read for HeadReader<'a> {
++    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
++        if out.is_empty() {
++            return Ok(0);
++        }
++        if !self.started {
++            self.len = self.file.read(self.buf)?;
++            self.started = true;
++            self.eof = self.len < self.buf.len();
++        }
++        if self.pos < self.len {
++            let n = cmp::min(out.len(), self.len - self.pos);
++            out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
++            self.pos += n;
++            return Ok(n);
++        }
++        if self.eof {
++            return Ok(0);
++        }
++        let n = self.file.read(out)?;
++        self.eof = n < out.len();
++        Ok(n)
++    }
++}
++
+ mod core;
+ mod glue;
+ mod mmap;
+@@ -334,6 +377,8 @@ impl SearcherBuilder {
+             config,
+             decode_builder,
+             decode_buffer: RefCell::new(vec![0; 8 * (1 << 10)]),
++            head_buffer: RefCell::new(Vec::new()),
++            single_read: std::env::var_os("RG_SINGLE_READ").is_some(),
+             line_buffer: RefCell::new(self.config.line_buffer()),
+             multi_line_buffer: RefCell::new(vec![]),
+         }
+@@ -625,6 +670,10 @@ pub struct Searcher {
+     decode_builder: DecodeReaderBytesBuilder,
+     /// A buffer that is used for transcoding scratch space.
+     decode_buffer: RefCell<Vec<u8>>,
++    /// The first read of a file (`HeadReader`).
++    head_buffer: RefCell<Vec<u8>>,
++    /// Prototype switch. A release would decide by the file system instead.
++    single_read: bool,
+     /// A line buffer for use in line oriented searching.
+     ///
+     /// We wrap it in a RefCell to permit lending out borrows of `Searcher`
+@@ -738,7 +787,23 @@ impl Searcher {
+             .run()
+         } else {
+             log::trace!("{:?}: searching using generic reader", path);
+-            self.search_reader(matcher, file, write_to)
++            if !self.single_read {
++                return self.search_reader(matcher, file, write_to);
++            }
++            // Taken out for the call: the reader is borrowed by the search.
++            let mut buf = self.head_buffer.take();
++            buf.resize(HEAD_CAPACITY, 0);
++            let mut rdr = HeadReader {
++                file,
++                buf: &mut buf,
++                pos: 0,
++                len: 0,
++                started: false,
++                eof: false,
++            };
++            let result = self.search_reader(matcher, &mut rdr, write_to);
++            self.head_buffer.replace(buf);
++            result
+         }
+     }
+ 
