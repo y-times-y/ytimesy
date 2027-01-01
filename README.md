@@ -11,7 +11,7 @@
 
 ### A team of coding agents on the plan you already pay for.
 
-<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="Download app for macOS" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="Download app for Android" width="180"></a> <a href="https://ytimesy.com"><img src="docs/images/ios-web-app.svg" alt="Use the web app on iOS" width="180"></a>
+<a href="https://ytimesy.com/download/mac"><picture><source media="(max-width: 640px)" srcset="docs/images/download-mac-small.svg"><img src="docs/images/download-mac.svg" alt="Download app for macOS"></picture></a> <a href="https://ytimesy.com/download/android"><picture><source media="(max-width: 640px)" srcset="docs/images/download-android-small.svg"><img src="docs/images/download-android.svg" alt="Download app for Android"></picture></a> <a href="https://ytimesy.com"><picture><source media="(max-width: 640px)" srcset="docs/images/ios-web-app-small.svg"><img src="docs/images/ios-web-app.svg" alt="Use the web app on iOS"></picture></a>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)

@@ -11,7 +11,7 @@
 
 ### 一队编程智能体，就用你已付费的套餐。
 
-<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="下载 macOS 应用" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="下载 Android 应用" width="180"></a> <a href="https://ytimesy.com"><img src="docs/images/ios-web-app.svg" alt="在 iOS 上使用网页版" width="180"></a>
+<a href="https://ytimesy.com/download/mac"><picture><source media="(max-width: 640px)" srcset="docs/images/download-mac-small.svg"><img src="docs/images/download-mac.svg" alt="下载 macOS 应用"></picture></a> <a href="https://ytimesy.com/download/android"><picture><source media="(max-width: 640px)" srcset="docs/images/download-android-small.svg"><img src="docs/images/download-android.svg" alt="下载 Android 应用"></picture></a> <a href="https://ytimesy.com"><picture><source media="(max-width: 640px)" srcset="docs/images/ios-web-app-small.svg"><img src="docs/images/ios-web-app.svg" alt="在 iOS 上使用网页版"></picture></a>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
