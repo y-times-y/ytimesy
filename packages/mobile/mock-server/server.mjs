@@ -1048,6 +1048,12 @@ const server = createServer(async (request, response) => {
 		}
 		return send(response, 200, toCrossJSON({ result, error: undefined, context: {} }), { "x-tss-serialized": "true" });
 	}
+	// Asked and told without a session, as on the real site.
+	if (url.pathname === "/api/version") return send(response, 200, { build: "mock", androidBuild: state.newer ? 999_999 : 1, crash: state.crash });
+	if (url.pathname === "/api/client-error") {
+		ERRORS.push(JSON.parse(await readBody(request)));
+		return send(response, 200, {});
+	}
 	if (!session) return send(response, 401, { error: "Sign in required" });
 	if (url.pathname === "/api/local-live/read" || url.pathname === "/api/local-live/computer") {
 		if (request.headers.origin !== origin) return send(response, 403, { error: "origin" });
@@ -1094,11 +1100,6 @@ const server = createServer(async (request, response) => {
 	if (url.pathname === "/api/phone/notifications" && request.method === "PUT") {
 		state.phone = JSON.parse(await readBody(request));
 		return send(response, 200, { registered: true });
-	}
-	if (url.pathname === "/api/version") return send(response, 200, { build: "mock", androidBuild: state.newer ? 999_999 : 1, crash: state.crash });
-	if (url.pathname === "/api/client-error") {
-		ERRORS.push(JSON.parse(await readBody(request)));
-		return send(response, 200, {});
 	}
 	if (url.pathname === "/api/projects") return send(response, 200, state.projects);
 	if (url.pathname === "/api/github/pull-requests") {

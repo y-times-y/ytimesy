@@ -820,7 +820,6 @@ def crash():
     told = until(lambda: [e for e in server()["errors"] if e["kind"] == "phone-fatal"], "the crash was told")
     assert "The journey's crash" in told[-1]["message"], told
     assert set(told[-1]) == {"kind", "message", "stack", "build", "platform"}, told
-    print("  crash report:", {**told[-1], "stack": told[-1]["stack"][:160]})
 
 
 JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, notifications, update, crash, settings, delete_account]

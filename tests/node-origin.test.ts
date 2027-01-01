@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
+import { ANDROID_BUILD } from "../src/domain/android-release";
 import {
 	buildNodeOrigin,
 	REPOSITORY,
@@ -49,6 +50,7 @@ describe("the Node origin, built and run as production runs it", () => {
 		expect(await response.json()).toEqual({
 			status: "ok",
 			build: "node-origin-test",
+			androidBuild: ANDROID_BUILD,
 		});
 	});
 
