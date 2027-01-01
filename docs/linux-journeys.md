@@ -19,6 +19,9 @@ cloud-machine part is not built.
   workflows or the dependencies, it runs every Linux journey in 8 jobs (main
   skips them when its pull request ran them all on the same files). The
   macOS journeys run on main, nightly and before a release.
+- Each runner there has two suites side by side (`at_once: 2` in `e2e.yml`), each
+  with its own stack, ports and display. By hand it is one, unless you ask for
+  `-f at_once=2`.
 - One journey by hand, while fixing it (minutes instead of every shard):
   `gh workflow run e2e-linux.yml --ref <branch> -f files="packages/desktop/e2e/journeys/x.e2e.ts"`.
 
