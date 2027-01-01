@@ -86,6 +86,7 @@ const BASELINE: Record<string, "routed-off" | "debt"> = {
 	"server/auth/test-account-github.ts": "debt", // called by github-connection.ts
 	"server/services/template-rebuild.ts": "routed-off", // asked for while the edge binds the machine
 	"server/services/workspace-placement.ts": "routed-off", // the edge chooses where a machine runs
+	"server/services/thread-machine-change.ts": "routed-off", // the edge binds the machine, and so gives it its size
 };
 
 function resolveImport(from: string, specifier: string): string | null {
