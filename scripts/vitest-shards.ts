@@ -7,8 +7,18 @@ const SLOW = JSON.parse(
 	readFileSync(new URL("../tests/slow-files.json", import.meta.url), "utf8"),
 ) as Record<string, number>;
 
-/** A file not listed above. */
+/** A test file not listed above. */
 const QUICK = 0.5;
+/** A journey not listed above: what most take (packages/desktop/e2e/journeys). */
+const USUAL_JOURNEY = 39;
+
+/** About how long a test file takes. */
+export function secondsOf(
+	file: string,
+	seconds: Record<string, number> = SLOW,
+): number {
+	return seconds[file] ?? (file.endsWith(".e2e.ts") ? USUAL_JOURNEY : QUICK);
+}
 
 /**
  * Splits files so the shards take about the same time: slowest first, each onto
@@ -23,7 +33,7 @@ export function splitByTime(
 		files: [] as string[],
 		load: 0,
 	}));
-	const weight = (file: string) => seconds[file] ?? QUICK;
+	const weight = (file: string) => secondsOf(file, seconds);
 	for (const file of [...files].sort(
 		(a, b) => weight(b) - weight(a) || (a < b ? -1 : 1),
 	)) {

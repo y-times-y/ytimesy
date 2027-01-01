@@ -3,8 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 
 /**
- * The `e2e` job of e2e.yml is what a pull request, a deploy and a desktop
- * release read. On 2026-12-22 (run 50955474146) two of three macOS jobs ran
+ * The `e2e` job of e2e.yml is what a nightly run and a desktop release read
+ * (a pull request and a deploy read `linux-journeys`). On 2026-12-22 (run 50955474146) two of three macOS jobs ran
  * out of time, GitHub reported the group's result as "abandoned", and the gate,
  * which only refused "failure" and "cancelled", passed.
  */
@@ -36,6 +36,41 @@ describe("the e2e gate", () => {
 			test(`fails when ${job} is "${result}"`, () => {
 				expect(passes({ ...good, [job]: result })).toBe(false);
 			});
+});
+
+describe("the Linux journeys' own result", () => {
+	const job = workflow.slice(
+		workflow.indexOf("\n  linux-journeys:"),
+		workflow.indexOf("\n  e2e:"),
+	);
+	const script = job.split("run: |\n")[1]?.replace(/^ {10}/gm, "") as string;
+	const verdict = (plan: string, linux: string) =>
+		spawnSync("bash", [
+			"-e",
+			"-c",
+			script
+				.replaceAll("${{ needs.plan.result }}", plan)
+				.replaceAll("${{ needs.linux.result }}", linux),
+		]).status === 0;
+
+	test("only journeys that ran and passed are green", () => {
+		expect(verdict("success", "success")).toBe(true);
+		// Cancelled journeys used to read as passed.
+		for (const result of ["failure", "cancelled", "abandoned", "skipped", ""])
+			expect(verdict("success", result)).toBe(false);
+		expect(verdict("failure", "skipped")).toBe(false);
+	});
+	test("a cancelled run gives no verdict, and a release tag has no Linux journeys", () => {
+		expect(job).toContain(
+			"if: ${{ !cancelled() && !startsWith(github.ref, 'refs/tags/') }}",
+		);
+	});
+	test("a run by hand does not cancel the one of a push", () => {
+		const linux = readFileSync(".github/workflows/e2e-linux.yml", "utf8");
+		const group = (text: string) => text.match(/^ {2}group: (.*)$/m)?.[1];
+		for (const text of [workflow, linux])
+			expect(group(text)).toContain("format('-{0}', github.run_id)");
+	});
 });
 
 describe("the journeys a release waits for", () => {

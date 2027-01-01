@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { splitByTime } from "../scripts/vitest-shards";
+import { secondsOf, splitByTime } from "../scripts/vitest-shards";
 
 it("puts every file in exactly one shard and spreads the slow ones", () => {
 	const files = ["a", "b", "c", "d", "e"];
@@ -16,4 +16,14 @@ it("splits the same way whatever order the files arrive in", () => {
 	expect(splitByTime(["y", "z", "x"], 2, seconds)).toEqual(
 		splitByTime(["x", "y", "z"], 2, seconds),
 	);
+});
+
+it("a new journey counts as a usual journey, not as a quick unit test", () => {
+	// 56 of 152 journeys had no time here and counted half a second each: one
+	// shard of a pull request took 367 s next to three of 134 to 204.
+	const journey = (name: string) =>
+		`packages/desktop/e2e/journeys/${name}.e2e.ts`;
+	expect(secondsOf(journey("not-listed"))).toBeGreaterThan(20);
+	expect(secondsOf("src/domain/not-listed.test.ts")).toBeLessThan(1);
+	expect(secondsOf(journey("known"), { [journey("known")]: 400 })).toBe(400);
 });

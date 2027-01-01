@@ -12,6 +12,7 @@ import {
 	planRows,
 } from "../scripts/infra-plan-guard";
 import {
+	changedParameters,
 	ORIGIN_REQUIRED_VARIABLES,
 	originEnvironment,
 	pemWithNewlines,
@@ -372,5 +373,24 @@ describe("the origin's settings (scripts/origin-env.ts)", () => {
 				prefix,
 			),
 		).toEqual([`${prefix}OLD`]);
+	});
+
+	it("writes only the settings that changed, and all of them when the stored ones cannot be read", () => {
+		const prefix = ORIGIN_PARAMETERS.envPrefix;
+		const wanted = new Map([
+			["SAME", "1"],
+			["CHANGED", "new"],
+			["ADDED", "x"],
+		]);
+		const stored = new Map([
+			[`${prefix}SAME`, "1"],
+			[`${prefix}CHANGED`, "old"],
+			[`${prefix}OTHER`, "1"],
+		]);
+		expect([...changedParameters(stored, wanted, prefix).keys()]).toEqual([
+			"CHANGED",
+			"ADDED",
+		]);
+		expect(changedParameters(null, wanted, prefix)).toEqual(wanted);
 	});
 });
