@@ -6,7 +6,9 @@
 # acquired by Runner"). With `retry` a dropped shard asks again at once, twice at
 # most, instead of waiting for the whole run to end (2027-01-01: two drops cost
 # 0.2.1 an hour). Only a job that never started is asked for again: a journey
-# that failed stays failed.
+# that failed stays failed. A dropped try leaves the call's own result red, and
+# GitHub loses the call's outputs with it (seen 2027-01-01), so a caller asks
+# GitHub which jobs passed (packages/desktop/e2e/mac-halves-passed.sh).
 name: E2E Mac
 
 on:
@@ -25,10 +27,6 @@ on:
       retry:
         type: boolean
         default: false
-    outputs:
-      passed:
-        description: "true when one try ran and passed: a dropped one leaves the call's own result red"
-        value: ${{ jobs.first.outputs.passed || jobs.second.outputs.passed || jobs.third.outputs.passed }}
 
 permissions:
   contents: read
@@ -39,7 +37,6 @@ jobs:
     timeout-minutes: 55
     outputs:
       started: ${{ steps.started.outputs.started }}
-      passed: ${{ steps.passed.outputs.passed }}
     steps: &journeys
       - id: started
         run: echo "started=true" >> "$GITHUB_OUTPUT"
@@ -110,8 +107,6 @@ jobs:
           name: e2e-failures-${{ inputs.shard }}
           path: ${{ runner.temp }}/e2e-artifacts
           if-no-files-found: ignore
-      - id: passed
-        run: echo "passed=true" >> "$GITHUB_OUTPUT"
   second:
     needs: first
     if: ${{ always() && inputs.retry && (needs.first.result == 'abandoned' || needs.first.result == 'cancelled') && needs.first.outputs.started != 'true' }}
@@ -119,7 +114,6 @@ jobs:
     timeout-minutes: 55
     outputs:
       started: ${{ steps.started.outputs.started }}
-      passed: ${{ steps.passed.outputs.passed }}
     steps: *journeys
   third:
     needs: second
@@ -128,5 +122,4 @@ jobs:
     timeout-minutes: 55
     outputs:
       started: ${{ steps.started.outputs.started }}
-      passed: ${{ steps.passed.outputs.passed }}
     steps: *journeys

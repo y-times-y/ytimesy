@@ -127,10 +127,13 @@ describe("the journeys a release waits for", () => {
 				uses: "./.github/workflows/e2e-mac.yml",
 				with: { shard, shards: 2, short: true, retry: true },
 			});
-			expect(desktop.jobs["draft-release"]?.if).toContain(
-				`needs.release-journeys-${shard}.outputs.passed == 'true'`,
-			);
+			expect(
+				JSON.stringify(desktop.jobs["release-journeys-passed"]?.steps),
+			).toContain(`release-journeys-${shard}`);
 		}
+		expect(desktop.jobs["draft-release"]?.if).toContain(
+			"needs.release-journeys-passed.result == 'success'",
+		);
 	});
 	test("a Mac job GitHub never started is asked for again, one that ran is not", () => {
 		const tries: [Workflow, string, string][] = [
@@ -146,8 +149,6 @@ describe("the journeys a release waits for", () => {
 			expect(file.jobs[next]?.steps).toEqual(file.jobs[before]?.steps);
 			expect(file.jobs[before]?.steps?.[0]).toMatchObject({ id: "started" });
 		}
-		// A passing try is the last thing its steps say.
-		expect(mac.jobs.first?.steps?.at(-1)).toMatchObject({ id: "passed" });
 	});
 	test("the full Mac set runs nightly and by hand, not on each push to main", () => {
 		const jobs = (parse(workflow) as Workflow).jobs;
@@ -201,5 +202,49 @@ describe("files a pull request already ran every journey on (journeys-tested.sh)
 	test("a pull request, a nightly run and one by hand always run theirs", () => {
 		for (const event of ["pull_request", "schedule", "workflow_dispatch"])
 			expect(ask(event, "echo 1")).toBe(false);
+	});
+});
+
+describe("whether both halves of a release's Mac journeys passed (mac-halves-passed.sh)", () => {
+	const passed = (jobs: string[]) => {
+		const dir = mkdtempSync(join(tmpdir(), "mac-halves-"));
+		writeFileSync(join(dir, "jobs"), `${jobs.join("\n")}\n`);
+		writeFileSync(join(dir, "gh"), `#!/bin/sh\ncat "${dir}/jobs"\n`, {
+			mode: 0o755,
+		});
+		const run = spawnSync(
+			"bash",
+			["packages/desktop/e2e/mac-halves-passed.sh", "half-1", "half-2"],
+			{
+				env: {
+					...process.env,
+					PATH: `${dir}:${process.env.PATH}`,
+					GITHUB_REPOSITORY: "o/r",
+					GITHUB_RUN_ID: "1",
+				},
+			},
+		);
+		rmSync(dir, { recursive: true });
+		return run.status === 0;
+	};
+	test("a dropped try counts for nothing once a later one passed", () => {
+		expect(passed(["success half-1 / first", "success half-2 / first"])).toBe(
+			true,
+		);
+		expect(
+			passed([
+				"success half-1 / first",
+				"cancelled half-2 / first",
+				"success half-2 / second",
+				"skipped half-2 / third",
+			]),
+		).toBe(true);
+	});
+	test("a half that failed, never ran or is missing stops the release", () => {
+		for (const other of ["failure", "cancelled", "skipped"])
+			expect(
+				passed(["success half-1 / first", `${other} half-2 / first`]),
+			).toBe(false);
+		expect(passed(["success half-1 / first"])).toBe(false);
 	});
 });
