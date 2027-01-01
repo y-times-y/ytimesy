@@ -444,8 +444,9 @@ it("moves the Grok sign-in's clock by days only in an unpackaged app", () => {
 	expect(devGrokClock({ packaged: true, env })).toBeUndefined();
 	expect(devGrokClock({ packaged: false, env: {} })).toBeUndefined();
 	const clock = devGrokClock({ packaged: false, env });
+	// `+ 0`: a millisecond between the two reads rounds to -0, which is not 0 to `toBe`.
 	const ahead = () =>
-		Math.round(((clock?.now() ?? 0) - Date.now()) / 86_400_000);
+		Math.round(((clock?.now() ?? 0) - Date.now()) / 86_400_000) + 0;
 	expect(ahead()).toBe(0);
 	fs.writeFileSync(file, "4");
 	expect(ahead()).toBe(4);
