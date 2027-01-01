@@ -157,6 +157,7 @@ function Waiting({ chat, item }: { chat: ChatHandle; item: UserMessageItem }) {
 }
 
 const styles = StyleSheet.create({
+	/** Tucked behind the message box. */
 	tray: {
 		backgroundColor: color.surface,
 		borderColor: color.line,
@@ -201,3 +202,5 @@ const styles = StyleSheet.create({
 		paddingRight: space.md,
 	},
 });
+
+export const { tray } = styles;

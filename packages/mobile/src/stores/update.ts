@@ -1,13 +1,20 @@
 import { AppState, Linking, Platform } from "react-native";
 import { create } from "zustand";
 import { APP_BUILD, BASE_URL, PUSH_TOKEN } from "@/lib/config";
+import { readStored, writeStored } from "@/lib/storage";
 
 const EVERY_MS = 60 * 60_000;
+/** The newest build whose line over the message box the person closed. */
+const CLOSED_KEY = "update-closed";
 
 /** A newer Android app to download. An iPhone is updated by Apple. */
-export const useUpdate = create<{ readonly ready: boolean }>(() => ({
-	ready: false,
-}));
+export const useUpdate = create<{
+	readonly ready: boolean;
+	/** Said over the message box too, until closed for this version. */
+	readonly line: boolean;
+}>(() => ({ ready: false, line: false }));
+
+let newest = 0;
 
 let askedAt = Number.NEGATIVE_INFINITY;
 
@@ -29,7 +36,10 @@ export async function checkForUpdate(now = Date.now()) {
 				throw new Error("The journey's crash");
 			}, 1_000);
 		if (typeof androidBuild !== "number") return;
-		useUpdate.setState({ ready: androidBuild > APP_BUILD });
+		newest = androidBuild;
+		const ready = newest > APP_BUILD;
+		const closed = readStored<number>(CLOSED_KEY) ?? 0;
+		useUpdate.setState({ ready, line: ready && newest > closed });
 	} catch {
 		// Offline: the next time the app comes to the front asks again.
 		askedAt = Number.NEGATIVE_INFINITY;
@@ -42,6 +52,12 @@ export function watchForUpdate() {
 	return AppState.addEventListener("change", (state) => {
 		if (state === "active") void checkForUpdate();
 	});
+}
+
+/** Not said again over the message box until a newer one; the sidebar keeps it. */
+export function closeUpdateLine() {
+	writeStored(CLOSED_KEY, newest);
+	useUpdate.setState({ line: false });
 }
 
 /** The browser downloads it; Android then asks to install it over this one. */

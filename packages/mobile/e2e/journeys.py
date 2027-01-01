@@ -5,7 +5,7 @@
 
 PACKAGE=com.ytimesy.app drives an installed build instead of Expo Go, and signs
 in first through the browser (e2e/android.sh, what CI runs).
-ONLY=push,merge runs some journeys, REPEAT=10 each of them ten times; PART=1/2 runs the first of two halves. Each starts from a fresh server and app.
+ONLY=push,merge runs some journeys, REPEAT=10 each of them ten times; PART=1/4 runs the first of four parts. Each starts from a fresh server and app.
 """
 import json, os, re, subprocess, threading, time, urllib.request
 
@@ -794,12 +794,19 @@ def delete_account():
 
 
 def update():
-    """A newer app is offered in the sidebar; without one, nothing is said."""
+    """A newer app is offered over the message box until closed, and in the sidebar; without one, nothing is said."""
     if not PACKAGE:
         return  # Expo Go has no build of its own.
-    assert "Update ytimesy" not in texts(), "an update was offered without one"
+    assert not {"Update ytimesy", "Update available"} & set(texts()), "an update was offered without one"
     server("reset?newer=1")
     launch("What should we build?")
+    see("Update available")
+    shot("update-line")
+    tap("Close")
+    gone("Update available")
+    launch("What should we build?")
+    time.sleep(3)  # The app has asked again by now.
+    assert "Update available" not in texts(), "a closed update line came back"
     open_sidebar()
     see("Update ytimesy")
     shot("update")
