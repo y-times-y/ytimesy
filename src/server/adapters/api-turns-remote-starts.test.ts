@@ -1,6 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { localRevision } from "#/domain/local-route";
-import { REMOTE_STARTS_REFUSAL } from "#/domain/remote-starts";
+import {
+	CHATS_CLOSED_REFUSAL,
+	REMOTE_STARTS_REFUSAL,
+} from "#/domain/remote-starts";
 import {
 	withCallerDevice,
 	withQueuedDelivery,
@@ -52,6 +55,8 @@ const input = {
 /** The chat is on a computer; `remoteStarts` is that computer's setting. */
 function chatOnComputer(options: {
 	remoteStarts: boolean;
+	/** "Let my other devices use chats here" (on unless a test turns it off). */
+	remoteReads?: boolean;
 	/** A Super agent (Y2) or a thread of another chat: never an existing-chat follow-up. */
 	chatRole?: string | null;
 	parentSessionId?: string | null;
@@ -74,6 +79,7 @@ function chatOnComputer(options: {
 						parent_on_device: false,
 						forked_here: options.forkedHere ?? false,
 						y_squared: false,
+						device_reads: options.remoteReads ?? true,
 					},
 				],
 			};
@@ -200,4 +206,36 @@ it("reads the setting only when the other facts do not already allow the turn", 
 			String(sql).startsWith("select remote_starts"),
 		),
 	).toBe(false);
+});
+
+const OTHER = "22222222-2222-4222-8222-222222222222";
+
+it("refuses a browser's or another computer's message into an existing chat once the computer closed its chats to other devices", async () => {
+	for (const caller of [null, OTHER])
+		for (const remoteStarts of [false, true]) {
+			mocks.query.mockReset();
+			chatOnComputer({ remoteStarts, remoteReads: false });
+			await expect(
+				withCallerDevice(caller, () => enqueueApiTurn(input)),
+			).rejects.toThrow(CHATS_CLOSED_REFUSAL);
+			expect(inserted()).toBe(false);
+			expect(mocks.query).toHaveBeenCalledWith("rollback");
+		}
+});
+
+it("a computer that closed its chats still takes its own messages, the cloud's own work and a message accepted earlier", async () => {
+	const closed = { remoteStarts: false, remoteReads: false };
+	chatOnComputer(closed);
+	await withCallerDevice(DEVICE, () => enqueueApiTurn(input));
+	expect(inserted()).toBe(true);
+	mocks.query.mockReset();
+	chatOnComputer(closed);
+	await withCallerDevice(undefined, () => enqueueApiTurn(input));
+	expect(inserted()).toBe(true);
+	mocks.query.mockReset();
+	chatOnComputer(closed);
+	await withCallerDevice(null, () =>
+		withQueuedDelivery(() => enqueueApiTurn(input)),
+	);
+	expect(inserted()).toBe(true);
 });

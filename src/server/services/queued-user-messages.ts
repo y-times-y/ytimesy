@@ -61,7 +61,10 @@ import {
 	takeNextQueuedUserMessages,
 	updateQueuedUserMessage,
 } from "../adapters/queued-user-messages";
-import { assertRemoteStartForChat } from "../adapters/remote-start-check";
+import {
+	assertChatOpenToCaller,
+	assertRemoteStartForChat,
+} from "../adapters/remote-start-check";
 import { dropOwnModelContinuation } from "../adapters/thread-model";
 import { workspaceForProject } from "../adapters/workspaces";
 import { isActiveYSquaredChat } from "../adapters/y-mode";
@@ -721,6 +724,7 @@ export function stopTurnKeepingQueue(
 	const stopped = Effect.flatMap(
 		Effect.promise(async () => {
 			if (!scope.sessionId) return;
+			await assertChatOpenToCaller(scope.userId, scope.sessionId);
 			// Stop is never held up by it: at worst that turn starts and is stopped too.
 			await dropOwnModelContinuation(scope.userId, scope.sessionId).catch(
 				(cause: unknown) =>
@@ -754,6 +758,7 @@ export function removeQueuedComposerMessage(
 ): Effect.Effect<PublicCodexSession> {
 	return Effect.promise(async () => {
 		if (!scope.sessionId) throw new Error("Select a chat first.");
+		await assertChatOpenToCaller(scope.userId, scope.sessionId);
 		// Already delivered (a step took it first) is the effect the person wanted
 		// (it no longer waits): success, with the chat's current state.
 		await removeQueuedUserMessage(scope.userId, scope.sessionId, messageId);
@@ -770,6 +775,8 @@ export function updateQueuedComposerMessage(
 	environmentSetup = false,
 ): Effect.Effect<PublicCodexSession> {
 	return Effect.promise(async () => {
+		if (!scope.sessionId) throw new Error("Select a chat first.");
+		await assertChatOpenToCaller(scope.userId, scope.sessionId);
 		await rewriteQueuedText(scope, messageId, text, environmentSetup);
 		return publicSessionView(scope);
 	});
@@ -787,6 +794,7 @@ export function releaseQueuedComposerMessage(
 ): Effect.Effect<PublicCodexSession> {
 	return Effect.promise(async () => {
 		if (!scope.sessionId) throw new Error("Select a chat first.");
+		await assertChatOpenToCaller(scope.userId, scope.sessionId);
 		// A message a step already took cannot be edited or sent again: it is
 		// delivered, which is where Send now was taking it. Not an error.
 		if (

@@ -157,6 +157,13 @@ Enforced on the server (`src/domain/remote-starts.ts`):
   remote turn is unchanged (owner-authenticated, signed, hub path, content stays
   on the computer, read approval). A revoked or other user's computer never
   matches, and a forged `x-ytimesy-device` only makes the caller "a browser".
+- *Chats closed to other devices.* "Let my other devices use chats here" off
+  (`local_device.remote_reads`) wins over all of the above, existing chats
+  included: the same checks refuse the message, the new chat and the move, and
+  `assertChatOpenToCaller` refuses Stop, Edit, Send now and Remove on a waiting
+  message. That computer's own requests, the cloud's own work and the delivery
+  of a message accepted earlier still pass (`chatsClosedToCaller`). At the gate
+  the setting is read by the statement that locks the chat: no extra query.
 - *Turning it on* is accepted only from the app on that same computer
   (`setRemoteStarts` checks the caller's identity), so a stolen web session
   cannot grant itself the right. Turning it off works from anywhere.

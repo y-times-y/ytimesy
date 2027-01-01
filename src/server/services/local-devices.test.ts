@@ -24,7 +24,8 @@ vi.mock("../adapters/local-devices", () => ({
 	chatPlacement: vi.fn(),
 	moveChatToDevice: moves.move,
 	MoveToDeviceRefused: moves.Refused,
-	deviceRemoteStarts: async () => remote.starts,
+	deviceRemoteAccess: async () =>
+		remote.starts === null ? null : { starts: remote.starts, reads: true },
 	setDeviceRemoteStarts: remote.set,
 	setDeviceRemoteReads: remote.setReads,
 	localDeviceRevoked: remote.revoked,
