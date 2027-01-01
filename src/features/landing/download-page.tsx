@@ -1,7 +1,6 @@
-import { Download, Smartphone } from "lucide-react";
+import { Download } from "lucide-react";
 import { AppPreview } from "./app-preview";
 import {
-	ANDROID_DOWNLOAD_PATH,
 	DESKTOP_INTEL_MAC_DOWNLOAD_PATH,
 	DESKTOP_MAC_DOWNLOAD_PATH,
 	DESKTOP_RELEASES_URL,
@@ -62,19 +61,6 @@ export function DownloadPage() {
 					<div className="landing-shot-frame">
 						<AppPreview />
 					</div>
-					<div className="landing-actions">
-						<a
-							className="landing-button landing-button-large landing-button-ghost"
-							href={ANDROID_DOWNLOAD_PATH}
-						>
-							<Smartphone size={16} aria-hidden="true" />
-							Download for Android
-						</a>
-					</div>
-					<p className="landing-download-meta">
-						Open this page on your phone. Android asks once to allow installs
-						from your browser. iPhone is coming.
-					</p>
 					<p className="landing-download-meta">
 						Windows and Linux are not available yet.
 					</p>
