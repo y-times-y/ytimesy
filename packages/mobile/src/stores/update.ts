@@ -8,6 +8,8 @@ import { finishWriting, readStored, writeStored } from "@/lib/storage";
 const EVERY_MS = 60 * 60_000;
 /** The version whose line over the message box the person closed. */
 const CLOSED_KEY = "update-closed";
+/** The small update that was to run from the next start. */
+const NEXT_KEY = "update-next";
 
 /**
  * Two kinds of update. A small one is downloaded by itself and runs from the
@@ -22,6 +24,10 @@ export const useUpdate = create<{
 
 let newestBuild = 0;
 let downloaded: string | null = null;
+
+const next = readStored<string>(NEXT_KEY);
+/** It was to run and something else does: it broke, and the updater went back. */
+const broken = next === Updates.updateId ? null : next;
 
 const version = () => downloaded ?? String(newestBuild);
 
@@ -39,6 +45,9 @@ function offer() {
 
 /** The updater has it on the phone, from its own check at the start or ours. */
 export function updateDownloaded(id: string) {
+	// The server still has it, so it is downloaded again at every start.
+	if (id === broken) return;
+	writeStored(NEXT_KEY, id);
 	downloaded = id;
 	offer();
 }

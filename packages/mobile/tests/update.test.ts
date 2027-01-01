@@ -4,6 +4,7 @@ const phone = vi.hoisted(() => ({ OS: "android", build: 90 }));
 const stored = vi.hoisted(() => new Map<string, unknown>());
 const expo = vi.hoisted(() => ({
 	isEnabled: true,
+	updateId: "built-in",
 	checkForUpdateAsync: vi.fn(),
 	fetchUpdateAsync: vi.fn(),
 	reloadAsync: vi.fn(async () => undefined),
@@ -43,6 +44,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	answer.mockReset();
 	expo.isEnabled = true;
+	expo.updateId = "built-in";
 	expo.checkForUpdateAsync.mockResolvedValue({ isAvailable: false });
 	vi.stubGlobal("fetch", async () => ({ json: async () => answer() }));
 });
@@ -155,4 +157,25 @@ test("a new app is downloaded by the browser", async () => {
 	getUpdate();
 	expect(opened).toHaveBeenCalledWith("https://x.test/download/android");
 	expect(expo.reloadAsync).not.toHaveBeenCalled();
+});
+
+test("an update that did not hold is not offered again; the next one is", async () => {
+	const first = await start();
+	first.updateDownloaded("broken");
+	expect(first.useUpdate.getState().ready).toBe("restart");
+
+	// It failed before its first screen: the updater went back, and downloads it once more.
+	const back = await start();
+	back.updateDownloaded("broken");
+	expect(back.useUpdate.getState()).toMatchObject({ ready: null, line: false });
+	const later = await start();
+	later.updateDownloaded("broken");
+	expect(later.useUpdate.getState().ready).toBeNull();
+
+	later.updateDownloaded("repaired");
+	expect(later.useUpdate.getState()).toMatchObject({ ready: "restart", line: true });
+	expo.updateId = "repaired";
+	const repaired = await start();
+	repaired.updateDownloaded("next");
+	expect(repaired.useUpdate.getState().ready).toBe("restart");
 });
