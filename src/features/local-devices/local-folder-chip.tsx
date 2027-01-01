@@ -1,20 +1,16 @@
 import "./local-devices.css";
 import { useQueryClient } from "@tanstack/react-query";
-import { Folder } from "lucide-react";
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
-import { MenuSelect } from "#/components/ui/menu-select";
 import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { useLocalFirstActive } from "#/domain/local-first-active";
+import type { Project } from "#/domain/projects";
 import { LazySessionDialog } from "../local-import/lazy-session-dialog";
 import {
 	warmSessionDialog,
 	warmSessionDialogWhenIdle,
 } from "../local-import/session-warm";
-
-const ADD_FOLDER = "\u0000add";
-const CONTINUE_SESSION = "\u0000continue";
+import { CHOOSE_PROJECT_LABEL, ProjectMenu } from "../sessions/project-picker";
 
 /** The last part of a folder path, for the chip (either separator). */
 export function folderName(folder: string) {
@@ -33,11 +29,29 @@ export function folderLabelFor(
 	);
 }
 
+/** The computer's folders whose name or path has what is typed, as the menu's rows. */
+export function folderRows(
+	folders: readonly { readonly name: string; readonly path: string }[],
+	folder: string | null,
+	query: string,
+) {
+	const needle = query.trim().toLowerCase();
+	return folders
+		.filter(({ name, path }) =>
+			`${name}\n${path}`.toLowerCase().includes(needle),
+		)
+		.map(({ name, path }) => ({
+			id: path,
+			name,
+			title: path,
+			selected: path === folder,
+		}));
+}
+
 /**
  * Where a new local chat works: one of the folders the computer's owner
- * allowed (the desktop app refuses any other). On this computer the list ends
- * with "Add folder…" and "Continue a session…"; another computer's folders
- * are added in its own app.
+ * allowed (the desktop app refuses any other), in the same menu as a cloud
+ * chat's projects. On this computer it also offers "Continue a session…".
  */
 export function LocalFolderChip({
 	folders,
@@ -45,26 +59,27 @@ export function LocalFolderChip({
 	onFolderChange,
 	canAdd,
 	onSessionReady,
+	...menu
 }: {
 	readonly folders: readonly { readonly name: string; readonly path: string }[];
 	folder: string | null;
 	onFolderChange: (folder: string) => void;
-	/** This computer: the folder dialog is here. */
+	/** This computer: its sessions can be continued here. */
 	canAdd: boolean;
 	/**
 	 * Offers "Continue a session…" (the coding agents' sessions on this
 	 * computer) and receives the one read and ready. Only in the desktop app.
 	 */
 	onSessionReady?: (opened: OpenedSessionView) => void;
+	projects: readonly Project[];
+	/** A project was added from the menu's New project. */
+	onAdded: (project: Project) => void;
+	open?: boolean;
+	onOpenChange?: (open: boolean) => void;
+	adding?: boolean;
+	onAddingChange?: (adding: boolean) => void;
 }) {
 	const [continueOpen, setContinueOpen] = useState(false);
-	async function addFolder() {
-		const local = desktopBridge()?.local;
-		if (!local) return;
-		const picked = await local.addFolder().catch(() => null);
-		if (picked?.folder) onFolderChange(picked.folder);
-		if (picked?.access) toast.error(picked.access.message);
-	}
 	const canContinue = Boolean(
 		canAdd && onSessionReady && desktopBridge()?.local?.agentSessions,
 	);
@@ -89,45 +104,24 @@ export function LocalFolderChip({
 				canContinue && warmSessionDialog(queryClient, active)
 			}
 		>
-			<Folder className="size-3.5" aria-hidden />
-			<MenuSelect
-				value={folder ?? ""}
-				onValueChange={(value) => {
-					if (value === ADD_FOLDER) void addFolder();
-					else if (value === CONTINUE_SESSION) setContinueOpen(true);
-					else onFolderChange(value);
-				}}
-				options={[
-					...folders.map(({ name, path }) => ({
-						value: path,
-						label: name,
-						title: path,
-						textValue: name,
-					})),
-					...(canContinue
-						? [
-								{
-									value: CONTINUE_SESSION,
-									label: "Continue a session…",
-									textValue: "Continue a session",
-									title:
-										"Pick up a session of Claude Code, Codex or another coding agent on this computer",
-								},
-							]
-						: []),
-					...(canAdd
-						? [
-								{
-									value: ADD_FOLDER,
-									label: "Add project folder…",
-									textValue: "Add folder",
-								},
-							]
-						: []),
-				]}
-				placeholder={canAdd ? "Choose a project" : "No project offered"}
-				valueLabel={folderLabelFor(folders, folder)}
+			<ProjectMenu
+				{...menu}
+				headline
+				rows={(query) => folderRows(folders, folder, query)}
+				onChoose={onFolderChange}
+				label={folderLabelFor(folders, folder) ?? CHOOSE_PROJECT_LABEL}
+				title={folder ?? undefined}
+				named={folder !== null}
+				empty={folder === null}
 				aria-label="Project folder"
+				action={
+					canContinue
+						? {
+								label: "Continue a session…",
+								onChoose: () => setContinueOpen(true),
+							}
+						: undefined
+				}
 			/>
 			{continueOpen && onSessionReady ? (
 				<LazySessionDialog

@@ -3038,8 +3038,8 @@ export function SessionLauncher({
 	const headline = !followUpLayout && !side && !branchless && !ySquaredKind;
 	/** The first visit's own screen asks for the first project (first-hello.tsx). */
 	const helloAsks = greeting && !selectedProject;
-	/** On a computer the project is a folder there, except while New project asks for one. */
-	const folderInHeadline = placedOnTarget && !projectPickerOpen;
+	/** On a computer the project is a folder there. */
+	const folderInHeadline = placedOnTarget;
 	const contextRow = (
 		<ProjectContext
 			projects={projects}
@@ -3354,6 +3354,15 @@ export function SessionLauncher({
 									folders={target.folders}
 									folder={localFolder}
 									canAdd={target.here}
+									projects={projects}
+									onAdded={(project) => {
+										chooseProject(project.id);
+										setLocalFolderPick(null);
+									}}
+									open={projectPickerOpen}
+									onOpenChange={onProjectPickerOpenChange}
+									adding={projectPickerAdding}
+									onAddingChange={onProjectPickerAddingChange}
 									onFolderChange={(folder) => {
 										// A folder this computer already made a project of is
 										// that project: the chip and the project agree.
