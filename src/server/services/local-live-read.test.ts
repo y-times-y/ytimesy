@@ -307,6 +307,19 @@ describe("sealed sends", () => {
 		expect(queued).toEqual([]);
 	});
 
+	it("queues nothing for a computer that lets no other device see its chats, online or off", async () => {
+		const key = await generateSealingKey();
+		existing = true;
+		for (const online of [true, false]) {
+			world.device = { remoteReads: false, online, publicKey: key.publicKey };
+			const refused = await send();
+			expect(refused.status).toBe(403);
+			expect(await refused.json()).toMatchObject({ error: "reads-off" });
+		}
+		expect(queued).toEqual([]);
+		expect(pushed).toEqual([]);
+	});
+
 	it("seals to the computer's key, queues it, pushes the computer, and the computer alone opens it", async () => {
 		const key = await generateSealingKey();
 		world.device = {

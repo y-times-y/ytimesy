@@ -121,6 +121,8 @@ if (
 		pair: (pairing) => ipcRenderer.invoke(CHANNELS.localPair, pairing),
 		unpair: (reason) => ipcRenderer.invoke(CHANNELS.localUnpair, reason),
 		turnOff: (reason) => ipcRenderer.invoke(CHANNELS.localTurnOff, reason),
+		setChatAccess: (access) =>
+			ipcRenderer.invoke(CHANNELS.localSetChatAccess, access),
 		setModelKey: (provider, key) =>
 			ipcRenderer.invoke(CHANNELS.localSetKey, { provider, key }),
 		addFolder: () => ipcRenderer.invoke(CHANNELS.localAddFolder),

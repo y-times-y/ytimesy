@@ -732,6 +732,14 @@ export type LocalChatsState = {
 				readonly verificationUrl: string;
 		  }
 		| { readonly status: "failed"; readonly message: string };
+	/**
+	 * Whether the person's other devices may use the chats on this computer,
+	 * and whether it asks before a new one. Kept here. Absent in older apps.
+	 */
+	readonly chatAccess?: {
+		readonly allowed: boolean;
+		readonly askFirst: boolean;
+	};
 	/** Folders the user picked on this computer; only these may be worked in. */
 	readonly folders: readonly string[];
 	/**
@@ -775,6 +783,11 @@ export interface LocalChatsBridge {
 	 * `pair` is called by their "Turn on". Absent in older apps.
 	 */
 	turnOff?(reason?: string): Promise<LocalChatsState>;
+	/** Changes `chatAccess`; the running chats follow at once. Absent in older apps. */
+	setChatAccess?(access: {
+		readonly allowed?: boolean;
+		readonly askFirst?: boolean;
+	}): Promise<LocalChatsState>;
 	/** Saves (or with null removes) a provider's key in the OS keychain. */
 	setModelKey(
 		provider: LocalProvider,

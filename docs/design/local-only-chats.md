@@ -209,7 +209,7 @@ holds the list refetches on it.
   for chat ops.
 - The computer verifies the edge's signature, that the envelope's user owns
   this device, the nonce (replay), the op and the argument digest, then the
-  per-viewer **first-read approval** dialog **[V]** (`READ_APPROVAL_TIMEOUT_MS`).
+  question before a new device, when the person turned that on (local-first-chats.md 3.5).
   Writes (`chat.send`, `chat.stop`, `chat.place`) need a separate **remote
   starts** permission, off by default for new chats, as today **[V]**.
 - Only the signed-in owner can ask: there is no shared or public read.

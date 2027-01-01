@@ -9,6 +9,7 @@ const moves = vi.hoisted(() => ({
 const remote = vi.hoisted(() => ({
 	starts: false as boolean | null,
 	set: vi.fn(async () => true),
+	setReads: vi.fn(async () => true),
 	revoked: vi.fn(async () => false),
 }));
 vi.mock("../adapters/local-devices", () => ({
@@ -25,6 +26,7 @@ vi.mock("../adapters/local-devices", () => ({
 	MoveToDeviceRefused: moves.Refused,
 	deviceRemoteStarts: async () => remote.starts,
 	setDeviceRemoteStarts: remote.set,
+	setDeviceRemoteReads: remote.setReads,
 	localDeviceRevoked: remote.revoked,
 }));
 
@@ -32,6 +34,7 @@ const {
 	localDevicesView,
 	moveChatToComputer,
 	renewLocalDevice,
+	setRemoteReads,
 	setRemoteStarts,
 } = await import("./local-devices");
 const { withCallerDevice } = await import("../adapters/caller-device");
@@ -206,6 +209,18 @@ describe("remote starts", () => {
 	it("turns it off from anywhere, a browser included", async () => {
 		await withCallerDevice(null, () => setRemoteStarts("alice", "d1", false));
 		expect(remote.set).toHaveBeenCalledWith("alice", "d1", false);
+	});
+
+	it("lets other devices see the chats again only from the app on that computer; off works from anywhere", async () => {
+		for (const caller of [null, "d2"])
+			await expect(
+				withCallerDevice(caller, () => setRemoteReads("alice", "d1", true)),
+			).rejects.toThrow(/on that computer/);
+		expect(remote.setReads).not.toHaveBeenCalled();
+		await withCallerDevice("d1", () => setRemoteReads("alice", "d1", true));
+		expect(remote.setReads).toHaveBeenLastCalledWith("alice", "d1", true);
+		await withCallerDevice(null, () => setRemoteReads("alice", "d1", false));
+		expect(remote.setReads).toHaveBeenLastCalledWith("alice", "d1", false);
 	});
 
 	it("refuses to move a chat to a computer from another device while it is off", async () => {

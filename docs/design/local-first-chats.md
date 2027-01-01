@@ -16,7 +16,7 @@ query the owner must run.
 - **A computer that is off: the web and phone do not show its chats at all.** No neutral-label rows for an offline computer; they appear when the computer is on. Consequence to confirm: the 7-day transit queue is mostly unnecessary (a send needs an online computer), so its TTL can be minutes.
 - **Usage telemetry stays** (counts, durations, outcomes, no content). Two things are named differently and must stay apart: analytics telemetry (under the person's analytics choice) and usage accounting for the allowances. DECIDED: local turns do NOT count against the 5-hour or weekly allowances (they use none of our resources) but DO count as usage history (owner, 2026-12-20: one history for cloud and computer; the Usage tab shows both, limits stay cloud-only); cloud usage still counts, including a chat's cloud turns after Move to cloud. The allowances are infrastructure spend reservations (VM time and model spend), which a computer turn never makes; the usage rollup (`recordTurnUsage`) counts `executor='device'` turns from the token counts the computer sends when it finalizes a content-free turn (chats that never reach the server are not counted).
 
-- **Reads from other devices:** on by default, with first-read approval on the computer and a read log (confirmed).
+- **Reads from other devices:** on by default for devices on the same account, with a read log; asking first is a choice, off by default (owner, 2026-12-31).
 - **Opaque folder ids** on the server instead of paths and names (confirmed).
 - **Existing chats are not migrated.** The owner is the only user today; chats already stored in the account stay as they are (labelled "stored in account") and can be deleted by the owner. Phase 5 shrinks to Move to cloud and Move to computer only.
 - **Diagnostics are required** (the user: "something like Sentry"). See "Diagnostics" below.
@@ -695,16 +695,20 @@ answer"), 60 s idle timeout on a subscription.
 **Auth and consent** (a stolen web session is the main new exposure; threat
 model in section 7):
 
-1. A per-computer setting **"Let my other devices read chats on this
-   computer"** (`local_device.remote_reads`), turned on **only from the app on
-   that computer**, like `remote_starts` today **[V `setRemoteStarts`]**.
-   Recommendation: default **on for new pairings** because the web/phone story
-   is the headline, off for nothing less.
-2. **First read from a new browser session needs an approval on the
-   computer** ("Show your chats in Safari?": Allow for 30 days / Don't allow). The approval is stored locally and revocable in
-   Settings. This is what stops a stolen cookie from reading content without
-   physical access. Cost: one prompt per new browser; the computer must be
-   awake to approve (it must be on for reads anyway).
+1. A per-computer setting **"Let my other devices use chats here"**
+   (`local_device.remote_reads`, and a copy on the computer), **on by
+   default**. Off stops seeing, messaging and stopping chats from every other
+   device, at once. It is turned on **only from the app on that computer**,
+   like `remote_starts`; off works from anywhere.
+2. **A device signed in to the same account is let in with no question**
+   (owner, 2026-12-31; until then each new browser session was asked about on
+   the computer and again after 30 days, which failed exactly when nobody was
+   there). The consequence is accepted: whoever gets into the account can see
+   and message the chats of a computer that is on. **"Ask before a new device
+   can use chats here"**, off by default and kept only on the computer, brings
+   the question back: once per browser session, no answer in 60 s is a no, an
+   Allow does not run out. Turning it on starts over, so every device is new.
+   Starting NEW chats stays behind its own setting, off by default.
 3. A computer-side log of recent reads ("read from Safari on iPhone, 14:02")
    in Settings, and an OS notification on the first read of a session.
 
@@ -948,7 +952,7 @@ above; (6) neutralize; (7) after the last chat is migrated, enable the
 |---|---|---|---|
 | Stolen computer | N/A (content in account) | Content on the disk | OS disk encryption (warn if off); field encryption on by default (owner decision); remote revoke blocks live reads and the device identity at once (`revoked_at`); no remote wipe promised |
 | Malware as the user | Reads local files; the account is separate | Reads the store (and the keychain) | Out of scope; file mode 0600; same exposure class as the user's code and keys |
-| Stolen web session | Reads all content in the account | Reads live content **only while the computer is on** and only if the computer allows | Per-computer `remote_reads`, **first-read approval on the computer**, read log and notification; metadata only otherwise |
+| Stolen web session | Reads all content in the account | Reads live content **only while the computer is on** and can message its chats, unless the person chose to be asked first (accepted by the owner, 2026-12-31) | Per-computer `remote_reads`, the optional question before a new device, new chats behind their own setting, read log |
 | Compromised ytimesy server / insider | Can read everything | Can read in-transit queue (sealed at rest, plaintext during sealing) and live relays in memory | Sealed queue; no content logging; later E2E from the browser (X25519) is a v2 item |
 | Rogue renderer content / XSS in the app window | Page can call server fns | Page can call the **bridge**, which now exposes the store | Bridge allow-list per method, `fromApp` sender checks already used for the browser panel **[V `desktop-bridge-exposure.test.ts` per local-execution.md]**; no bridge method returns paths outside the store; rate limits |
 | Browser extension / shared computer (web) | Cached pages in IndexedDB | Device-chat pages are never cached | `chat-cache` exclusion |
@@ -1043,7 +1047,7 @@ Sizing is by order and risk, not by human time: phase 3 is the audit-heavy one (
 | 4 | Existing local chats | **B then C** (bring home, then automatic for untouched chats), A for orphans; do it before launch | A only: two classes of local chat forever; C immediately: risk of a purge bug with no user in the loop |
 | 5 | Diagnostics policy | **Opt-in, local, redacted-by-default debug report**, manual send; no automatic upload; content included only after a preview and a second switch | Automatic upload: faster support, breaks claim 1; none: slow debugging of "my turn failed" |
 | 6 | Retention | **Keep until the user deletes**, visible size, "Free up space" | Auto-delete after N days: surprise loss; unlimited growth is the cost of the default (GB-scale at 500 chats) |
-| 7 | Reads from other devices | Per-computer setting **on by default for new pairings**, plus **first-read approval on the computer**, plus read log | Off by default: safest, but the web/phone story needs a setup step; no approval: stolen cookie reads content |
+| 7 | Reads from other devices | Per-computer setting **on by default for new pairings**, plus read log; the question before a new device is a choice, off by default (changed 2026-12-31) | Off by default: safest, but the web/phone story needs a setup step; no approval: stolen cookie reads content |
 | 8 | Memory for local chats | **v1: no account-memory writes or query-bearing reads**; the account memory index is pulled to the computer and recalled locally; saves go to a computer-local folder | Allowing the `memory` port keeps continuity but sends the current prompt to the edge and the save hook sends text to a cloud model (verified present, section 2.1) |
 | 9 | Folder names and repo names in capabilities | **Opaque folder ids**; repo `owner/name` kept only because Move to computer needs it | Keeping names and paths contradicts the neutral-record decision; dropping the repo name loses automatic Move to computer matching |
 | 10 | Transit TTL | 7 days | Shorter (24 h): less content at rest, more lost "sent while off" messages; longer: more time at rest |

@@ -83,8 +83,7 @@ export const LIVE_COMPUTER_URL = "/api/local-live/computer";
 export const WEB_LIVE_MESSAGES: Record<string, string> = {
 	"computer-off": "Your computer is off. Turn it on to read this chat.",
 	"computer-gone": "This computer is no longer paired.",
-	"reads-off":
-		"Reading chats on this computer from other devices is off there.",
+	"reads-off": "This computer does not let other devices use its chats.",
 	denied: "This computer did not allow this browser.",
 	"not-found": "That chat is not on this computer.",
 	"starts-off":

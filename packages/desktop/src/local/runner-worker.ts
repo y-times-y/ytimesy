@@ -106,7 +106,7 @@ export type RunnerWorkerData = {
 	readonly hub?: boolean;
 	/** Sealing keys for the transit queue, current first (the public half is published at connect). */
 	readonly sealingKeys?: readonly SealingKey[];
-	/** "Let my other devices read chats on this computer" (default on). */
+	/** "Let my other devices use chats here" (default on). */
 	readonly remoteReads?: boolean;
 	/**
 	 * The local chat store (docs/design/local-first-chats.md, phase 1, flag
@@ -153,7 +153,7 @@ export type RunnerWorkerMessage =
 			readonly directory: string;
 			readonly restored: boolean;
 	  }
-	/** A viewer's first read: the main process asks the person here (read-approvals.ts). */
+	/** Another device wants in: the main process decides, and asks the person here when they chose that (read-approvals.ts). */
 	| {
 			readonly type: "read-approval";
 			readonly id: string;
@@ -213,6 +213,12 @@ export type RunnerWorkerMessage =
 /** What the main process sends: keys and folders change in place. */
 export type RunnerWorkerCommand =
 	| { readonly type: "wake" }
+	/** A person is being asked: the viewer waits this long. */
+	| {
+			readonly type: "read-approval-hold";
+			readonly id: string;
+			readonly ms: number;
+	  }
 	| {
 			readonly type: "read-approval-answer";
 			readonly id: string;
@@ -577,22 +583,23 @@ function kickSearchIndex(delayMs: number) {
 	searchPumpTimer = setTimeout(run, delayMs);
 }
 
-/** First-read approvals are asked in the main process (a native dialog); a thread cannot show one. */
+/** Who is let in is decided in the main process (it may show a native dialog); a thread cannot. */
 const approvalWaiting = new Map<string, (allow: boolean) => void>();
+const approvalHolds = new Map<string, (ms: number) => void>();
 const approvals: ReadApprovals = {
 	decide: (viewer, hold) =>
 		new Promise((resolve) => {
 			const id = crypto.randomUUID();
-			// The viewer waits while a person decides; no answer is a no.
-			hold(65_000);
-			const timer = setTimeout(() => {
-				approvalWaiting.delete(id);
-				resolve("deny");
-			}, 65_000);
-			approvalWaiting.set(id, (allow) => {
+			// The viewer waits only while a person decides; no answer is a no.
+			approvalHolds.set(id, hold);
+			const settle = (allow: boolean) => {
 				clearTimeout(timer);
+				approvalWaiting.delete(id);
+				approvalHolds.delete(id);
 				resolve(allow ? "allow" : "deny");
-			});
+			};
+			const timer = setTimeout(() => settle(false), 65_000);
+			approvalWaiting.set(id, settle);
 			parentPort?.postMessage({
 				type: "read-approval",
 				id,
@@ -969,6 +976,8 @@ if (local && runner.startLocal) {
 
 parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "wake") runner.wake();
+	if (message?.type === "read-approval-hold")
+		approvalHolds.get(message.id)?.(message.ms);
 	if (message?.type === "read-approval-answer")
 		approvalWaiting.get(message.id)?.(message.allow);
 	if (message?.type === "move-confirm-answer")
