@@ -2632,8 +2632,11 @@ async function runApiTurnAttempt(
 			ownMachine: changesOwnMachine
 				? changeMachineTools({
 						leads: AGENT_TOOL in delegation,
-						look: async () => {
-							const facts = await readMachineFacts(await workspace());
+						look: async (grownToGiB) => {
+							const facts = await readMachineFacts(
+								await workspace(),
+								grownToGiB,
+							);
 							return facts ? machineInUse(facts) : null;
 						},
 						answer: (request) =>
