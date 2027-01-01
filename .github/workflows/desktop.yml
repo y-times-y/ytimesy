@@ -85,6 +85,8 @@ jobs:
     permissions:
       contents: read
       checks: read
+      # A pull request's result on exactly these files counts (tested-tree-*).
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -140,7 +142,12 @@ jobs:
         # are off until their own launch.
         os: ${{ fromJSON(needs.where.outputs.os) }}
     runs-on: ${{ matrix.os }}
-    steps:
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+    steps: &build
+      - id: started
+        shell: bash
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
@@ -385,24 +392,68 @@ jobs:
         continue-on-error: true
         run: pnpm vitest run src/server/jobs/local-windows.test.ts
 
-  # The user journeys (e2e.yml) on the tagged sources: no draft without them.
+  # GitHub drops a job it found no Mac for in 15 minutes. A release's build asks
+  # again at once, twice at most, and only when it never started (e2e-mac.yml).
+  build-second:
+    needs: [preflight, where, build]
+    if: ${{ always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') && (needs.build.result == 'abandoned' || needs.build.result == 'cancelled') && needs.build.outputs.started != 'true' }}
+    runs-on: macos-latest
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+    steps: *build
+  build-third:
+    needs: [preflight, where, build-second]
+    if: ${{ always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') && (needs.build-second.result == 'abandoned' || needs.build-second.result == 'cancelled') && needs.build-second.outputs.started != 'true' }}
+    runs-on: macos-latest
+    steps: *build
+
+  # The short set of user journeys on the tagged sources: no draft without them;
+  # every journey runs on a Mac each night, and on Linux after merges.
   # They run the hidden development app, not the packaged one: an installed
   # build ignores the hooks that hide its window and answer its native dialogs
   # (packages/desktop/src/dev-hooks.ts). The packaged app gets the smoke test.
-  # Named apart from e2e.yml's `e2e` job, the result of its Mac journeys.
-  release-e2e:
+  # Two calls, not a matrix: each is counted by its own name.
+  release-journeys-1:
     needs: preflight
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
-    uses: ./.github/workflows/e2e.yml
-    # The short set; every journey runs on a Mac each night, and on Linux for
-    # each merge. 0.2.0, the first stable version, waits for all of them.
+    uses: ./.github/workflows/e2e-mac.yml
     with:
-      set: ${{ github.ref_name == 'desktop-v0.2.0' && 'full' || 'short' }}
+      shard: 1
+      shards: 2
+      short: true
+      retry: true
+  release-journeys-2:
+    needs: preflight
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
+    uses: ./.github/workflows/e2e-mac.yml
+    with:
+      shard: 2
+      shards: 2
+      short: true
+      retry: true
+
+  # Whether one try of each half passed (e2e-mac.yml says why not its result).
+  release-journeys-passed:
+    needs: [preflight, release-journeys-1, release-journeys-2]
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') && needs.preflight.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash packages/desktop/e2e/mac-halves-passed.sh release-journeys-1 release-journeys-2
 
   # A draft release for the tag: a person checks it, then publishes it.
   draft-release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
-    needs: [build, release-e2e]
+    # Not the calls' own results: a dropped try leaves them red after one that passed.
+    if: >-
+      ${{ always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
+      && (needs.build.result == 'success' || needs.build-second.result == 'success' || needs.build-third.result == 'success')
+      && needs.release-journeys-passed.result == 'success' }}
+    needs: [build, build-second, build-third, release-journeys-passed]
     runs-on: ubuntu-latest
     permissions:
       contents: write

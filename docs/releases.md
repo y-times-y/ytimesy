@@ -44,8 +44,10 @@ so a red pull request cannot be merged.
 `packages/desktop/` runs, on Linux (`e2e-linux.yml`, ubuntu under xvfb, 2
 jobs), the core journeys (`packages/desktop/e2e/core-journeys.txt`) and every
 journey it adds or changes: they are the gate. Pushes to main run all of them
-on Linux (8 jobs). The nightly run has them all on macOS too, and a desktop
-release runs the short set on macOS before its draft is made. A pull request that
+on Linux (8 jobs), unless their pull request already ran all of them on exactly
+these files (artifact `every-journey-<git tree>`). A run on main finishes; the
+newest push waits for it. The nightly run has them all on macOS too, and a desktop
+release runs the short set on macOS before its draft is made (`e2e-mac.yml`). A pull request that
 changes the harness, these workflows or the dependencies runs all of them too.
 Another journey can therefore break after a merge: whoever turns `main` red
 fixes or reverts it first. A journey that needs a real macOS (Keychain, Dock, native menus,
@@ -106,10 +108,13 @@ broken for an unrelated reason; say why in the pull request.
 
 1. A pull request adds the `## [<version>]` section to
    `packages/desktop/CHANGELOG.md`.
-2. After it merges and CI is green: `git tag desktop-v<version>` on main and
-   push the tag. The preflight job runs before the signed build and fails
+2. After it merges: `git tag desktop-v<version>` on main and push the tag. The
+   green result of a pull request that tested exactly these files counts;
+   otherwise the preflight waits for CI on main. The preflight job runs before the signed build and fails
    fast if anything is missing. A version waits for the short set of user journeys on a Mac (`core-journeys.txt` and `release-journeys.txt` in `packages/desktop/e2e`; 0.2.0 for all of them); all of them run each night on a Mac and on Linux for each merge, so look at those runs after publishing. The journeys run on the tagged sources;
-   no draft release is made unless they pass. (They cannot run against the
+   no draft release is made unless they pass. A Mac job GitHub found no Mac for is
+   asked for again by itself, twice at most; the run then ends red although the
+   draft is there, so look at the draft. (They cannot run against the
    packaged app itself: an installed build ignores the development hooks that
    hide its window and answer its native recovery-key and folder dialogs. The
    packaged app gets the smoke test.)

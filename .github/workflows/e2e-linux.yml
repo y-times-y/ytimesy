@@ -31,6 +31,10 @@ on:
         description: "Shards running at once"
         type: number
         default: 8
+      at_once:
+        description: "Journeys running at once on each runner"
+        type: number
+        default: 1
   workflow_dispatch:
     inputs:
       set:
@@ -39,6 +43,10 @@ on:
       files:
         description: "Only these journey files (space-separated); empty runs them all"
         default: ""
+      at_once:
+        description: "Journeys running at once on each runner"
+        type: number
+        default: 1
 
 permissions:
   contents: read
@@ -47,7 +55,7 @@ concurrency:
   # A run by hand or a nightly one has a group of its own: a push to main and
   # the Mac run started by hand used to cancel each other's Linux journeys.
   group: e2e-linux-${{ github.ref }}${{ inputs.files && '-files' || '' }}${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   journeys:
@@ -110,6 +118,9 @@ jobs:
           # Nobody sees xvfb: draw the windows as for a person, not hidden (1 frame a second).
           YTIMESY_DEV_VIRTUAL_DISPLAY: "1"
           FILES: ${{ inputs.files }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+          AT_ONCE: ${{ inputs.at_once || 1 }}
         run: |
           # FILES is a space-separated list of journey files or bare journey
           # names (working-thread), empty for all of them.
@@ -121,9 +132,28 @@ jobs:
             esac
           done
           FILES="${resolved# }"
-          # shellcheck disable=SC2086
-          xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" \
-            pnpm e2e:desktop $FILES --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          # One suite is one stack (its own database, folder and ports) and one app
+          # at a time. Two suites side by side, each on its own display, share the
+          # runner's build and its four processors.
+          suite() {
+            # shellcheck disable=SC2086
+            E2E_WEB_PORT=$((8917 + 200 * $1)) E2E_CDP_PORT=$((19561 + 300 * $1)) \
+              xvfb-run --server-num=$((99 + $1)) --server-args="-screen 0 1600x1000x24" \
+              pnpm e2e:desktop $FILES --shard=$(((SHARD - 1) * AT_ONCE + $1 + 1))/$((SHARDS * AT_ONCE))
+          }
+          pids=()
+          for n in $(seq 1 $((AT_ONCE - 1))); do
+            suite "$n" >"$RUNNER_TEMP/suite-$n.log" 2>&1 &
+            pids+=("$!")
+          done
+          failed=0
+          suite 0 || failed=1
+          for n in $(seq 1 $((AT_ONCE - 1))); do
+            wait "${pids[$((n - 1))]}" || failed=1
+            echo "===== suite $((n + 1)) on this runner ====="
+            cat "$RUNNER_TEMP/suite-$n.log"
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
