@@ -3,7 +3,7 @@ import { AppState, Linking, Platform } from "react-native";
 import { create } from "zustand";
 import { BASE_URL, PUSH_TOKEN } from "@/lib/config";
 import { APP_BUILD } from "@/lib/installed";
-import { readStored, writeStored } from "@/lib/storage";
+import { finishWriting, readStored, writeStored } from "@/lib/storage";
 
 const EVERY_MS = 60 * 60_000;
 /** The version whose line over the message box the person closed. */
@@ -103,7 +103,9 @@ export function closeUpdateLine() {
 /** A new app: the browser downloads it, and Android asks to install it over this one. */
 export function getUpdate() {
 	if (useUpdate.getState().ready === "restart")
-		void Updates.reloadAsync().catch(() => undefined);
+		void finishWriting()
+			.then(() => Updates.reloadAsync())
+			.catch(() => undefined);
 	else
 		void Linking.openURL(`${BASE_URL}/download/android`).catch(() => undefined);
 }

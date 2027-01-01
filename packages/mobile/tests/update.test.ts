@@ -25,6 +25,7 @@ vi.mock("@/lib/config", () => ({
 	PUSH_TOKEN: null,
 }));
 vi.mock("@/lib/storage", () => ({
+	finishWriting: async () => undefined,
 	readStored: (key: string) => stored.get(key) ?? null,
 	writeStored: (key: string, value: unknown) => stored.set(key, value),
 }));
@@ -139,7 +140,7 @@ test("a downloaded update asks for a restart only, before any new app", async ()
 	updateDownloaded("one");
 	expect(useUpdate.getState()).toMatchObject({ ready: "restart", line: true });
 	getUpdate();
-	expect(expo.reloadAsync).toHaveBeenCalledOnce();
+	await vi.waitFor(() => expect(expo.reloadAsync).toHaveBeenCalledOnce());
 	expect(opened).not.toHaveBeenCalled();
 	closeUpdateLine();
 	expect(useUpdate.getState().line).toBe(false);

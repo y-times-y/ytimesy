@@ -118,8 +118,9 @@ def compose(text):
     """Types into the composer; a draft kept from an earlier run goes first."""
     def field():
         items = screen()
-        at = next((i for i, item in enumerate(items) if item["text"] == "Attach an image"), 0)
-        return items[at - 1] if at else None
+        attach = next((i for i in items if i["text"] == "Attach an image"), None)
+        # Right above the button; an update's line is higher, though read just before it.
+        return attach and max((i for i in items if i["y"] < attach["y"] - 20), key=lambda i: i["y"])
     item = until(field, "find the composer")
     adb("shell", "input", "tap", str(int(item["x"])), str(int(item["y"])))
     time.sleep(0.8)
@@ -731,7 +732,7 @@ def approve_creation():
     """GitHub has yet to let ytimesy create repositories: asked once, then the project is made."""
     server("reset?creation=ask")
     launch("What should we build?")
-    tap("Project: web")
+    tap("Project: ")  # Whichever the journey before left open.
     tap("New project")
     tap("Project name")
     write("Side idea")
@@ -826,10 +827,10 @@ def app_update():
     launch("What should we build?")
     see("Update ready", 30)
     shot("update-ready")
-    compose("kept words")
+    compose("kept words down to the last letter")
     tap("Restart")
     see("What should we ship?", 30)
-    see("kept words")
+    see("kept words down to the last letter")
     shot("update-running")
 
     # Fails before its first screen: back to the last one that worked, for good.
