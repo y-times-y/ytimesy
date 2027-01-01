@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
+import { ANDROID_BUILD } from "../src/domain/android-release";
 import { CLAUDE_CODE_NEEDS } from "../src/domain/cli-model-requirements";
 import {
 	buildNodeOrigin,
@@ -89,6 +90,7 @@ describe("the Node origin, built and run as production runs it", () => {
 		expect(version.status).toBe(200);
 		expect(await version.json()).toEqual({
 			build: "node-origin-test",
+			androidBuild: ANDROID_BUILD,
 			// The desktop version policy (docs/desktop-versioning.md): null when unset.
 			minDesktopVersion: null,
 			latestStable: null,

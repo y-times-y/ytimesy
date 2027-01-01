@@ -34,7 +34,7 @@
 		"plugins": [
 			"expo-router",
 			"expo-apple-authentication",
-			"expo-secure-store",
+			["expo-secure-store", { "faceIDPermission": false }],
 			"expo-sqlite",
 			[
 				"expo-notifications",
@@ -52,7 +52,8 @@
 				"expo-image-picker",
 				{
 					"photosPermission": "Attach photos to a message.",
-					"cameraPermission": "Take a photo to attach to a message."
+					"cameraPermission": "Take a photo to attach to a message.",
+					"microphonePermission": false
 				}
 			]
 		],

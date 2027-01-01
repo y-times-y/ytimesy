@@ -1,6 +1,7 @@
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
+import { phoneAppPage } from "#/domain/phone-app-page";
 import { openLink } from "@/components/markdown";
 import { Sheet } from "@/components/sheet";
 import { Button, Card, ErrorNote, Toggle, Txt } from "@/components/ui";
@@ -68,7 +69,7 @@ export default function AiPermissionSheet() {
 					</Txt>
 					<Txt
 						accessibilityRole="link"
-						onPress={() => openLink(`${BASE_URL}/training`)}
+						onPress={() => openLink(phoneAppPage(BASE_URL, "/training"))}
 						size="small"
 						tone="link"
 					>
@@ -86,7 +87,7 @@ export default function AiPermissionSheet() {
 			/>
 			<Txt
 				accessibilityRole="link"
-				onPress={() => openLink(`${BASE_URL}/privacy`)}
+				onPress={() => openLink(phoneAppPage(BASE_URL, "/privacy"))}
 				size="small"
 				style={styles.policy}
 				tone="link"

@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { type Chat, crewSummary, elapsed, isUnread, listedChats, withSeen } from "@/lib/chats";
+import { type Chat, crewSummary, elapsed, isRunning, isUnread, listedChats, notedChat, withSeen } from "@/lib/chats";
 import { harnessOf, modelSections, sendBlocker } from "@/lib/models";
 
 const chat = (id: string, more: Partial<Chat> = {}): Chat => ({ id, projectId: "p", title: id, turnStatus: "completed", updatedAt: "2026-12-24T10:00:00Z", ...more });
 const at = Date.parse("2026-12-24T10:00:00Z");
 
 describe("chats", () => {
+	it("is working while its helpers work, and its own ended turn is no helper", () => {
+		const since = "2026-12-24T09:59:00Z";
+		expect(isRunning(chat("a", { workingSince: since }))).toBe(true);
+		expect(isRunning(chat("a"))).toBe(false);
+		const ended = notedChat(chat("a", { turnStatus: "running", workingSince: since }), { turnStatus: "completed" });
+		expect(isRunning(ended)).toBe(false);
+		// Read again while a helper works: the list's word stands.
+		expect(isRunning(notedChat(chat("a", { workingSince: since }), { turnStatus: "completed" }))).toBe(true);
+	});
 	it("lists the newest first, without unused ones", () => {
 		expect(listedChats([chat("old", { updatedAt: "2026-12-23T10:00:00Z" }), chat("empty", { unused: true }), chat("new")]).map(({ id }) => id)).toEqual(["new", "old"]);
 	});

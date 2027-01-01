@@ -162,8 +162,6 @@ def sign_in():
     """A new install: the browser signs in and hands back to the app."""
     server("reset")
     adb("shell", "pm", "clear", PACKAGE)
-    # The system's own question would cover the app after the first message.
-    adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
     launch("Continue with GitHub")
     shot("signed-out")
     tap("Continue with GitHub")
@@ -189,6 +187,18 @@ def permission():
     tap("Agree and send")
     until(lambda: chat("hello there"), "the message arrived")
     assert server()["training"] is True, server()["training"]
+    notification_question()
+
+
+def notification_question():
+    """The system asks, once there is something to tell about; a yes registers the phone."""
+    server("finish")
+    see("send you notifications", 15)
+    shot("notification-question")
+    assert not server()["phone"], "registered before a yes"
+    tap("Allow")
+    gone("send you notifications")
+    until(lambda: server()["phone"], "the phone registered")
 
 
 def open_sidebar():
@@ -299,6 +309,31 @@ def steps():
     tap("checkout.test.ts")
     see("await waitFor(() => cart.ready);")
     shot("step")
+
+
+def cards():
+    """A reply's cards are drawn, and a helper still at work is said."""
+    server("reset?cards=1")
+    launch("What should we build?")
+    open_sidebar()
+    tap("Compare hosting plans")
+    time.sleep(1.5)
+    shot("waiting-for-helpers")
+    # The waiting line counts seconds: the screen is read once it has gone.
+    server("finish")
+    time.sleep(8)  # The list, which knows of helpers, is read every few seconds.
+    gone("Waiting for helpers")
+    see("Choose the region.")
+    assert not any("::" in t or '"type"' in t for t in texts()), "a card or marker is shown as source"
+    shot("cards-end")
+    for _ in range(8):
+        if any(i["text"] == "Frankfurt and Ohio" and 250 < i["y"] < 1900 for i in screen()):
+            break
+        adb("shell", "input", "swipe", "500", "700", "500", "1500", "400")
+        time.sleep(0.8)
+    in_view("Frankfurt and Ohio")
+    assert not any("::" in t or '"type"' in t for t in texts()), "a card or marker is shown as source"
+    shot("cards")
 
 
 def changes():
@@ -503,11 +538,11 @@ def computer():
     server("reset?computer=ask")
     launch("What should we build?")
     open_sidebar()
-    see("Allow this phone on your computer", 20)
+    see("Allow it there if asked", 20)
     shot("computer-asks")
     server("computer?allow=yes")
     see("Speed up the shop page", 20)
-    gone("Allow this phone on your computer")
+    gone("Allow it there if asked")
     see("Tidy my notes")
     shot("computer-listed")
     tap("Speed up the shop page")
@@ -571,12 +606,12 @@ def computer_denied():
     server("reset?computer=ask")
     launch("What should we build?")
     open_sidebar()
-    see("Allow this phone on your computer", 20)
+    see("Allow it there if asked", 20)
     server("computer?allow=no")
     see("Not allowed. Tap to ask again", 20)
     server("computer?allow=ask")
     tap("MacBook")
-    see("Allow this phone on your computer", 20)
+    see("Allow it there if asked", 20)
     server("computer?allow=yes")
     see("Speed up the shop page", 20)
 
@@ -758,7 +793,36 @@ def delete_account():
     assert server()["deletions"] == 2, server()["deletions"]
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, notifications, settings, delete_account]
+def update():
+    """A newer app is offered in the sidebar; without one, nothing is said."""
+    if not PACKAGE:
+        return  # Expo Go has no build of its own.
+    assert "Update ytimesy" not in texts(), "an update was offered without one"
+    server("reset?newer=1")
+    launch("What should we build?")
+    open_sidebar()
+    see("Update ytimesy")
+    shot("update")
+
+
+def crash():
+    """A crash is told to us when the app opens again, without anything of the person's."""
+    if not PACKAGE:
+        return
+    server("reset?crash=1")
+    adb("shell", "am", "force-stop", PACKAGE)
+    time.sleep(1)
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    until(lambda: adb("shell", "pidof", PACKAGE).strip(), "the app started")
+    until(lambda: not adb("shell", "pidof", PACKAGE).strip(), "the app crashed", 30)
+    server("reset")
+    launch("What should we build?")
+    told = until(lambda: [e for e in server()["errors"] if e["kind"] == "phone-fatal"], "the crash was told")
+    assert "The journey's crash" in told[-1]["message"], told
+    assert set(told[-1]) == {"kind", "message", "stack", "build", "platform"}, told
+
+
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, notifications, update, crash, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]

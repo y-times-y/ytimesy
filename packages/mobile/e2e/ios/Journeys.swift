@@ -319,6 +319,25 @@ final class Journeys: XCTestCase {
 		keep("setup-n2-made")
 	}
 
+	/// A reply's cards are drawn, and a helper still at work is said.
+	func test19Cards() throws {
+		arrive()
+		_ = try read("reset?cards=1")
+		XCTAssertTrue(element("Compare hosting plans").waitForExistence(timeout: 20))
+		element("Compare hosting plans").tap()
+		XCTAssertTrue(id("waiting-for-helpers").waitForExistence(timeout: 10))
+		see("Choose the region.")
+		keep("setup-c1-cards-end")
+		app.swipeDown()
+		keep("setup-c2-cards")
+		app.swipeDown()
+		app.swipeDown()
+		see("Frankfurt and Ohio")
+		XCTAssertFalse(element("::finished").exists, "a marker is shown as source")
+		XCTAssertFalse(element("\"type\"").exists, "a card is shown as source")
+		keep("setup-c3-cards-top")
+	}
+
 	/// A thread's files on a machine that was asleep, and its changes.
 	func test12Files() throws {
 		arrive()
@@ -434,7 +453,7 @@ final class Journeys: XCTestCase {
 		_ = try read("reset?computer=ask")
 		XCUIDevice.shared.system.open(URL(string: "exp://127.0.0.1:8091")!)
 		arrive()
-		see("Allow this phone on your computer", 25)
+		see("Allow it there if asked", 25)
 		keep("setup-c1-asks")
 		_ = try read("computer?allow=yes")
 		see("Speed up the shop page", 25)

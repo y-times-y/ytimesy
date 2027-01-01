@@ -10,6 +10,9 @@ export const DEV_SESSION = __DEV__
 
 export const APP_VERSION = "0.1.0";
 
+/** The Android build, which an update must be above; 0 anywhere else. */
+export const APP_BUILD = Number(process.env.EXPO_PUBLIC_YTIMESY_BUILD) || 0;
+
 /** The journeys' build has a made-up push token: an emulator has no real one. */
 export const PUSH_TOKEN = process.env.EXPO_PUBLIC_YTIMESY_PUSH_TOKEN || null;
 

@@ -3,6 +3,7 @@ import { Mail } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { phoneAppPage } from "#/domain/phone-app-page";
 import { Wordmark } from "@/components/brand";
 import { openLink } from "@/components/markdown";
 import { Mark } from "@/components/marks";
@@ -97,7 +98,7 @@ export default function SignInScreen() {
 			<Txt size="tiny" style={styles.center} tone="muted">
 				By continuing you agree to the{" "}
 				<Txt
-					onPress={() => openLink(`${BASE_URL}/terms`)}
+					onPress={() => openLink(phoneAppPage(BASE_URL, "/terms"))}
 					size="tiny"
 					tone="secondary"
 				>
@@ -105,7 +106,7 @@ export default function SignInScreen() {
 				</Txt>{" "}
 				and{" "}
 				<Txt
-					onPress={() => openLink(`${BASE_URL}/privacy`)}
+					onPress={() => openLink(phoneAppPage(BASE_URL, "/privacy"))}
 					size="tiny"
 					tone="secondary"
 				>

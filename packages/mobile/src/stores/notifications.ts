@@ -19,6 +19,8 @@ import { refresh, useApp } from "./app";
 import { openChat, useHere } from "./here";
 
 const SETTINGS_KEY = "notifications";
+/** Whether this app asked by itself: it does so once. */
+const ASKED_KEY = "notifications-asked";
 const DEFAULTS: PhoneNotificationSettings = { needsYou: true, finished: true };
 
 /** The Expo project whose push service reaches this build; none, no notifications. */
@@ -64,17 +66,19 @@ async function register() {
 
 const quietly = (work: Promise<unknown>) => void work.catch(() => undefined);
 
-async function readPermission() {
-	const { status } = await Notifications.getPermissionsAsync();
-	useNotifications.setState({
-		allowed: status === "undetermined" ? null : status === "granted",
-	});
+export async function readPermission() {
+	const { granted, canAskAgain } = await Notifications.getPermissionsAsync();
+	// Android says "denied" before anyone was asked, so its status tells nothing.
+	const open = canAskAgain && !readStored<boolean>(ASKED_KEY);
+	useNotifications.setState({ allowed: granted || (open ? null : false) });
 }
 
 /** Asks once, when there is something to be told about: after a message is sent. */
 export function offerNotifications() {
 	if (!NOTIFICATIONS_OFFERED || useNotifications.getState().allowed !== null)
 		return;
+	writeStored(ASKED_KEY, true);
+	useNotifications.setState({ allowed: false });
 	quietly(
 		Notifications.requestPermissionsAsync().then(readPermission).then(register),
 	);

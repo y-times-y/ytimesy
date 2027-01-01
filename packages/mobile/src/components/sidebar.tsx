@@ -4,10 +4,12 @@ import { router } from "expo-router";
 import {
 	ChevronDown,
 	ChevronRight,
+	Download,
 	FolderPlus,
 	GitPullRequest,
 	Laptop,
 	Search,
+	Settings,
 	SquarePen,
 } from "lucide-react-native";
 import {
@@ -39,6 +41,7 @@ import {
 	useApp,
 } from "@/stores/app";
 import { newThread, startingProject, useHere } from "@/stores/here";
+import { getUpdate, useUpdate } from "@/stores/update";
 
 type Row =
 	| { kind: "agent"; id: string; chat: Chat }
@@ -75,7 +78,7 @@ function homeRows(chats: readonly Chat[], showAll: boolean): Row[] {
 
 const COMPUTER_SAYS: Record<ComputerNote["state"], string> = {
 	off: "Off, or ytimesy is not open there",
-	asking: "Allow this phone on your computer",
+	asking: "Waiting. Allow it there if asked",
 	denied: "Not allowed. Tap to ask again",
 	failed: "Could not be read. Tap to try again",
 };
@@ -122,6 +125,7 @@ export function Sidebar({
 	const { projectId: last, opened } = useHere();
 	const { projects, chats, pulls, loaded, error, account, computers } =
 		useApp();
+	const updateReady = useUpdate((state) => state.ready);
 	const [query, setQuery] = useState("");
 	// The search has done its work once a thread opens.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: at each opening
@@ -251,6 +255,18 @@ export function Sidebar({
 							</View>
 							<Txt size="row">New project</Txt>
 						</Press>
+						{updateReady ? (
+							<Press
+								onPress={getUpdate}
+								style={styles.link}
+								testID="get-update"
+							>
+								<View style={styles.linkIcon}>
+									<Icon of={Download} size={19} tint={color.attention} />
+								</View>
+								<Txt size="row">Update ytimesy</Txt>
+							</Press>
+						) : null}
 						{computers.map((note) => (
 							<ComputerLine key={note.id} note={note} />
 						))}
@@ -368,6 +384,9 @@ export function Sidebar({
 				<Txt numberOfLines={1} size="label" style={styles.shrink} weight="500">
 					{account?.name || account?.email || "Account"}
 				</Txt>
+				<View style={styles.gear}>
+					<Icon of={Settings} size={19} />
+				</View>
 			</Press>
 		</View>
 	);
@@ -415,6 +434,7 @@ const styles = StyleSheet.create({
 		paddingHorizontal: space.lg,
 	},
 	linkIcon: { alignItems: "center", width: 24 },
+	gear: { marginLeft: "auto" },
 	account: {
 		alignItems: "center",
 		borderTopColor: color.line,

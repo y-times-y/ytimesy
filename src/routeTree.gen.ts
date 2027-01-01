@@ -30,6 +30,7 @@ import { Route as BlogHarnessRouteImport } from './routes/blog/harness'
 import { Route as BlogHarness10RouteImport } from './routes/blog/harness-1-0'
 import { Route as DevelopersIndexRouteImport } from './routes/developers/index'
 import { Route as DevelopersSplatRouteImport } from './routes/developers/$'
+import { Route as DownloadAndroidRouteImport } from './routes/download_.android'
 import { Route as DownloadMacRouteImport } from './routes/download_.mac'
 import { Route as DownloadMacIntelRouteImport } from './routes/download_.mac-intel'
 import { Route as ApiAgentAccountRouteImport } from './routes/api/agent/account'
@@ -171,6 +172,11 @@ const DevelopersIndexRoute = DevelopersIndexRouteImport.update({
 const DevelopersSplatRoute = DevelopersSplatRouteImport.update({
   id: '/developers/$',
   path: '/developers/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DownloadAndroidRoute = DownloadAndroidRouteImport.update({
+  id: '/download_/android',
+  path: '/download/android',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DownloadMacRoute = DownloadMacRouteImport.update({
@@ -386,6 +392,7 @@ export interface FileRoutesByFullPath {
   '/blog/harness': typeof BlogHarnessRoute
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
+  '/download/android': typeof DownloadAndroidRoute
   '/download/mac': typeof DownloadMacRoute
   '/download/mac-intel': typeof DownloadMacIntelRoute
   '/blog/': typeof BlogIndexRoute
@@ -446,6 +453,7 @@ export interface FileRoutesByTo {
   '/blog/harness': typeof BlogHarnessRoute
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
+  '/download/android': typeof DownloadAndroidRoute
   '/download/mac': typeof DownloadMacRoute
   '/download/mac-intel': typeof DownloadMacIntelRoute
   '/blog': typeof BlogIndexRoute
@@ -507,6 +515,7 @@ export interface FileRoutesById {
   '/blog/harness': typeof BlogHarnessRoute
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
+  '/download_/android': typeof DownloadAndroidRoute
   '/download_/mac': typeof DownloadMacRoute
   '/download_/mac-intel': typeof DownloadMacIntelRoute
   '/blog/': typeof BlogIndexRoute
@@ -569,6 +578,7 @@ export interface FileRouteTypes {
     | '/blog/harness'
     | '/blog/harness-1-0'
     | '/developers/$'
+    | '/download/android'
     | '/download/mac'
     | '/download/mac-intel'
     | '/blog/'
@@ -629,6 +639,7 @@ export interface FileRouteTypes {
     | '/blog/harness'
     | '/blog/harness-1-0'
     | '/developers/$'
+    | '/download/android'
     | '/download/mac'
     | '/download/mac-intel'
     | '/blog'
@@ -689,6 +700,7 @@ export interface FileRouteTypes {
     | '/blog/harness'
     | '/blog/harness-1-0'
     | '/developers/$'
+    | '/download_/android'
     | '/download_/mac'
     | '/download_/mac-intel'
     | '/blog/'
@@ -750,6 +762,7 @@ export interface RootRouteChildren {
   BlogHarnessRoute: typeof BlogHarnessRoute
   BlogHarness10Route: typeof BlogHarness10Route
   DevelopersSplatRoute: typeof DevelopersSplatRoute
+  DownloadAndroidRoute: typeof DownloadAndroidRoute
   DownloadMacRoute: typeof DownloadMacRoute
   DownloadMacIntelRoute: typeof DownloadMacIntelRoute
   BlogIndexRoute: typeof BlogIndexRoute
@@ -935,6 +948,13 @@ declare module '@tanstack/react-router' {
       path: '/developers/$'
       fullPath: '/developers/$'
       preLoaderRoute: typeof DevelopersSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/download_/android': {
+      id: '/download_/android'
+      path: '/download/android'
+      fullPath: '/download/android'
+      preLoaderRoute: typeof DownloadAndroidRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/download_/mac': {
@@ -1246,6 +1266,7 @@ const rootRouteChildren: RootRouteChildren = {
   BlogHarnessRoute: BlogHarnessRoute,
   BlogHarness10Route: BlogHarness10Route,
   DevelopersSplatRoute: DevelopersSplatRoute,
+  DownloadAndroidRoute: DownloadAndroidRoute,
   DownloadMacRoute: DownloadMacRoute,
   DownloadMacIntelRoute: DownloadMacIntelRoute,
   BlogIndexRoute: BlogIndexRoute,
@@ -1287,3 +1308,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { startInstance } from './start.ts'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
+  }
+}

@@ -1,13 +1,14 @@
 import { router } from "expo-router";
 import { ArrowUpRight, ChevronRight } from "lucide-react-native";
 import { StyleSheet, View } from "react-native";
+import { phoneAppPage } from "#/domain/phone-app-page";
 import { openLink } from "@/components/markdown";
 import { confirm } from "@/components/menu";
 import { NotificationSettings } from "@/components/notification-settings";
 import { Sheet } from "@/components/sheet";
 import { TrainingSetting } from "@/components/training-setting";
 import { Button, Icon, Press, Txt } from "@/components/ui";
-import { APP_VERSION, BASE_URL } from "@/lib/config";
+import { APP_BUILD, APP_VERSION, BASE_URL } from "@/lib/config";
 import { color, space } from "@/lib/theme";
 import { signOut, useApp } from "@/stores/app";
 import { NOTIFICATIONS_OFFERED } from "@/stores/notifications";
@@ -55,7 +56,7 @@ export default function SettingsSheet() {
 					<Press
 						accessibilityRole="link"
 						key={title}
-						onPress={() => openLink(`${BASE_URL}${path}`)}
+						onPress={() => openLink(phoneAppPage(BASE_URL, path))}
 						style={styles.row}
 					>
 						<Txt size="row" style={styles.grow}>
@@ -99,7 +100,7 @@ export default function SettingsSheet() {
 						accessibilityRole="link"
 						hitSlop={12}
 						key={title}
-						onPress={() => openLink(`${BASE_URL}${path}`)}
+						onPress={() => openLink(phoneAppPage(BASE_URL, path))}
 					>
 						<Txt size="tiny" tone="muted">
 							{title}
@@ -108,6 +109,7 @@ export default function SettingsSheet() {
 				))}
 				<Txt size="tiny" tone="faint">
 					Version {APP_VERSION}
+					{APP_BUILD ? ` (${APP_BUILD})` : ""}
 				</Txt>
 			</View>
 		</Sheet>

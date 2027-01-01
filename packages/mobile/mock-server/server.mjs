@@ -252,9 +252,32 @@ function seed() {
 	seedMore(minutesAgo);
 }
 
+/** A reply with every kind of card, whose helper is still at work. */
+const card = (spec) => `\`\`\`artifact\n${JSON.stringify(spec)}\n\`\`\``;
+const CARDS = [
+	"::finished build-1 compared the two hosts in `docs/hosting.md`.",
+	"",
+	"Moving saves about a third. **Pick one before Friday.**",
+	"",
+	card({ type: "stat", title: "This month", stats: [{ label: "Hosting cost", value: "$412", delta: "-31%" }, { label: "Requests", value: 128400, delta: "+12%" }] }),
+	"",
+	card({ type: "table", title: "What changes", columns: ["Part", "After the move"], rows: [["Region", "Frankfurt and Ohio"], ["Backups", "Daily, kept 30 days"]] }),
+	"",
+	card({ type: "bar", title: "Cost per month ($)", x: ["Sep", "Oct", "Nov", "Dec"], series: [{ name: "Now", y: [380, 395, 404, 412] }, { name: "After", y: [262, 270, 279, 284] }] }),
+	"",
+	card({ type: "line", title: "Response time (ms)", x: ["Mon", "Tue", "Wed", "Thu", "Fri"], series: [{ name: "p95", y: [212, 198, 205, 176, 168] }] }),
+	"",
+	card({ type: "checklist", title: "Before the move", items: [{ text: "Copy the database", done: true }, { text: "Point the domain at the new host" }] }),
+	"",
+	card({ type: "html", title: "How a request travels", html: '<div class="yt-stack"><div class="yt-card">Browser</div><div class="yt-card">Edge cache</div><div class="yt-card">API</div></div>' }),
+	"",
+	":needs-you: Choose the region.",
+].join("\n");
+
 /** Threads for the cards the first five do not show, and one long transcript. */
 function seedMore(minutesAgo) {
 	const [web, api] = state.projects.map(({ id }) => id);
+
 	addChat({
 		id: "aaaaaaaa-0000-4000-8000-000000000005",
 		projectId: web,
@@ -300,7 +323,28 @@ function seedMore(minutesAgo) {
 	});
 }
 
+/** Only when asked: one more row would push the oldest threads off a small phone's list. */
+function seedCards() {
+	const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+	const [web] = state.projects.map(({ id }) => id);
+	addChat({
+		id: "aaaaaaaa-0000-4000-8000-000000000008",
+		projectId: web,
+		title: "Compare hosting plans",
+		turnStatus: "completed",
+		workingSince: minutesAgo(2),
+		updatedAt: minutesAgo(2),
+		items: [
+			{ kind: "userMessage", id: "u1", text: "Should we move hosts?" },
+			{ kind: "agentMessage", id: "a1", text: CARDS },
+		],
+	});
+}
+
 /** An account made a minute ago: no GitHub, no project, no plan. */
+/** What apps reported going wrong: kept over a reset, for an app that starts again. */
+const ERRORS = [];
+
 function seedNew() {
 	seed();
 	Object.assign(state, { projects: [], chats: new Map(), githubConnected: false, plans: new Set() });
@@ -866,7 +910,10 @@ const server = createServer(async (request, response) => {
 		const sessions = state?.sessions ?? [];
 		if (url.searchParams.get("account") === "new") seedNew();
 		else seed();
+		if (url.searchParams.has("cards")) seedCards();
 		state.asleep = url.searchParams.get("machine") === "asleep";
+		state.newer = url.searchParams.has("newer");
+		state.crash = url.searchParams.get("crash");
 		state.strict = url.searchParams.get("region") === "strict";
 		state.creation = url.searchParams.get("creation") ?? "yes";
 		if (url.searchParams.has("computer")) seedComputer(url.searchParams.get("computer"));
@@ -882,6 +929,7 @@ const server = createServer(async (request, response) => {
 			phone: state.phone ?? null,
 			training: state.training ?? null,
 			projects: state.projects.map(({ fullName }) => fullName),
+			errors: ERRORS,
 			plans: [...state.plans],
 			githubConnected: state.githubConnected,
 			app: state.app,
@@ -893,10 +941,12 @@ const server = createServer(async (request, response) => {
 	// Every running turn ends.
 	if (url.pathname === "/__test/finish") {
 		for (const chat of state.chats.values()) {
-			if (chat.turnStatus !== "running") continue;
-			cancelTurn(chat);
+			const running = chat.turnStatus === "running";
+			if (!running && !chat.workingSince) continue;
+			if (running) cancelTurn(chat);
 			update(chat, (c) => {
-				c.turnStatus = "idle";
+				if (running) c.turnStatus = "idle";
+				c.workingSince = null;
 			});
 		}
 		return send(response, 200, { ok: true });
@@ -997,6 +1047,12 @@ const server = createServer(async (request, response) => {
 			return thrown(cause instanceof Error ? cause.message : String(cause));
 		}
 		return send(response, 200, toCrossJSON({ result, error: undefined, context: {} }), { "x-tss-serialized": "true" });
+	}
+	// Asked and told without a session, as on the real site.
+	if (url.pathname === "/api/version") return send(response, 200, { build: "mock", androidBuild: state.newer ? 999_999 : 1, crash: state.crash });
+	if (url.pathname === "/api/client-error") {
+		ERRORS.push(JSON.parse(await readBody(request)));
+		return send(response, 200, {});
 	}
 	if (!session) return send(response, 401, { error: "Sign in required" });
 	if (url.pathname === "/api/local-live/read" || url.pathname === "/api/local-live/computer") {

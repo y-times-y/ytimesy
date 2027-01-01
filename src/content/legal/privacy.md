@@ -171,7 +171,9 @@ deleted with your account.
 
 **Logs and bot checks.** Our hosting provider keeps operational logs
 (requests, errors, timings) that can include IP addresses and identifiers, for
-security and debugging. Email sign-up, sign-in, password reset and
+security and debugging. When the phone app fails, it sends us the error,
+where in the app it happened, the app version and the phone's system version,
+not your messages, your code or your account. Email sign-up, sign-in, password reset and
 verification resend use Cloudflare Turnstile to block bots.
 
 **Email.** We send account emails (email verification and password reset)

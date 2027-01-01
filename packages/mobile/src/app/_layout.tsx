@@ -1,17 +1,21 @@
-import { Stack } from "expo-router";
+import { type ErrorBoundaryProps, Stack } from "expo-router";
 import { DarkTheme, ThemeProvider } from "expo-router/react-navigation";
 import { StatusBar } from "expo-status-bar";
 import * as SystemUI from "expo-system-ui";
 import { useEffect } from "react";
-import { AppState, Platform } from "react-native";
+import { AppState, Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { MenuHost } from "@/components/menu";
-import { holdSplash } from "@/lib/splash";
+import { Empty } from "@/components/ui";
+import { reportError, watchCrashes } from "@/lib/crash-reports";
+import { holdSplash, showApp } from "@/lib/splash";
 import { color } from "@/lib/theme";
 import { startRefreshing, stopRefreshing, useApp } from "@/stores/app";
 import { useThreadNotifications } from "@/stores/notifications";
+import { watchForUpdate } from "@/stores/update";
 
+watchCrashes();
 holdSplash();
 void SystemUI.setBackgroundColorAsync(color.background);
 
@@ -51,10 +55,31 @@ function useRefreshInFront(signedIn: boolean) {
 	}, [signedIn]);
 }
 
+/** A screen that could not be drawn: said, reported, and a way back in. */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+	useEffect(() => {
+		showApp();
+		reportError(error, "phone-screen");
+	}, [error]);
+	return (
+		<View style={{ backgroundColor: color.background, flex: 1 }}>
+			<Empty
+				action={{ title: "Try again", onPress: () => void retry() }}
+				detail="Your threads are safe and agents keep working."
+				title="Something went wrong"
+			/>
+		</View>
+	);
+}
+
 export default function RootLayout() {
 	const signedIn = useApp((state) => state.signedIn);
 	useRefreshInFront(signedIn);
 	useThreadNotifications(signedIn);
+	useEffect(() => {
+		const watching = watchForUpdate();
+		return () => watching.remove();
+	}, []);
 	return (
 		<GestureHandlerRootView>
 			<KeyboardProvider>

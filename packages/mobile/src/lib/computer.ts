@@ -46,7 +46,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
 	"computer-gone": "This computer is no longer connected to your account.",
 	"device-disconnected": "Your computer went offline. Try again.",
 	"slow-computer": "Your computer is slow to answer. Try again.",
-	"reads-off": "Your computer does not let other devices read its threads.",
+	"reads-off": "Your computer does not let other devices use its threads.",
 	"starts-off":
 		"Turn on “Let my other devices start chats here” in ytimesy on your computer.",
 	denied: "Your computer did not allow this phone.",
