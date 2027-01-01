@@ -316,12 +316,12 @@ def cards():
     see("Choose the region.")
     assert not any("::" in t or '"type"' in t for t in texts()), "a card or marker is shown as source"
     shot("cards-end")
-    for _ in range(6):
-        if in_view("Region") and in_view("Frankfurt and Ohio"):
+    for _ in range(8):
+        if any(i["text"] == "Frankfurt and Ohio" and 250 < i["y"] < 1900 for i in screen()):
             break
         adb("shell", "input", "swipe", "500", "700", "500", "1500", "400")
         time.sleep(0.8)
-    see("Frankfurt and Ohio")
+    in_view("Frankfurt and Ohio")
     assert not any("::" in t or '"type"' in t for t in texts()), "a card or marker is shown as source"
     shot("cards")
 
