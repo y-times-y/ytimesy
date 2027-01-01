@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ModelMessage, ToolSet } from "ai";
 import { z } from "zod";
 import type { ApiAgentEvent } from "#/domain/api-agent-event";
+import { withMachineFacts } from "#/domain/own-machine";
 import type { AgentToolWorkspace } from "./agent-tool-workspace";
 import { inspectProjectSourceEvidence } from "./project-source-evidence";
 import {
@@ -83,6 +84,8 @@ function pathsFrom(value: unknown): string[] {
 export function automaticRepositoryContext(input: {
 	tools: ToolSet;
 	workspace: () => Promise<AgentToolWorkspace>;
+	/** The line about the agent's own machine (own-machine.ts), read beside the instructions. */
+	machineLine?: (workspace: AgentToolWorkspace) => Promise<string | null>;
 	signal: AbortSignal;
 	onEvent: (event: ApiAgentEvent) => Promise<void>;
 	/**
@@ -105,6 +108,21 @@ export function automaticRepositoryContext(input: {
 			? turnStart()
 			: turnStart);
 		return !instructionsChecked;
+	};
+	const withMachineAndInstructions = async (
+		messages: ModelMessage[],
+		reason: "turn-start" | "compaction",
+	) => {
+		const workspace = await input.workspace();
+		const [sections, machine] = await Promise.all([
+			readRepositoryInstructions(workspace),
+			input.machineLine?.(workspace) ?? null,
+		]);
+		return withRepositoryInstructions(
+			withMachineFacts(messages, machine),
+			sections,
+			reason,
+		);
 	};
 	let history: ModelMessage[] = [];
 	let pending: ModelMessage[] = [];
@@ -311,11 +329,7 @@ export function automaticRepositoryContext(input: {
 			await load(".", true);
 			if (input.instructionMessages) {
 				input.signal.throwIfAborted();
-				messages = withRepositoryInstructions(
-					messages,
-					await readRepositoryInstructions(await input.workspace()),
-					"compaction",
-				);
+				messages = await withMachineAndInstructions(messages, "compaction");
 			}
 			return drain([...messages, ...ledger]);
 		},
@@ -464,11 +478,7 @@ export function automaticRepositoryContext(input: {
 			}
 			if (turnStartCheckDue()) {
 				input.signal.throwIfAborted();
-				messages = withRepositoryInstructions(
-					messages,
-					await readRepositoryInstructions(await input.workspace()),
-					"turn-start",
-				);
+				messages = await withMachineAndInstructions(messages, "turn-start");
 				instructionsChecked = true;
 			}
 			return drain(messages);

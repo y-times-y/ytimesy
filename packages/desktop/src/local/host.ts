@@ -134,6 +134,7 @@ import { chatFolderStatus, chooseChatFolder } from "./choose-chat-folder.ts";
 import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
 import { createLatest } from "./cli-tools/latest.ts";
 import { createCliTools } from "./cli-tools/manager.ts";
+import { createCodexModels } from "./codex-models.ts";
 import { ensureChatFolder, planChatFolder } from "./ensure-chat-folder.ts";
 import { createGrokModels } from "./grok-models.ts";
 import { isHeavyRead } from "./heavy-read.ts";
@@ -1117,9 +1118,11 @@ export async function startLocalChats(input: {
 					)
 						void store
 							.setKey(message.provider, message.login)
-							// A renewed Grok sign-in can read its model list when due.
+							// A renewed sign-in can read its model list when due.
 							.then(() =>
-								message.provider === "xai" ? grokModels.refresh() : undefined,
+								message.provider === "xai"
+									? grokModels.refresh()
+									: codexModels.refresh(),
 							)
 							.catch(() => undefined);
 					return;
@@ -2142,6 +2145,17 @@ export async function startLocalChats(input: {
 		const base = devCodexBackend({ packaged: app.isPackaged, env });
 		return base ? codexBackendFetch(base) : fetch;
 	};
+	/** The ChatGPT plan's list while the app stays open, once a day. */
+	const codexModels = createCodexModels({
+		key: () => store.keys().codex,
+		readAt: () => store.planModelsReadAt("codex"),
+		save: (models) => {
+			store.setPlanModels("codex", models);
+			if (worker) updateRunner();
+			else broadcast();
+		},
+		fetch: codexFetch,
+	});
 	const refreshCodexModels = async () => {
 		const login = store.keys().codex;
 		if (!login) return;
@@ -2211,11 +2225,12 @@ export async function startLocalChats(input: {
 	});
 	void refreshCodexModels();
 	void grokModels.refresh();
-	const grokModelsTimer = setInterval(
-		() => void grokModels.refresh(),
-		60 * 60_000,
-	);
-	grokModelsTimer.unref();
+	// Each list is read again once a day; this only looks whether it is due.
+	const planModelsTimer = setInterval(() => {
+		void grokModels.refresh();
+		void codexModels.refresh();
+	}, 60 * 60_000);
+	planModelsTimer.unref();
 	handle(CHANNELS.localCheckClaudeCode, () => lookForRequirements());
 	// "Use it" on a login found here: read now, kept in the keychain, never sent.
 	handle(CHANNELS.localUseLogin, async (_event, value) => {
@@ -2263,7 +2278,7 @@ export async function startLocalChats(input: {
 		stop: () => {
 			app.off("browser-window-focus", lookForClaudeSignIn);
 			clearInterval(rolloutTimer);
-			clearInterval(grokModelsTimer);
+			clearInterval(planModelsTimer);
 			stopRunner("all");
 		},
 		state,

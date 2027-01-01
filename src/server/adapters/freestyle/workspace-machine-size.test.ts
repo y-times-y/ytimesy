@@ -1,11 +1,13 @@
 import { FreestyleApiError } from "freestyle";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MachineUsageLimitReached } from "#/domain/api-turn-failure";
 import { createFreestyleWorkspaceMachines } from "./workspace-machines";
 
 const provider = vi.hoisted(() => ({
 	resources: { cpu: 2, memory: 4096, storage: 16384 },
 	existing: false,
 	metadata: {} as Record<string, string>,
+	state: "running",
 	resize: vi.fn(),
 	update: vi.fn(),
 	remove: vi.fn(),
@@ -17,7 +19,7 @@ vi.mock("freestyle", async (importOriginal) => {
 	const vm = {
 		id: "vm-copy",
 		data: async () => ({
-			state: "running",
+			state: provider.state,
 			resources: provider.resources,
 			metadata: provider.metadata,
 			idleTimeoutSeconds: 60,
@@ -49,6 +51,7 @@ beforeEach(() => {
 	provider.resources = { cpu: 2, memory: 4096, storage: 16384 };
 	provider.existing = false;
 	provider.metadata = {};
+	provider.state = "running";
 	vi.clearAllMocks();
 	provider.resize.mockResolvedValue(undefined);
 	provider.update.mockResolvedValue(undefined);
@@ -251,4 +254,68 @@ it("polls a resize the provider reported as failed soon at first, then every 2 s
 	expect(Math.max(...pauses)).toBe(2_000);
 	expect(clock).toBeLessThanOrEqual(60_000);
 	expect(clock).toBeGreaterThan(57_000);
+});
+
+const grow = (size: "small" | "medium" | "large") =>
+	createFreestyleWorkspaceMachines("test").growMachine?.(
+		"vm-copy" as never,
+		size,
+		"owner",
+	);
+it("grows a thread's running machine in place, and never makes another", async () => {
+	expect(await grow("large")).toEqual({
+		kind: "grown",
+		fromGiB: 4,
+		memoryGiB: 16,
+	});
+	expect(provider.resize).toHaveBeenCalledWith({
+		cpu: 4,
+		memory: 16384,
+		storage: 16384,
+	});
+	expect(provider.create).not.toHaveBeenCalled();
+	expect(provider.remove).not.toHaveBeenCalled();
+});
+it("grows a paused machine's CPU and memory without waking it; its disk only grows while it runs", async () => {
+	provider.state = "paused";
+	expect(await grow("medium")).toEqual({
+		kind: "grown",
+		fromGiB: 4,
+		memoryGiB: 8,
+	});
+	expect(provider.resize).toHaveBeenCalledWith({ cpu: 4, memory: 8192 });
+});
+it("leaves a machine that is larger or already right alone, and says which", async () => {
+	provider.resources = { cpu: 4, memory: 8192, storage: 16384 };
+	expect(await grow("medium")).toEqual({ kind: "same", memoryGiB: 8 });
+	expect(await grow("small")).toEqual({ kind: "cannot-shrink", memoryGiB: 8 });
+	expect(provider.resize).not.toHaveBeenCalled();
+});
+it("keeps the machine and says why when the provider refuses", async () => {
+	const refused = new FreestyleApiError(400, {
+		message: "no",
+	} as never);
+	provider.resize.mockRejectedValue(refused);
+	expect(await grow("large")).toEqual({
+		kind: "refused",
+		reason: expect.stringContaining("machine provider"),
+	});
+	expect(provider.remove).not.toHaveBeenCalled();
+	provider.state = "pausing";
+	expect(await grow("large")).toMatchObject({
+		kind: "refused",
+		reason: expect.stringContaining("try again"),
+	});
+});
+it("says so when a usage limit refuses it", async () => {
+	provider.resize.mockRejectedValue(new MachineUsageLimitReached());
+	expect(await grow("large")).toMatchObject({
+		kind: "refused",
+		reason: expect.stringContaining("used up"),
+	});
+});
+it("claims nothing when the provider gave no clear answer", async () => {
+	provider.resize.mockRejectedValue(new Error("socket hang up"));
+	expect(await grow("large")).toEqual({ kind: "unconfirmed" });
+	expect(provider.remove).not.toHaveBeenCalled();
 });

@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS } from "#/domain/background-command";
+import {
+	BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS,
+	MEMORY_KILL_LINE,
+} from "#/domain/background-command";
 import { HEAVY_SLOTS_DIRECTORY, isHeavyJob } from "#/domain/heavy-jobs";
 import { posixShellCommand } from "#/domain/posix-command";
 import { SOURCE_AGENT_SECRETS } from "#/domain/project-secret";
@@ -15,7 +18,7 @@ const HEAVY_WAIT_MAX_SECONDS = 300;
  * while the kernel killed that service, Docker and the user's own servers.
  * Measured on a 4 vCPU / 8 GiB VM, 2026-12-25: raised, only the build dies.
  */
-const RUN = `import base64, fcntl, json, os, pathlib, signal, subprocess, sys, time
+export const COMMAND_RUN_SCRIPT = `import base64, fcntl, json, os, pathlib, signal, subprocess, sys, time
 def started(pid):
     # A process's start time, to fence a recorded pid: /proc on Linux, ps elsewhere (macOS).
     if os.path.isdir('/proc/self'):
@@ -54,6 +57,11 @@ def expendable():
         with open('/proc/self/oom_score_adj','r+') as score:
             if int(score.read())<500: score.seek(0); score.write('500')
     except (OSError,ValueError): pass
+def memory_kills():
+    # How many processes the kernel ended for memory since the machine started.
+    try: return int(next(line.split()[1] for line in open('/proc/vmstat') if line.startswith('oom_kill ')))
+    except (OSError,StopIteration,ValueError): return None
+kills=memory_kills()
 environment=os.environ.copy()
 environment.pop('FORCE_COLOR',None)
 environment['NO_COLOR']='1'
@@ -79,7 +87,9 @@ finally:
     try: os.killpg(process.pid,signal.SIGKILL)
     except ProcessLookupError: pass
     record.unlink(missing_ok=True)
-sys.exit(result if result>=0 else 128-result)`;
+code=result if result>=0 else 128-result
+if code==137 and kills is not None and (memory_kills() or 0)>kills: print('${MEMORY_KILL_LINE}',file=sys.stderr,flush=True)
+sys.exit(code)`;
 
 /**
  * Stops the recorded process group of one command (argv: scope root, command
@@ -153,7 +163,7 @@ export function scopedShellCommand(input: {
 	return posixShellCommand([
 		"python3",
 		"-c",
-		RUN,
+		COMMAND_RUN_SCRIPT,
 		commandScopeRoot(input.turnId),
 		input.commandId ?? randomUUID(),
 		input.cwd,

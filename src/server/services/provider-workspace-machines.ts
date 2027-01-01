@@ -40,6 +40,7 @@ const ROUTED = {
 	ensureRunning: true,
 	isRunning: true,
 	runSeconds: true,
+	growMachine: true,
 	exposeHttp: true,
 	publishHttpRoute: true,
 	listHttpRoutes: true,
@@ -149,6 +150,11 @@ export function providerDispatchingWorkspaceMachines(input: {
 		...optional(
 			"runSeconds",
 			(own) => async (id) => ((await onEc2(id)) ? null : own(id)),
+		),
+		...optional(
+			"growMachine",
+			(own) => async (id, size, userId) =>
+				(await onEc2(id)) ? { kind: "fixed-size" } : own(id, size, userId),
 		),
 		...optional(
 			"readFile",

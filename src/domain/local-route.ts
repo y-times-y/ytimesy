@@ -8,7 +8,7 @@
  * (`local:<provider>`) when it runs the turn.
  */
 import { z } from "zod";
-import { API_MODEL_LIST, OFFERED_API_MODELS } from "./api-model-list";
+import { API_MODEL_LIST, CURRENT_API_MODELS } from "./api-model-list";
 import { chatBranchCandidate } from "./chat-branch";
 import type { ListedSpeed } from "./listed-model";
 import {
@@ -197,12 +197,17 @@ export function localConnection(
 	provider: LocalProvider,
 	options: {
 		readonly includeRetired?: boolean;
-		/** A plan's own models (its account catalog), in place of the curated list. */
+		/**
+		 * A plan's own models (its account catalog), in place of the curated
+		 * list; for xAI, beside it.
+		 */
 		readonly planModels?: readonly LocalPlanModel[];
 	} = {},
 ): PublicModelConnection {
-	const list = options.includeRetired ? API_MODEL_LIST : OFFERED_API_MODELS;
-	if (options.planModels)
+	const list = options.includeRetired ? API_MODEL_LIST : CURRENT_API_MODELS;
+	// xAI's list only adds the limited-access models this login has.
+	const own = new Set(options.planModels?.map((model) => model.id));
+	if (options.planModels && provider !== "xai")
 		return {
 			id: localConnectionId(provider),
 			provider: localOnly(provider)?.kind ?? (provider as ModelProvider),
@@ -229,7 +234,8 @@ export function localConnection(
 					: entry.author === author
 						? entry.directId
 						: undefined;
-			return id
+			return id &&
+				(!entry.limitedAccess || options.includeRetired || own.has(id))
 				? [{ id, label: entry.label, toolStreamingVerified: false }]
 				: [];
 		}),

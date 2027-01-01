@@ -1,6 +1,7 @@
 import type { ModelProvider } from "#/domain/model-connection";
 
-const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+/** From least to most. */
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type ReasoningEffort = (typeof EFFORT_LEVELS)[number];
 
 /** Unknown levels are ignored rather than guessed; the provider default then applies. */

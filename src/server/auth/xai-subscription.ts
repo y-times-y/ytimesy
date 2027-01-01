@@ -3,6 +3,7 @@ import { z } from "zod";
 import { XaiSubscriptionUnavailable } from "#/domain/api-turn-failure";
 import type { ConnectedModel } from "#/domain/model-connection";
 import {
+	grokPlanModels,
 	modelRefusedResponse,
 	XAI_API_BASE_URL,
 	XAI_SUBSCRIPTION_LABEL,
@@ -508,7 +509,8 @@ export async function loadXaiSubscription(
 	return {
 		status: row.status,
 		connectionId: row.id,
-		modelCount: Array.isArray(row.models) ? row.models.length : 0,
+		modelCount: grokPlanModels(Array.isArray(row.models) ? row.models : [])
+			.length,
 	};
 }
 

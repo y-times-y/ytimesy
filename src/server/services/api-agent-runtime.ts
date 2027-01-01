@@ -9,14 +9,16 @@ import { ApiModelPreparationFailure } from "#/domain/api-turn-failure";
 import {
 	apiContextWindowOption,
 	apiModelReasoning,
-	isGrok5Beta,
 	type ModelProvider,
 	modelRouteId,
 	type PublicModelConnection,
 } from "#/domain/model-connection";
 import { connectedLanguageModel } from "#/server/adapters/api-model";
 import { apiPromptCacheSettings } from "#/server/adapters/api-prompt-cache";
-import type { ReasoningEffort } from "#/server/adapters/api-reasoning-effort";
+import {
+	EFFORT_LEVELS,
+	type ReasoningEffort,
+} from "#/server/adapters/api-reasoning-effort";
 import {
 	nativeModelCompactor,
 	responsesEndpointCompactor,
@@ -224,12 +226,19 @@ export function apiTurnContextWindow(
 }
 
 /**
- * The effort as xAI names it for this model: Grok 5 Beta has max and no
- * xhigh (high is the nearest that asks for no more); the others the reverse.
+ * The effort as a level this Grok model takes: the one chosen, else the
+ * nearest below it (max is xhigh on Grok 4.7; xhigh is high on Grok 5 Beta).
  */
-function grokEffort(modelId: string, effort: ReasoningEffort | null) {
-	if (isGrok5Beta(modelId)) return effort === "xhigh" ? "high" : effort;
-	return effort === "max" ? "xhigh" : effort;
+function grokEffort(
+	levels: readonly { readonly id: string }[],
+	effort: ReasoningEffort | null,
+) {
+	if (!effort) return null;
+	return (
+		EFFORT_LEVELS.slice(0, EFFORT_LEVELS.indexOf(effort) + 1).findLast(
+			(level) => levels.some((own) => own.id === level),
+		) ?? null
+	);
 }
 
 /**
@@ -367,12 +376,13 @@ export async function apiModelRuntime(
 				};
 	// xAI's own endpoint is reached as an OpenAI-compatible connection on the
 	// Responses route, where the effort is the `openai` reasoning effort.
-	const xaiEffort =
-		input.provider === "compatible" &&
-		origin === "https://api.x.ai" &&
-		apiModelReasoning(input.provider, input.modelId, input.baseUrl)
-			? grokEffort(input.modelId, effort)
+	const grokReasoning =
+		input.provider === "compatible" && origin === "https://api.x.ai"
+			? apiModelReasoning(input.provider, input.modelId, input.baseUrl)
 			: null;
+	const xaiEffort = grokReasoning
+		? grokEffort(grokReasoning.levels, effort)
+		: null;
 	const requestSettings = (instructions: string) => {
 		const settings = withReasoningEffort(
 			baseRequestSettings(instructions),
@@ -380,9 +390,7 @@ export async function apiModelRuntime(
 			xaiEffort ?? effort,
 			xaiEffort ? "openai" : undefined,
 		);
-		return isGrok5Beta(input.modelId) && xaiEffort
-			? sentGrokEffort(settings)
-			: settings;
+		return xaiEffort ? sentGrokEffort(settings) : settings;
 	};
 	onStage("inference");
 	return {

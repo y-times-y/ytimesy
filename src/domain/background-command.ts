@@ -85,6 +85,23 @@ export function startedBackgroundRecord(
 	};
 }
 
+/** The command wrapper's line when the kernel's own count of memory kills rose while the command ran. */
+export const MEMORY_KILL_LINE =
+	"[Out of memory: the system killed a process on this machine while this ran.]";
+
+/**
+ * What an agent reads beside exit 137: it can grow the machine itself
+ * (own-machine.ts). Where it cannot, its reply tells the person or the Super
+ * agent.
+ */
+export const outOfMemoryNote = (
+	exitCode: number | "interrupted" | null,
+	output = "",
+) =>
+	exitCode === 137
+		? ` (killed${output.includes(MEMORY_KILL_LINE) ? ":" : ", most likely because"} the machine ran out of memory. change_machine gives it more if you have that tool, and then run this again; otherwise say so in your reply)`
+		: "";
+
 /**
  * The exit code of a command somebody ended: Ctrl-C (130), or `kill` and the
  * like (143). 137 is not one: the system does that when memory runs out.
@@ -267,7 +284,7 @@ export function backgroundCommandNotice(exit: BackgroundCommandExit): string {
 	const status =
 		exit.exitCode === "interrupted"
 			? "was interrupted (no exit status)"
-			: `finished with exit ${exit.exitCode}${exit.stopped === "timeout" ? " (stopped at its time limit)" : exit.stopped === "output_limit" ? " (stopped: output limit)" : ""}`;
+			: `finished with exit ${exit.exitCode}${exit.stopped === "timeout" ? " (stopped at its time limit)" : exit.stopped === "output_limit" ? " (stopped: output limit)" : outOfMemoryNote(exit.exitCode, exit.lastLines)}`;
 	const tail = exit.lastLines.trim();
 	const lastLines = tail
 		? tail.length > NOTICE_TAIL_CHARACTERS

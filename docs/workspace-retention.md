@@ -24,6 +24,20 @@ memory) small $1.24, medium $1.49, large $1.98. A copy of a template cannot be
 smaller than the template, and Freestyle resizes up in place but never down:
 small and medium need the templates rebuilt on a medium base.
 
+A thread's own machine grows when the Super agent sends the thread a message
+with a larger `machine` (`thread-machine-change.ts`): in place, before the
+message goes in, files and running processes kept. A running machine gains CPU
+and memory without a reboot; a paused one has them at its next start. The usage
+hold at the new rate is bought first (`growAdmittedVm`). It never shrinks, and
+an overflow machine keeps its size; the tool's answer says which happened.
+
+Every agent on a cloud machine can do the same itself with `change_machine`
+(`own-machine.ts`), up to 16 GB: its thread's machine, or for a lead a
+subagent's. Readers and writers in a worktree share the lead's machine, so
+whoever asks grows that one; a writer on a fork has its own. What an agent
+grows is not saved as the thread's size: `machine_size` stays what a person or
+the Super agent chose.
+
 ## Proposal 2026-11-29: per-user limits (`src/domain/platform-limits.ts`, one file)
 
 Default disk 16 GiB (new machines only: a copy cannot shrink, so existing

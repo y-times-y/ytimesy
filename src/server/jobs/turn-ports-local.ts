@@ -212,6 +212,14 @@ export const localTurnPorts: TurnPorts = {
 			helper,
 			items,
 		),
+	ownMachine: async ({ machines, ...input }) => {
+		if (!machines)
+			return { changed: false, reason: "This machine's size is fixed." };
+		return (await import("../services/own-machine")).answerOwnMachine({
+			...input,
+			machines: () => machines,
+		});
+	},
 	ownModel: async (input) =>
 		(await import("../services/own-model-cloud")).answerCloudOwnModel(input),
 	peerThreadRead: async (input) =>

@@ -1901,4 +1901,34 @@ describe("Grok's reasoning effort", () => {
 			'"developer"',
 		);
 	});
+
+	it("reaches Grok 4.7 and 4.6 as the level the person chose, never one xAI rejects", async () => {
+		for (const modelId of ["grok-4.7", "grok-4.6"]) {
+			for (const [chosen, sent] of [
+				["low", "low"],
+				["medium", "medium"],
+				["high", "high"],
+				["xhigh", "xhigh"],
+				["max", "xhigh"],
+			])
+				expect(
+					(await bodySent(modelId, chosen))?.reasoning,
+					`${modelId} ${chosen}`,
+				).toEqual({ effort: sent });
+			// No choice: xAI's own default (high) applies.
+			expect(await bodySent(modelId)).not.toHaveProperty("reasoning");
+		}
+		// Grok 4.5 stops at high.
+		for (const chosen of ["xhigh", "max"])
+			expect((await bodySent("grok-4.5", chosen))?.reasoning).toEqual({
+				effort: "high",
+			});
+	});
+
+	it("sends no effort to a Grok model xAI documents no such level for", async () => {
+		for (const modelId of ["grok-4", "grok-4.20-0309-reasoning", "grok-4.3"])
+			expect(await bodySent(modelId, "high"), modelId).not.toHaveProperty(
+				"reasoning",
+			);
+	});
 });

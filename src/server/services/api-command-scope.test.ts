@@ -4,10 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
+import { MEMORY_KILL_LINE } from "#/domain/background-command";
 import { HEAVY_SLOTS_DIRECTORY, OPEN_HEAVY_SLOTS } from "#/domain/heavy-jobs";
 import { WorkspaceId } from "#/domain/ids";
 import { SOURCE_AGENT_SECRETS } from "#/domain/project-secret";
-import { scopedShellCommand, stopApiTurnCommands } from "./api-command-scope";
+import {
+	COMMAND_RUN_SCRIPT,
+	scopedShellCommand,
+	stopApiTurnCommands,
+} from "./api-command-scope";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 const run = promisify(execFile);
@@ -218,4 +223,35 @@ it.runIf(process.platform === "linux")(
 		}
 	},
 	20_000,
+);
+
+it.each([
+	["the kernel's own count rose while it ran", 1, true],
+	["somebody ended it with kill -9", 0, false],
+])(
+	"exit 137 names memory for certain only when %s",
+	async (_why, kills, certain) => {
+		const directory = await mkdtemp(join(tmpdir(), "ytimesy-oom-"));
+		try {
+			const count = join(directory, "vmstat");
+			await writeFile(count, "pgfault 9\noom_kill 3\n");
+			const command = `printf 'pgfault 9\\noom_kill ${3 + kills}\\n' > ${count}; kill -9 $$`;
+			const failure = await run("python3", [
+				"-c",
+				COMMAND_RUN_SCRIPT.replace("/proc/vmstat", count),
+				directory,
+				"c1",
+				directory,
+				Buffer.from(command).toString("base64"),
+				"20",
+			]).then(
+				() => null,
+				(error: { code: number; stderr: string }) => error,
+			);
+			expect(failure?.code).toBe(137);
+			expect(failure?.stderr.includes(MEMORY_KILL_LINE)).toBe(certain);
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	},
 );

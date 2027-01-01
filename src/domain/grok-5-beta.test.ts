@@ -19,6 +19,7 @@ import { KNOWN_MODEL_PRICES } from "./model-pricing";
 import { keyProviderChoices } from "./provider-access";
 import {
 	catalogXaiModels,
+	grokPlanModels,
 	xaiForbiddenVerdict,
 	xaiSubscriptionModels,
 } from "./xai-subscription";
@@ -232,11 +233,18 @@ describe("Grok on a computer", () => {
 		expect(options(["grok-4.7", "grok-5-beta"])).toEqual([
 			route("grok-5-beta"),
 			route("grok-4.7"),
+			route("grok-4.6"),
 		]);
-		expect(options(["grok-4.7"])).toEqual([route("grok-4.7")]);
+		// A model open to everyone is there even when xAI's list lacks it.
+		expect(options(["grok-4.7"])).toEqual([
+			route("grok-4.7"),
+			route("grok-4.6"),
+		]);
 		expect(options()).toEqual([route("grok-4.7"), route("grok-4.6")]);
 		// xAI's other models (images, video) are not ours to list.
-		expect(options(["grok-4.7", "grok-imagine"])).toEqual([route("grok-4.7")]);
+		expect(options(["grok-4.7", "grok-imagine"])).not.toContain(
+			route("grok-imagine"),
+		);
 		const rows = localSections(
 			localModelOptions(["xai"], { xai: listed("grok-5-beta") }),
 		).flatMap((section) => section.rows);
@@ -244,5 +252,52 @@ describe("Grok on a computer", () => {
 			route: route("grok-5-beta"),
 			via: "xai",
 		});
+	});
+});
+
+describe("what a connected Grok plan offers when its list is read", () => {
+	const offered = (saved: string[], list = API_MODEL_LIST) =>
+		grokPlanModels(listed(...saved), list).map((model) => model.id);
+
+	it("has a new Grok model open to everyone as soon as we add it, whatever xAI listed at sign-in", () => {
+		const added = [
+			...API_MODEL_LIST,
+			{
+				author: "x-ai",
+				label: "Grok 9.1",
+				openRouterId: "x-ai/grok-9.1",
+				directId: "grok-9.1",
+			},
+		];
+		expect(offered(["grok-4.6"], added)).toEqual(
+			expect.arrayContaining(["grok-4.6", "grok-4.7", "grok-9.1"]),
+		);
+		expect(offered([], added)).toContain("grok-9.1");
+	});
+
+	it("has a limited-access model only when the account's own list names it", () => {
+		expect(offered(["grok-4.7"])).not.toContain("grok-5-beta");
+		expect(offered([])).not.toContain("grok-5-beta");
+		expect(offered(["grok-4.7", "grok-5-beta"])).toContain("grok-5-beta");
+	});
+
+	it("has it for everyone once its one mark is removed", () => {
+		const opened = API_MODEL_LIST.map(
+			({ limitedAccess: _, ...model }) => model,
+		);
+		expect(offered(["grok-4.7"], opened)).toContain("grok-5-beta");
+	});
+
+	it("lists each model once and keeps what was saved about it", () => {
+		const saved = [
+			{
+				id: "grok-4.7",
+				label: "from xAI",
+				toolStreamingVerified: true,
+				contextWindow: 123_456,
+			},
+		];
+		const models = grokPlanModels(saved);
+		expect(models.filter((model) => model.id === "grok-4.7")).toEqual(saved);
 	});
 });

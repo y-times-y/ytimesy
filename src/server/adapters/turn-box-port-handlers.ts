@@ -558,6 +558,16 @@ async function handle(
 				sessionId: turn.session_id,
 				input: call.args.input,
 			});
+		case "ownMachine": {
+			const { machines } = deps;
+			if (!machines) throw new TurnBoxPortForbidden("ownMachine:machines");
+			return (await import("../services/own-machine")).answerOwnMachine({
+				machines,
+				userId: user,
+				sessionId: turn.session_id,
+				request: call.args.request,
+			});
+		}
 		case "ownModel":
 			return (await import("../services/own-model-cloud")).answerCloudOwnModel({
 				userId: user,

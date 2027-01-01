@@ -857,6 +857,8 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 				"agent_send",
 				// Its own model, wherever agent_models is offered.
 				"change_model",
+				// More memory for its own machine (own-machine.ts).
+				"change_machine",
 				"request_project_secret",
 				"ask_user",
 				"request_push_approval",
@@ -879,6 +881,32 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 		// A cloud chat's agent knows how ytimesy itself is changed.
 		expect(bodies[0]).toContain(
 			"ytimesy, the app this chat is in, can be changed by asking",
+		);
+	}, 60_000);
+
+	it("grows its own machine at the edge in the middle of its turn, works on, and leaves one line", async () => {
+		const s = await scenario({
+			model: [
+				{ tool: "change_machine", input: { size: "large" } },
+				{ text: "The suite passes now." },
+			],
+		});
+		const asked: unknown[] = [];
+		(s.edge.state.ports as Record<string, unknown>).ownMachine = async (
+			args: unknown,
+		) => {
+			asked.push(args);
+			return { changed: true, fromGiB: 8, toGiB: 16, next: "Run it again." };
+		};
+		await s.run();
+		expect(s.edge.row.state).toBe("completed");
+		expect(s.modelCalls()).toBe(2);
+		expect(asked).toEqual([{ request: { size: "large" } }]);
+		expect(s.edge.row.items).toContainEqual(
+			expect.objectContaining({
+				kind: "notice",
+				message: "Machine moved from 8 GB to 16 GB",
+			}),
 		);
 	}, 60_000);
 

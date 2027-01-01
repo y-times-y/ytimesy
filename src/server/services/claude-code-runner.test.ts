@@ -564,6 +564,28 @@ describe("Claude Code runner", () => {
 		expect(without.files.get(`${RUNS}/1/system`)).not.toContain("RULES-HERE");
 	});
 
+	it("tells Claude its machine's size before the newest message, never in the cached system prompt or before a slash command", async () => {
+		const promptOf = async (content: string) => {
+			const vm = new FakeVm();
+			vm.emit(init, ...work, success);
+			vm.status = "0";
+			await runClaudeCodeStep({
+				...input(vm),
+				messages: [{ role: "user", content }],
+				machine: true,
+				machineLine: async () => "Your machine: 8 GB",
+			});
+			const system = vm.files.get(`${RUNS}/1/system`) ?? "";
+			expect(system).toContain('"change_machine" gives your machine');
+			expect(system).not.toContain("Your machine: 8 GB");
+			return vm.files.get(`${RUNS}/1/prompt`);
+		};
+		expect(await promptOf("Run the suite")).toBe(
+			"Your machine: 8 GB\n\nRun the suite",
+		);
+		expect(await promptOf("/review")).toBe("/review");
+	});
+
 	it("runs the CLI with a grant, never the token, and maps its stream", async () => {
 		const vm = new FakeVm();
 		vm.emit(init, ...work, success);

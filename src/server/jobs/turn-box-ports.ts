@@ -1,6 +1,8 @@
 import { jsonSchema, type ModelMessage, type ToolSet, tool } from "ai";
 import { isUserRequestMessage } from "#/domain/api-conversation";
+import type { MachineChange } from "#/domain/machine-size";
 import { attachedMemory, withRecalled } from "#/domain/memory-repo";
+import type { OwnMachineAnswer } from "#/domain/own-machine";
 import {
 	type PeerInboxRow,
 	planPeerInjection,
@@ -419,6 +421,8 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		wakes: ({ input }) => call<string>("wakes", { input }),
 		// The edge decides when it settles the turn (settleHelperReport).
 		parkWaitingHelper: async () => false,
+		ownMachine: ({ request }) =>
+			call<OwnMachineAnswer>("ownMachine", { request }),
 		ownModel: ({ request, running }) =>
 			call<OwnModelAnswer>("ownModel", { request, running }),
 		peerThreadRead: ({ id }) =>
@@ -955,8 +959,17 @@ export function boxYSquaredToolDeps(
 			}
 			return new Set(ids.filter((id) => !cloud.has(id)));
 		},
-		setMachineSize: async (userId, sessionId, size) =>
-			(await dep("setMachineSize", userId, sessionId, size)) === true,
+		// The edge reads the thread's machine itself and uses its own machines.
+		changeMachine: async (_machines, thread, size) => {
+			const change = await dep<MachineChange | null>(
+				"changeMachine",
+				thread.userId,
+				thread.id,
+				size,
+			);
+			if (!change?.kind) throw new Error("The edge did not say what changed.");
+			return change;
+		},
 		isYSquared: (userId, sessionId) => dep("isYSquared", userId, sessionId),
 		setModel: (change) => dep("setModel", change),
 		superAgents: (userId, projectId) => dep("superAgents", userId, projectId),

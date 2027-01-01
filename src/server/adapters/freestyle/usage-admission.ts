@@ -236,9 +236,20 @@ export async function lockedVm<T>(
 /** What a hold has used: its machine's runtime since the hold's baseline, at its rate. */
 function heldUsage(row: Admission, totalSeconds: number) {
 	return Math.ceil(
-		((totalSeconds - Number(row.baseline_seconds)) *
+		(Math.max(0, totalSeconds - Number(row.baseline_seconds)) *
 			Number(row.hourly_micro_usd)) /
 			3600,
+	);
+}
+
+/** A resize without an answer never lands later than this. */
+const LATE_RESIZE_MS = 10 * 60_000;
+
+/** A running machine's total by the clock: the provider's counter may lag while it runs. */
+function runningSeconds(row: Admission, now = Date.now()) {
+	return (
+		Number(row.baseline_seconds) +
+		Math.max(0, Math.ceil((now - new Date(row.updated_at).getTime()) / 1000))
 	);
 }
 
@@ -263,6 +274,8 @@ async function admittedCap(
 		renew?: boolean;
 		/** The new cap must reach at least totalSeconds plus this. */
 		minimumSeconds?: number;
+		/** growAdmittedVm changes the machine's size itself: the hold goes to the new rate. */
+		resizing?: boolean;
 	} = {},
 ): Promise<{ cap: number; row: Admission }> {
 	if (!Number.isFinite(totalSeconds) || totalSeconds < 0)
@@ -270,6 +283,7 @@ async function admittedCap(
 	const context = read ?? (await admissionContext(client, slug));
 	const userId = verifiedOwner(context);
 	const previous = context.admission;
+	let hourlyMicroUsd = computeHourlyMicroUsd(resources);
 	if (previous) {
 		if (previous.vm_id && previous.vm_id !== vmId)
 			throw new Error(
@@ -277,11 +291,21 @@ async function admittedCap(
 			);
 		if (previous.user_id !== userId)
 			throw new Error("VM usage ownership changed.");
-		if (Number(previous.hourly_micro_usd) !== computeHourlyMicroUsd(resources))
+		const paidRate = Number(previous.hourly_micro_usd);
+		// Larger than what is paid for, and not by growAdmittedVm.
+		if (!options.resizing && paidRate < hourlyMicroUsd)
 			throw new Error(
 				"VM resources changed; its budget must be reconciled before resuming.",
 			);
+		// Paid for a growth that got no answer: it may still land for a while.
 		if (
+			!options.resizing &&
+			paidRate > hourlyMicroUsd &&
+			Date.now() - new Date(previous.updated_at).getTime() < LATE_RESIZE_MS
+		)
+			hourlyMicroUsd = paidRate;
+		if (
+			paidRate === hourlyMicroUsd &&
 			!options.renew &&
 			resumeCapDecision({
 				metered: true,
@@ -302,7 +326,6 @@ async function admittedCap(
 				consumedMicroUsd: heldUsage(previous, totalSeconds),
 			}
 		: undefined;
-	const hourlyMicroUsd = computeHourlyMicroUsd(resources);
 	const holdFor = (runSeconds: number) =>
 		Math.ceil(
 			((runSeconds + PROVIDER_STOP_BUFFER_SECONDS) * hourlyMicroUsd) / 3600,
@@ -522,6 +545,98 @@ export async function admitVmResume(
 			at: Date.now(),
 		});
 		return latest;
+	});
+}
+
+/** Runtime a machine is given again when it grows: enough for the turn's next admission to top it up. */
+const GROW_SECONDS = 300;
+
+/**
+ * Grows a VM in place under its admission's lease; `resize` runs once a hold
+ * at the higher rate is saved, so a machine is never larger than what is
+ * paid. The size is decided under the lease, so of two growths at once the
+ * second starts from what the first left. When the resize is refused the hold goes back to the size it kept.
+ */
+export async function growAdmittedVm(
+	vm: Vm,
+	/** The new size for the machine as it is now, or null to leave it. */
+	plan: (latest: VmData) => Promise<VmResources | null>,
+	resize: (target: VmResources, latest: VmData) => Promise<void>,
+) {
+	if (!infrastructureAdmissionEnabled()) {
+		const latest = await vm.data();
+		const target = await plan(latest);
+		return target ? resize(target, latest) : undefined;
+	}
+	const before = await vm.data();
+	const slug = before.slug;
+	if (!slug) throw new Error("VM usage identity is missing.");
+	await lockedVm(slug, async (client) => {
+		const latest = await vm.data();
+		if (latest.totalRunSeconds == null)
+			throw new Error("VM runtime counter is unavailable.");
+		const target = await plan(latest);
+		if (!target) return;
+		const settled = settledState(latest.state);
+		const readmit = async (resources: VmResources) => {
+			const context = await admissionContext(client, slug);
+			const row = context.admission;
+			const total = Math.max(
+				latest.totalRunSeconds ?? 0,
+				row && !settled ? runningSeconds(row) : 0,
+			);
+			const { cap } = await admittedCap(
+				slug,
+				resources,
+				total,
+				client,
+				latest.id,
+				GROW_SECONDS,
+				settled,
+				context,
+				// Never below what the machine may run now, so it is never past its hold.
+				{
+					renew: true,
+					resizing: true,
+					minimumSeconds: settled
+						? 0
+						: Math.max(
+								0,
+								Math.ceil((latest.maxRunTotalSeconds ?? 0) - Math.floor(total)),
+							),
+				},
+			);
+			const updated: VmData | undefined = await vm.update({
+				maxRunTotalSeconds: cap,
+				automaticRestart: false,
+			});
+			if ((updated ?? (await vm.data())).maxRunTotalSeconds !== cap)
+				throw new Error("Provider did not confirm the execution budget.");
+			if (!settled)
+				recentAdmissions.set(latest.id, {
+					cap,
+					usedSeconds: total,
+					at: Date.now(),
+				});
+		};
+		await readmit(target);
+		try {
+			await resize(target, latest);
+		} catch (error) {
+			// Refused for certain: nothing changed. An unanswered resize may
+			// still land, so the higher hold stays until the next admission.
+			if (
+				error instanceof FreestyleApiError &&
+				error.status >= 400 &&
+				error.status < 500
+			)
+				await readmit((await vm.data()).resources).catch(() =>
+					console.warn("A refused resize kept its higher usage hold.", {
+						vmId: latest.id,
+					}),
+				);
+			throw error;
+		}
 	});
 }
 
