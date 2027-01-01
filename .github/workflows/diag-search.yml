@@ -6,8 +6,12 @@ permissions: { contents: read }
 jobs:
   speed:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy: { matrix: { machine: [1, 2] } }
     steps:
       - uses: actions/checkout@v4
-      - run: python3 .github/diag/pip-uv.py
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          npm i -g --silent pnpm@10.20.0 bun@latest
+          python3 .github/diag/bun-pnpm.py
