@@ -1,5 +1,5 @@
 /**
- * Finds the Claude Code, Codex and Grok CLIs on this computer: the binary,
+ * Finds the Claude Code CLI on this computer: the binary,
  * its version (`--version`, nothing else is run) and how it was installed,
  * read from where its real file lives. No shell (execFile with fixed
  * arguments), a cleaned environment, a 5 second limit, no network.
@@ -241,7 +241,6 @@ export function npmPrefix(
 
 /** Folders to look in, most trusted first. Claude's first is the file its route runs. */
 export function searchFolders(
-	id: CliId,
 	input: DetectInput,
 	list: (folder: string) => string[] = (folder) => {
 		try {
@@ -263,7 +262,7 @@ export function searchFolders(
 			? [
 					...(input.env.APPDATA ? [path.join(input.env.APPDATA, "npm")] : []),
 					path.join(home, ".local", "bin"),
-					path.join(home, `.${id === "claude" ? "claude" : id}`, "bin"),
+					path.join(home, ".claude", "bin"),
 				]
 			: [
 					path.join(home, ".claude", "local"),
@@ -271,7 +270,6 @@ export function searchFolders(
 					"/opt/homebrew/bin",
 					"/usr/local/bin",
 					path.join(home, ".npm-global", "bin"),
-					path.join(home, ".grok", "bin"),
 				];
 	const prefix = npmPrefix(input.env, home);
 	const npm = prefix
@@ -289,15 +287,11 @@ export function searchFolders(
 				)
 			: [];
 	const route =
-		id === "claude" &&
-		input.claudeRouteBinary &&
-		path.isAbsolute(input.claudeRouteBinary)
+		input.claudeRouteBinary && path.isAbsolute(input.claudeRouteBinary)
 			? [input.claudeRouteBinary]
 			: [];
-	// Claude Code runs from its fixed places before PATH (the route does the same);
-	// the others follow the user's PATH first.
-	const folders =
-		id === "claude" ? [...usual, ...onPath] : [...onPath, ...usual];
+	// Claude Code runs from its fixed places before PATH (the route does the same).
+	const folders = [...usual, ...onPath];
 	return {
 		folders: [...new Set([...folders, ...npm, ...bundled])],
 		extraFiles: route,
@@ -329,8 +323,6 @@ export function classifyInstall(
 	if (/\/node_modules\//.test(lower)) return { method: "npm" };
 	if (id === "claude" && /\/\.local\/bin\/claude(\.exe)?$/.test(lower))
 		return { method: "native" };
-	if (id === "grok" && /\/\.grok\//.test(lower)) return { method: "native" };
-	if (id === "codex" && /\/\.codex\//.test(lower)) return { method: "native" };
 	return { method: "unknown" };
 }
 
@@ -344,7 +336,7 @@ export async function detectCli(
 		platform === "win32"
 			? [`${CLI_INFO[id].bin}.exe`, `${CLI_INFO[id].bin}.cmd`]
 			: [CLI_INFO[id].bin];
-	const { folders, extraFiles } = searchFolders(id, input);
+	const { folders, extraFiles } = searchFolders(input);
 	const candidates = [
 		...extraFiles,
 		...folders.flatMap((folder) =>
@@ -383,15 +375,4 @@ export async function detectCli(
 		unreadable ??= found;
 	}
 	return unreadable;
-}
-
-export async function detectAll(
-	input: DetectInput,
-): Promise<Record<CliId, DetectedCli | null>> {
-	const [claude, codex, grok] = await Promise.all([
-		detectCli("claude", input),
-		detectCli("codex", input),
-		detectCli("grok", input),
-	]);
-	return { claude, codex, grok };
 }

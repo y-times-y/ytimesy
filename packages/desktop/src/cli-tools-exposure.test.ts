@@ -25,6 +25,7 @@ const CALLS = [
 	CHANNELS.localCliToolsStatus,
 	CHANNELS.localCliToolsRefresh,
 	CHANNELS.localCliToolsUpdate,
+	CHANNELS.localCliToolsAutoUpdate,
 ] as const;
 
 it("is exposed only inside the preload's exact-origin check", () => {
@@ -45,6 +46,9 @@ it("registers each call once, through the module that checks the sender first", 
 		);
 	expect(ipc).toMatch(
 		/CHANNELS\.localCliToolsUpdate, \(event, value\) => \{\s*fromApp\(event\);/,
+	);
+	expect(ipc).toMatch(
+		/CHANNELS\.localCliToolsAutoUpdate, \(event, value\) => \{\s*fromApp\(event\);/,
 	);
 	expect(host).toMatch(
 		/registerCliToolsIpc\(\{\s*ipc: ipcMain,\s*fromApp: input\.fromApp,/,
@@ -88,12 +92,14 @@ it("answers nothing for a sender that is not the app's page", async () => {
 		refresh: vi.fn(async () => ({})),
 		update: vi.fn(async () => ({})),
 	};
+	const setAutoUpdate = vi.fn();
 	registerCliToolsIpc({
 		ipc: { handle: (channel, listener) => handlers.set(channel, listener) },
 		fromApp: () => {
 			throw new Error("Not available on this page.");
 		},
 		manager: manager as never,
+		setAutoUpdate,
 	});
 	expect([...handlers.keys()].sort()).toEqual([...CALLS].sort());
 	for (const channel of CALLS)
@@ -103,6 +109,7 @@ it("answers nothing for a sender that is not the app's page", async () => {
 	expect(manager.status).not.toHaveBeenCalled();
 	expect(manager.refresh).not.toHaveBeenCalled();
 	expect(manager.update).not.toHaveBeenCalled();
+	expect(setAutoUpdate).not.toHaveBeenCalled();
 });
 
 it("hands the page's value to the manager only after the sender check", async () => {
@@ -114,12 +121,18 @@ it("hands the page's value to the manager only after the sender check", async ()
 		manager: {
 			status: async () => ({}) as never,
 			refresh: async () => ({}) as never,
-			update: async (id) => {
+			update: async (id: unknown) => {
 				order.push(`update:${String(id)}`);
 				return {} as never;
 			},
-		},
+		} as never,
+		setAutoUpdate: (on) => order.push(`auto:${on}`),
 	});
 	await handlers.get(CHANNELS.localCliToolsUpdate)?.({} as never, "codex");
 	expect(order).toEqual(["check", "update:codex"]);
+	const auto = handlers.get(CHANNELS.localCliToolsAutoUpdate);
+	await auto?.({} as never, false);
+	expect(order.slice(2)).toEqual(["check", "auto:false"]);
+	expect(() => auto?.({} as never, "claude update; x")).toThrow();
+	expect(order.slice(4)).toEqual(["check"]);
 });

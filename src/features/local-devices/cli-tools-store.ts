@@ -94,6 +94,17 @@ export async function updateCliTool(id: CliId) {
 	);
 }
 
+/** Whether Claude Code updates by itself. */
+export async function setCliAutoUpdate(on: boolean) {
+	const tools = desktopBridge()?.local?.cliTools;
+	if (!tools?.setAutoUpdate) return;
+	try {
+		set({ state: await tools.setAutoUpdate(on) });
+	} catch {
+		// The switch keeps what the app last said.
+	}
+}
+
 /** Looks again at what is installed and at the newest versions. */
 export async function refreshCliTools() {
 	const tools = desktopBridge()?.local?.cliTools;

@@ -20,6 +20,7 @@ import type { LocalProvider } from "../../../../src/domain/local-route.ts";
 import type { ReplyRenderer } from "../../../../src/domain/mod-reply-blocks.ts";
 import type { SealingKey } from "../../../../src/domain/sealed-box.ts";
 import type { ComputerLogins } from "../../../../src/domain/y-squared-local.ts";
+import { holdClaudeStarts } from "../../../../src/server/jobs/claude-cli-hold.ts";
 import { createInboxTurns } from "../../../../src/server/jobs/device-inbox-turns.ts";
 import type {
 	ReadApprovals,
@@ -33,6 +34,7 @@ import {
 import type { DeviceCustomize } from "../../../../src/server/jobs/device-turn-ports.ts";
 import { parseXaiLogin } from "../../../../src/server/jobs/device-xai.ts";
 import type { ClaudePids } from "../../../../src/server/jobs/local-claude-background.ts";
+import { claudeCliUpdated } from "../../../../src/server/jobs/local-claude-config.ts";
 import {
 	setFolderCheckSink,
 	setLocalFailureSink,
@@ -224,6 +226,10 @@ export type RunnerWorkerCommand =
 			readonly allow: boolean;
 	  }
 	| { readonly type: "read-access"; readonly remoteReads: boolean }
+	/** Claude Code's file is being replaced: nothing here starts it meanwhile. */
+	| { readonly type: "claude-cli-swap"; readonly on: boolean }
+	/** Claude Code was updated: to which version, when the app did it by itself. */
+	| { readonly type: "claude-cli-updated"; readonly byItselfTo: string | null }
 	/** The allowed full-access plugins' tools, offered to this computer's chats (plugins/). */
 	| {
 			readonly type: "plugin-tools";
@@ -974,6 +980,11 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "move-confirm-answer")
 		moveWaiting.get(message.id)?.(message.allow === true);
 	if (message?.type === "read-access") remoteReads = message.remoteReads;
+	if (message?.type === "claude-cli-swap") holdClaudeStarts(message.on);
+	if (message?.type === "claude-cli-updated") {
+		claudeCliUpdated(message.byItselfTo);
+		runner.claudeUpdated();
+	}
 	if (message?.type === "plugin-tools") pluginTools = message.tools;
 	if (message?.type === "reply-renderers") replyRenderers = message.renderers;
 	if (message?.type === "html-preview-answer") {

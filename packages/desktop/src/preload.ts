@@ -144,6 +144,8 @@ if (
 			status: () => ipcRenderer.invoke(CHANNELS.localCliToolsStatus),
 			refresh: () => ipcRenderer.invoke(CHANNELS.localCliToolsRefresh),
 			update: (id) => ipcRenderer.invoke(CHANNELS.localCliToolsUpdate, id),
+			setAutoUpdate: (on) =>
+				ipcRenderer.invoke(CHANNELS.localCliToolsAutoUpdate, on),
 			onState: (listener) => {
 				const forward = (_event: unknown, value: unknown) => {
 					if (value && typeof value === "object") listener(value as never);

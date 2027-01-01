@@ -33,7 +33,7 @@ const ALL = {
 };
 
 describe("createLatest", () => {
-	it("reads the three public packages and nothing else is sent", async () => {
+	it("reads the one public package a chat here runs, and nothing else is sent", async () => {
 		const fetcher = registry(ALL);
 		const latest = createLatest({
 			base: "http://registry.test",
@@ -43,10 +43,8 @@ describe("createLatest", () => {
 		expect(result.registry).toBe("ok");
 		expect(result.versions).toEqual({
 			claude: "2.1.337",
-			codex: "0.174.0",
-			grok: "1.0.104",
 		});
-		expect(fetcher).toHaveBeenCalledTimes(3);
+		expect(fetcher).toHaveBeenCalledTimes(1);
 		for (const [url, init] of fetcher.mock.calls as unknown as [
 			string,
 			RequestInit,
@@ -72,7 +70,7 @@ describe("createLatest", () => {
 		});
 		await first.refresh();
 		await first.refresh();
-		expect(fetcher).toHaveBeenCalledTimes(3);
+		expect(fetcher).toHaveBeenCalledTimes(1);
 		const second = createLatest({
 			base: "http://registry.test",
 			cacheFile: file,
@@ -81,10 +79,10 @@ describe("createLatest", () => {
 		});
 		expect(second.known().claude).toBe("2.1.337");
 		await second.refresh();
-		expect(fetcher).toHaveBeenCalledTimes(3);
+		expect(fetcher).toHaveBeenCalledTimes(1);
 		time += LATEST_TTL_MS + 1;
 		await first.refresh();
-		expect(fetcher).toHaveBeenCalledTimes(6);
+		expect(fetcher).toHaveBeenCalledTimes(2);
 		expect(fs.statSync(file).mode & 0o777).toBe(0o600);
 	});
 
@@ -154,7 +152,10 @@ describe("createLatest", () => {
 		const weird = vi.fn(
 			async () =>
 				new Response(
-					JSON.stringify({ name: "@openai/codex", version: "latest; rm -rf" }),
+					JSON.stringify({
+						name: "@anthropic-ai/claude-code",
+						version: "latest; rm -rf",
+					}),
 				),
 		);
 		expect(
@@ -174,6 +175,6 @@ describe("createLatest", () => {
 			fetch: fetcher as never,
 		});
 		await Promise.all([latest.refresh(), latest.refresh(true)]);
-		expect(fetcher).toHaveBeenCalledTimes(3);
+		expect(fetcher).toHaveBeenCalledTimes(1);
 	});
 });

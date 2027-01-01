@@ -525,6 +525,10 @@ export function createKeptClaudes(options: {
 			const entry = entries.get(chatId);
 			if (entry) drop(entry, "ended");
 		},
+		/** The CLI was updated: what waits is the old version, so the next message starts the new one. */
+		endWaiting() {
+			for (const entry of [...entries.values()]) drop(entry, "CLI updated");
+		},
 		lowMemory: async () =>
 			(await options.lowMemory?.().catch(() => false)) === true,
 		count: () => entries.size,

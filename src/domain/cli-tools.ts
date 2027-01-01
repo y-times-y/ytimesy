@@ -1,11 +1,14 @@
 /**
- * The command line tools this computer may have (Claude Code, Codex, Grok),
- * as Settings and the model picker show them. Pure: the desktop app's main
- * process detects and updates them (packages/desktop/src/local/cli-tools);
- * nothing here, and nothing about the user's tools, goes to the ytimesy server.
+ * The command line tool chats on this computer run (Claude Code), as Settings
+ * and the model picker show it. Codex and Grok are not here: their chats call
+ * ChatGPT and xAI with the sign-in, so the version of those CLIs changes
+ * nothing (older apps still report them; the page ignores that). Pure: the
+ * desktop app's main process detects and updates it
+ * (packages/desktop/src/local/cli-tools); nothing here, and nothing about the
+ * user's tools, goes to the ytimesy server.
  */
 
-export const CLI_IDS = ["claude", "codex", "grok"] as const;
+export const CLI_IDS = ["claude"] as const;
 export type CliId = (typeof CLI_IDS)[number];
 
 export function isCliId(value: unknown): value is CliId {
@@ -21,12 +24,6 @@ export const CLI_INFO: Record<
 		readonly name: string;
 		readonly npmPackage: string;
 		readonly bin: string;
-		/**
-		 * "runs": chats run this program. "login": only its sign-in is read; no
-		 * chat runs it (Codex chats call ChatGPT's backend with the login, Grok
-		 * chats call xAI with the token), so its version changes no model.
-		 */
-		readonly use: "runs" | "login";
 		/** The manual command when ytimesy cannot or may not run the update. */
 		readonly manualCommand: string;
 	}
@@ -35,22 +32,7 @@ export const CLI_INFO: Record<
 		name: "Claude Code",
 		npmPackage: "@anthropic-ai/claude-code",
 		bin: "claude",
-		use: "runs",
 		manualCommand: "claude update",
-	},
-	codex: {
-		name: "Codex",
-		npmPackage: "@openai/codex",
-		bin: "codex",
-		use: "login",
-		manualCommand: "npm install -g @openai/codex@latest",
-	},
-	grok: {
-		name: "Grok",
-		npmPackage: "@xai-official/grok",
-		bin: "grok",
-		use: "login",
-		manualCommand: "grok update",
 	},
 };
 
@@ -78,6 +60,8 @@ export type CliToolState = {
 	readonly latest: string | null;
 	readonly status: CliToolStatus;
 	/** Whether ytimesy can run the update itself, after the user agrees. */
+	/** This copy is one the app may update by itself (never a Homebrew one). Absent in older apps. */
+	readonly updatesItself?: boolean;
 	readonly canUpdate: boolean;
 	/** The command ytimesy would run (shown in the consent), when it can. */
 	readonly command?: string;
@@ -87,7 +71,17 @@ export type CliToolState = {
 	readonly manualCommand?: string;
 };
 
+/** Whether the app updates Claude Code by itself, and the version it last did that to. */
+export type CliAutoUpdateView = {
+	readonly on: boolean;
+	readonly updatedTo?: string;
+	/** An update began and no working copy was seen since: the command that repairs it. Only for when none is. */
+	readonly repair?: string;
+};
+
 export type CliToolsState = {
+	/** Absent in older apps, which never do. */
+	readonly autoUpdate?: CliAutoUpdateView;
 	readonly tools: readonly CliToolState[];
 	/** Whether the newest versions could be read: "offline" keeps the last ones. */
 	readonly registry: "ok" | "offline" | "pending";
