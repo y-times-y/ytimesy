@@ -20,6 +20,7 @@ const PROJECTS = "src/features/projects/project.fn.ts";
 const FILES = "src/features/workspace/explorer.fn.ts";
 const USAGE = "src/features/workspace/subscription-usage.fn.ts";
 const TRAINING = "src/features/workspace/training-consent.fn.ts";
+const MEMORY = "src/features/workspace/memory.fn.ts";
 const PUSHES = "src/features/sessions/push-approval.fn.ts";
 
 export const SERVER_FUNCTIONS = {
@@ -111,6 +112,14 @@ export const SERVER_FUNCTIONS = {
 	},
 	claudeUsage: { file: USAGE, name: "claudePlanUsageFn", method: "GET" },
 	grokUsage: { file: USAGE, name: "grokPlanUsageFn", method: "GET" },
+	startIssueChat: {
+		file: "src/features/pull-requests/issue-chat.fn.ts",
+		name: "startIssueChatFn",
+		method: "POST",
+	},
+	memory: { file: MEMORY, name: "readMemoryFn", method: "GET" },
+	editMemory: { file: MEMORY, name: "editMemoryFn", method: "POST" },
+	saveMemoryMode: { file: MEMORY, name: "saveMemoryModeFn", method: "POST" },
 	privacyRegion: {
 		file: "src/features/app/privacy-region.fn.ts",
 		name: "readPrivacyRegionFn",

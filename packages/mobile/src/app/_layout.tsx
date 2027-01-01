@@ -111,6 +111,17 @@ export default function RootLayout() {
 							{/* Here, not in the screen: its own options arrive a frame late. */}
 							<Stack.Screen name="pulls" options={{ title: "Pull requests" }} />
 							<Stack.Screen name="pull/[number]" options={{ title: "" }} />
+							<Stack.Screen name="issues" options={{ title: "Issues" }} />
+							<Stack.Screen name="issue/[number]" options={{ title: "" }} />
+							<Stack.Screen name="memory" options={{ title: "Memory" }} />
+							<Stack.Screen
+								name="write-issue"
+								options={{ ...sheet, sheetAllowedDetents: [0.65, 1] }}
+							/>
+							<Stack.Screen
+								name="memory-line"
+								options={{ ...sheet, sheetAllowedDetents: [0.65, 1] }}
+							/>
 							<Stack.Screen
 								name="new"
 								options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}

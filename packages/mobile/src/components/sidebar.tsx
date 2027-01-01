@@ -2,8 +2,10 @@ import { FlashList } from "@shopify/flash-list";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import {
+	Brain,
 	ChevronDown,
 	ChevronRight,
+	CircleDot,
 	Download,
 	FolderPlus,
 	GitPullRequest,
@@ -75,6 +77,13 @@ function homeRows(chats: readonly Chat[], showAll: boolean): Row[] {
 			: []),
 	];
 }
+
+/** The web sidebar's pages, in its order. */
+const PAGES = [
+	{ title: "Issues", path: "/issues", icon: CircleDot },
+	{ title: "Pull requests", path: "/pulls", icon: GitPullRequest },
+	{ title: "Memory", path: "/memory", icon: Brain },
+] as const;
 
 const COMPUTER_SAYS: Record<ComputerNote["state"], string> = {
 	off: "Off, or ytimesy is not open there",
@@ -235,16 +244,19 @@ export function Sidebar({
 								Could not refresh. {error}
 							</Txt>
 						) : null}
-						<Press
-							onPress={() => router.push("/pulls")}
-							style={styles.link}
-							testID="open-pulls"
-						>
-							<View style={styles.linkIcon}>
-								<Icon of={GitPullRequest} size={19} tint={color.text} />
-							</View>
-							<Txt size="row">Pull requests</Txt>
-						</Press>
+						{PAGES.map(({ title, path, icon }) => (
+							<Press
+								key={path}
+								onPress={() => router.push(path)}
+								style={styles.link}
+								testID={`open-${path.slice(1)}`}
+							>
+								<View style={styles.linkIcon}>
+									<Icon of={icon} size={19} tint={color.text} />
+								</View>
+								<Txt size="row">{title}</Txt>
+							</Press>
+						))}
 						<Press
 							onPress={() => router.push("/add-project")}
 							style={styles.link}

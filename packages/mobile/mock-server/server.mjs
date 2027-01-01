@@ -40,6 +40,10 @@ const TRAINING = "src/features/workspace/training-consent.fn.ts";
 const functions = new Map(
 	[
 		[AGENTS, "listProjectAgentSessions", "GET"],
+		["src/features/pull-requests/issue-chat.fn.ts", "startIssueChatFn", "POST"],
+		["src/features/workspace/memory.fn.ts", "readMemoryFn", "GET"],
+		["src/features/workspace/memory.fn.ts", "editMemoryFn", "POST"],
+		["src/features/workspace/memory.fn.ts", "saveMemoryModeFn", "POST"],
 		[AGENTS, "deleteProjectAgentSession", "POST"],
 		[AGENTS, "readThreadAskFn", "GET"],
 		["src/features/local-devices/local-devices.fn.ts", "localDevicesFn", "GET"],
@@ -141,6 +145,9 @@ function seed() {
 		archived: [],
 		secrets: [],
 		merged: new Set(),
+		issues: ISSUES(),
+		memories: MEMORIES(),
+		memoryMode: "spec",
 		deletions: 0,
 		githubConnected: true,
 		/** May ytimesy create repositories: "yes", "ask" (the person has yet to approve), or "no". */
@@ -483,6 +490,42 @@ function pollLogin(plan) {
 	return { status: "connected" };
 }
 
+const person = (login) => ({ login, avatarUrl: null, bot: false });
+const ISSUES = () => [
+	{ number: 140, title: "Cart total ignores the discount", labels: [{ name: "bug", color: "d73a4a" }], waiting: true, body: "Add `SAVE10` and the total stays the same.\n\n1. Add a shirt\n2. Enter the code", comments: [{ login: "sam", body: "Same on my phone." }] },
+	{ number: 137, title: "Remember the chosen theme", labels: [{ name: "enhancement", color: "a2eeef" }, { name: "good first issue", color: "7057ff" }], body: "It resets on every visit.", comments: [] },
+	{ number: 120, title: "Typo on the pricing page", labels: [], body: "", closed: "completed", comments: [] },
+].map((issue) => ({ waiting: false, closed: null, ...issue }));
+
+const listedIssue = (issue) => ({
+	number: issue.number,
+	title: issue.title,
+	url: `https://github.com/acme/web/issues/${issue.number}`,
+	state: issue.closed ? "closed" : "open",
+	stateReason: issue.closed,
+	author: person("acme-dev"),
+	labels: issue.labels,
+	assignees: [],
+	comments: issue.comments.length,
+	createdAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+	updatedAt: new Date(Date.now() - (200 - issue.number) * 60_000).toISOString(),
+	waiting: issue.waiting,
+	pullRequests: [],
+});
+const issueDetail = (issue) => ({
+	...listedIssue(issue),
+	body: issue.body,
+	viewer: "test-person",
+	linkedPullRequests: issue.number === 137 ? [{ number: 131, title: PULLS[1].title, url: "https://github.com/acme/web/pull/131", state: "open" }] : [],
+	conversation: issue.comments.map((comment, index) => ({ id: index + 1, author: person(comment.login), body: comment.body, createdAt: new Date(Date.now() - 3_600_000).toISOString(), url: null })),
+});
+
+const MEMORIES = () => ({
+	"MEMORY.md": "# Memory\n\n- [[notes]] habits\n",
+	"personal/notes.md": "# Notes\n\n- Use pnpm, not npm [scope: always; source: manual; added: 2026-12-01]\n- Prefers short replies [source: manual; added: 2026-12-02]\n",
+	"projects/acme-web--1/deploy.md": "# Deploy\n\n- Releases go out from main [source: manual; added: 2026-12-03]\n",
+});
+
 const PULLS = [
 	{ number: 128, title: "Fix flaky checkout test", head: "fix/flaky-checkout", waiting: true, checks: { passed: 4, failed: 0, pending: 0 }, body: "The test raced the cart seed.\n\n- Waits for `cart.ready` instead of sleeping\n- Asserts the total" },
 	{ number: 131, title: "Add dark mode toggle to settings", head: "feat/dark-mode", waiting: false, checks: { passed: 2, failed: 1, pending: 1 }, body: "Adds the toggle and keeps the choice." },
@@ -717,6 +760,30 @@ function callFunction(name, data) {
 		return chat;
 	};
 	switch (name) {
+		case "startIssueChatFn": {
+			const chat = { id: randomUUID(), projectId: data.projectId, title: `Issue #${data.number}: ${data.title}`, turnStatus: "idle", items: [], updatedAt: new Date().toISOString() };
+			addChat(chat);
+			startTurn(state.chats.get(chat.id), `Work on issue #${data.number} "${data.title}"`);
+			return { projectId: data.projectId, sessionId: chat.id };
+		}
+		case "readMemoryFn":
+			return { available: true, mode: state.memoryMode, files: Object.entries(state.memories).map(([path, content]) => ({ path, content })) };
+		case "saveMemoryModeFn":
+			state.memoryMode = data.mode;
+			return null;
+		case "editMemoryFn": {
+			if (data.op === "add") {
+				const path = data.project ? `projects/${data.project}/notes.md` : "personal/notes.md";
+				state.memories[path] = `${state.memories[path] ?? "# Notes\n\n"}- ${data.text.trim()} [${data.always ? "scope: always; " : ""}source: manual; added: 2026-12-30]\n`;
+				return { ok: true };
+			}
+			const lines = state.memories[data.ref.path].split("\n");
+			if (!lines[data.ref.line - 1]?.includes(data.ref.text)) return { ok: false, error: "Memory no longer has that line." };
+			if (data.op === "delete") lines.splice(data.ref.line - 1, 1);
+			else if (data.text) lines[data.ref.line - 1] = lines[data.ref.line - 1].replace(data.ref.text, data.text.trim());
+			state.memories[data.ref.path] = lines.join("\n");
+			return { ok: true };
+		}
 		case "localDevicesFn":
 			return state.computer
 				? { enabled: true, localFirst: true, localOnly: true, devices: [{ id: DEVICE, name: "MacBook", platform: "darwin", online: state.computer.mode !== "off", running: 0, capabilities: { providers: ["claude-code"] }, remoteStarts: state.computer.mode !== "nostarts", remoteReads: true }] }
@@ -927,6 +994,9 @@ const server = createServer(async (request, response) => {
 			requests: state.requests,
 			secrets: state.secrets,
 			merged: [...state.merged],
+			issues: state.issues,
+			memories: state.memories,
+			memoryMode: state.memoryMode,
 			deletions: state.deletions,
 			phone: state.phone ?? null,
 			training: state.training ?? null,
@@ -1112,6 +1182,23 @@ const server = createServer(async (request, response) => {
 				? [{ number: 128, url: "https://github.com/acme/web/pull/128", head: "fix/flaky-checkout", draft: false, state: "open", merged: false, mergeable: true, mergeableState: "clean", checks: { passed: 4, failed: 0, pending: 0 } }]
 				: [],
 		});
+	}
+	if (url.pathname === "/api/github/issue") {
+		const body = request.method === "POST" ? JSON.parse(await readBody(request)) : null;
+		const number = Number(body?.number ?? url.searchParams.get("number"));
+		const mine = String(body?.repositoryId ?? url.searchParams.get("repositoryId")) === "1";
+		if (body?.action === "create") {
+			const made = { number: 141, title: body.title, labels: [], body: body.body, waiting: false, closed: null, comments: [] };
+			state.issues.unshift(made);
+			return send(response, 200, issueDetail(made));
+		}
+		const wanted = url.searchParams.get("state") ?? "open";
+		if (!number) return send(response, 200, { issues: mine ? state.issues.map(listedIssue).filter((issue) => wanted === "all" || issue.state === wanted) : [] });
+		const issue = state.issues.find((entry) => entry.number === number);
+		if (!mine || !issue) return send(response, 404, { error: "Issue not found" });
+		if (body?.action === "comment") issue.comments.push({ login: "test-person", body: body.body });
+		if (body?.action === "state") issue.closed = body.state === "closed" ? body.reason : null;
+		return send(response, 200, issueDetail(issue));
 	}
 	if (url.pathname === "/api/github/pull-request") {
 		const body = request.method === "POST" ? JSON.parse(await readBody(request)) : null;

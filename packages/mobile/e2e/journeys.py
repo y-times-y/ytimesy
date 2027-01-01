@@ -423,6 +423,73 @@ def merge():
     see("Merged")
 
 
+def issues():
+    """Every project's issues: read, answered, written, closed, and given to an agent."""
+    server("reset")
+    launch("What should we build?")
+    open_sidebar()
+    tap("Issues")
+    see("Cart total ignores the discount")
+    gone("Typo on the pricing page")
+    shot("issues")
+    tap("Closed")
+    see("Typo on the pricing page")
+    tap("Open")
+    tap("New issue")
+    tap("Title")
+    write("Slow search")
+    tap("Create issue")
+    see("#141")
+    tap("Issue actions")
+    tap("Close as done")
+    until(lambda: server()["issues"][0]["closed"] == "completed", "closed")
+    back()
+    tap("Cart total ignores the discount")
+    see("Same on my phone.")
+    shot("issue")
+    tap("Issue actions")
+    tap("Comment")
+    see("Comment on #140")
+    write("On it")
+    tap("Comment", last=True)
+    see("On it")
+    tap("Start an agent")
+    see("Work on issue #140")
+    shot("issue-thread")
+    open_sidebar()
+    tap("Issues")
+    tap("Cart total ignores the discount")
+    see("Open thread")
+    back()
+    back()
+
+
+def memory():
+    """What the agents remember: found, added, changed, forgotten, and turned off."""
+    server("reset")
+    launch("What should we build?")
+    open_sidebar()
+    tap("Memory")
+    see("Use pnpm, not npm")
+    see("Releases go out from main")
+    shot("memory")
+    tap("New memory")
+    write("Write tests first")
+    tap("Save")
+    see("Write tests first")
+    tap("Prefers short replies")
+    see("Applies to")
+    shot("memory-line")
+    tap("Forget")
+    see("Forget this?")
+    tap("FORGET")
+    gone("Prefers short replies")
+    assert "Prefers" not in server()["memories"]["personal/notes.md"]
+    tap("Remember across threads", last=True)
+    until(lambda: server()["memoryMode"] == "off", "memory is off")
+    back()
+
+
 def preview():
     """The app an agent built, seen on the phone: asked for, opened, shared."""
     open_chat("Fix flaky checkout test")
@@ -885,7 +952,7 @@ def crash():
     assert set(told[-1]) == {"kind", "message", "stack", "build", "platform"}, told
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, notifications, update, app_update, crash, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, issues, memory, preview, terminal, older, archive, notifications, update, app_update, crash, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]
