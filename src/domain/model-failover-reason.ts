@@ -20,6 +20,7 @@ import {
 	XaiSubscriptionUnavailable,
 	YSquaredClaudeRunnerUnreachable,
 } from "./api-turn-failure";
+import { noModelAllowance } from "./model-allowance";
 import type { FailoverReason } from "./model-failover";
 import { ProjectSecretsPreparationFailure } from "./project-secret";
 import { publicToolDetail } from "./tool-detail";
@@ -186,6 +187,7 @@ export function failoverReason(error: unknown): FailoverReason | null {
 	}
 	for (const current of chain) {
 		if (typeof current !== "object" || current === null) continue;
+		if (noModelAllowance(current)) return "no-allowance";
 		const record = current as ErrorRecord;
 		if (strings(record, "code").some((code) => CALLER_CODES.has(code)))
 			return null;

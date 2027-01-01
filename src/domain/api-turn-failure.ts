@@ -18,6 +18,7 @@ import {
 	FOLDER_STOPPED_ERROR,
 	FOLDER_STOPPED_MESSAGE,
 } from "./folder-access";
+import { noModelAllowance } from "./model-allowance";
 import { ModelConnectionFailure } from "./model-connection-failure";
 import {
 	PROJECT_SECRETS_PREPARATION_FAILED,
@@ -1101,6 +1102,8 @@ export function apiModelFailureMessage(error: unknown): string {
 			return "The provider rejected an assistant-prefill request (HTTP 400). This is a conversation-format failure, not an API-key or credit problem. Work is preserved; retry the turn. No fallback was used.";
 		if (code === "insufficient_quota" || code === "insufficient_credits")
 			return "Your API provider account is out of credit. Add credit with that provider, or pick another model. Your work is saved.";
+		if (noModelAllowance(error))
+			return "Your account with this provider doesn't allow requests to this model right now. Pick another model. Your work is saved.";
 		if (code === "rate_limit_exceeded")
 			return "Your model provider is limiting requests right now. Wait a minute, then retry.";
 		if (code === "invalid_api_key") return REFUSED_BY_PROVIDER_MESSAGE;
