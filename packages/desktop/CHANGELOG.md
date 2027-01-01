@@ -26,6 +26,7 @@ The first stable version. From here on, versions are plain numbers.
 ### Fixed
 - A stopped message no longer says it "lost its place" after a reload.
 - Importing sessions never leaves a chat without its history.
+- Cancel on a "Waiting for" line takes the line away at once.
 
 ## [0.2.0-beta.15] - 2026-12-29
 

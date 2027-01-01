@@ -96,6 +96,8 @@ test("a chat on this computer waits for a command and is woken by it; a cancelle
 				"the second line",
 			);
 			await app.waitForState(chatId, "idle");
+			// The page's own reads after a turn are over: only Cancel can take the line away.
+			await delay(20_000);
 			await app.c.eval(
 				`document.querySelector('button[aria-label="Cancel waiting for the server"]').click()`,
 				false,
@@ -104,6 +106,7 @@ test("a chat on this computer waits for a command and is woken by it; a cancelle
 				() => waiting(app),
 				(lines) => !lines.length,
 				"no line after Cancel",
+				5_000,
 			);
 			await delay(5_000);
 			expect(

@@ -2490,6 +2490,7 @@ export function WorkspaceHome({
 		onChange: () =>
 			activeSessionId &&
 			setWakeWatch({ sessionId: activeSessionId, since: Date.now() }),
+		onCancelled: () => refetchOpenSession.current(),
 	});
 	useEffect(() => {
 		if (!wakeWatch) return;

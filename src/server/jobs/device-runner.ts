@@ -1353,6 +1353,19 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					...(options.now ? { now: options.now } : {}),
 				})
 			: null;
+	/** A command the person stopped: nobody is woken by it, so its card is closed here, before the page reads again. */
+	const closeStopped = (chatId: string, commandId: string) =>
+		ownSend?.closeBackground?.(chatId, [
+			{
+				id: commandId,
+				label: "",
+				startedAt: 0,
+				endedAt: (options.now ?? Date.now)(),
+				exitCode: STOPPED_COMMAND_STATUS,
+				outputPath: "",
+				lastLines: "",
+			},
+		]);
 	// Helpers of chats whose content stays on this computer (docs/local-helpers.md):
 	// a helper's turn runs here like a local-only turn of its own chat, and its
 	// report comes back to the lead as a message. Nothing about it reaches the server.
@@ -1365,18 +1378,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			helperId,
 			commandId,
 		);
-		// Nobody is woken by it: its card is closed here.
-		ownSend?.closeBackground?.(helperId, [
-			{
-				id: commandId,
-				label: "",
-				startedAt: 0,
-				endedAt: (options.now ?? Date.now)(),
-				exitCode: STOPPED_COMMAND_STATUS,
-				outputPath: "",
-				lastLines: "",
-			},
-		]);
+		closeStopped(helperId, commandId);
 		return true;
 	};
 	const waits: ReturnType<typeof createLocalHelperWaits> | null =
@@ -1584,7 +1586,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 						chatId,
 						cancel,
 					);
-					backgroundWake?.watch(chatId);
+					closeStopped(chatId, cancel);
 				}
 			}
 			// A helper that has nothing left to wait for finishes now.

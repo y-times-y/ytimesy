@@ -51,6 +51,8 @@ export function useChatWaits(input: {
 	readonly helpers: readonly Pick<AgentTask, "id" | "status">[];
 	/** Something woke the chat, or a wake changed. */
 	readonly onChange: () => void;
+	/** The person ended one: the chat is read again, its command's card has closed. */
+	readonly onCancelled: () => void;
 }) {
 	const { sessionId, heldHere, runs } = input;
 	const app = heldHere ? desktopBridge()?.chats?.wakes : undefined;
@@ -102,6 +104,8 @@ export function useChatWaits(input: {
 					data: { sessionId: command.chatId, commandId: id },
 				});
 			else await cancelChatWakeFn({ data: { sessionId, id } });
+			// An idle chat is not read by itself: without this its line stayed.
+			input.onCancelled();
 			await refetch();
 		} catch {
 			toast.error("Couldn't cancel it. Try again.");
