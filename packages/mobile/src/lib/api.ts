@@ -35,6 +35,7 @@ const SLOW: ReadonlySet<keyof typeof SERVER_FUNCTIONS> = new Set([
 	"openPreview",
 	"sharePreview",
 	"push",
+	"startIssueChat",
 ]);
 /** The server stops turns and removes every file of the account first. */
 const DELETION_TIMEOUT_MS = 300_000;

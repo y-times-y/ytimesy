@@ -2,8 +2,10 @@ import { FlashList } from "@shopify/flash-list";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import {
+	Brain,
 	ChevronDown,
 	ChevronRight,
+	CircleDot,
 	Download,
 	FolderPlus,
 	GitPullRequest,
@@ -75,6 +77,13 @@ function homeRows(chats: readonly Chat[], showAll: boolean): Row[] {
 			: []),
 	];
 }
+
+/** The web sidebar's pages, in its order. */
+const PAGES = [
+	{ title: "Issues", path: "/issues", icon: CircleDot },
+	{ title: "Pull requests", path: "/pulls", icon: GitPullRequest },
+	{ title: "Memory", path: "/memory", icon: Brain },
+] as const;
 
 const COMPUTER_SAYS: Record<ComputerNote["state"], string> = {
 	off: "Off, or ytimesy is not open there",
@@ -235,16 +244,26 @@ export function Sidebar({
 								Could not refresh. {error}
 							</Txt>
 						) : null}
-						<Press
-							onPress={() => router.push("/pulls")}
-							style={styles.link}
-							testID="open-pulls"
+						{/* In one line: rows here push the threads off the first screen. */}
+						<ScrollView
+							contentContainerStyle={styles.pages}
+							horizontal
+							showsHorizontalScrollIndicator={false}
 						>
-							<View style={styles.linkIcon}>
-								<Icon of={GitPullRequest} size={19} tint={color.text} />
-							</View>
-							<Txt size="row">Pull requests</Txt>
-						</Press>
+							{PAGES.map(({ title, path, icon }) => (
+								<Press
+									key={path}
+									onPress={() => router.push(path)}
+									style={styles.page}
+									testID={`open-${path.slice(1)}`}
+								>
+									<Icon of={icon} size={16} tint={color.text} />
+									<Txt size="small" weight="500">
+										{title}
+									</Txt>
+								</Press>
+							))}
+						</ScrollView>
 						<Press
 							onPress={() => router.push("/add-project")}
 							style={styles.link}
@@ -430,6 +449,20 @@ const styles = StyleSheet.create({
 	},
 	list: { paddingBottom: space.lg },
 	fillRest: { flex: 1 },
+	pages: {
+		gap: space.sm,
+		paddingBottom: space.xs,
+		paddingHorizontal: space.lg,
+	},
+	page: {
+		alignItems: "center",
+		backgroundColor: color.raised,
+		borderRadius: 12,
+		flexDirection: "row",
+		gap: 6,
+		height: 40,
+		paddingHorizontal: space.md,
+	},
 	link: {
 		alignItems: "center",
 		flexDirection: "row",
