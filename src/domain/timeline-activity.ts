@@ -2,6 +2,7 @@ import { appChangeOf } from "./app-customize";
 import {
 	isInternalChildTaskMessage,
 	isWakeTurnStart,
+	startsTurn,
 	turnStartTiming,
 } from "./child-task-activity";
 import { changedMachine } from "./machine-change-row";
@@ -221,11 +222,35 @@ function isCustomizeCard(item: SessionItem) {
 	);
 }
 
+/**
+ * The running turn's messages: the one that started it and those it read as it
+ * worked (Send now). A turn's end is recorded on all of its messages at once
+ * (turn-end.ts), so these are the last ones with a start and no end.
+ */
+function runningTurnStarts(
+	items: readonly SessionItem[],
+	turnStatus: SessionTurnStatus,
+): ReadonlySet<SessionItem> {
+	const starts = new Set<SessionItem>();
+	if (turnStatus !== "running") return starts;
+	for (let index = items.length - 1; index >= 0; index--) {
+		const item = items[index];
+		if (!item || !startsTurn(item)) continue;
+		const timing = turnStartTiming(item);
+		if (!timing || timing.completedAt !== undefined) break;
+		starts.add(item);
+	}
+	return starts;
+}
+
 export function groupTimelineRows(
 	items: readonly SessionItem[],
 	turnStatus: SessionTurnStatus = "running",
 ): TimelineRow[] {
 	const rows: TimelineRow[] = [];
+	// A message read mid-turn does not end the turn: what came before it stays.
+	const running = runningTurnStarts(items, turnStatus);
+	let goesOn = false;
 	let turn: SessionItem[] = [];
 	let timing: { startedAt: number; completedAt?: number } | undefined;
 	function flush(completed: boolean) {
@@ -326,7 +351,8 @@ export function groupTimelineRows(
 		// the stored hidden message. It ends the turn before it, so that turn's
 		// answer stays in view, but shows no bubble of its own.
 		if (isWakeTurnStart(item)) {
-			flush(true);
+			flush(!goesOn);
+			goesOn = running.has(item);
 			const previous = rows.at(-1);
 			if (item.kind === "notice" && item.event) {
 				// A wake that repeats and had nothing to say keeps one line, its latest.
@@ -357,7 +383,8 @@ export function groupTimelineRows(
 		const internal =
 			item.kind === "agentMessage" && isInternalChildTaskMessage(item.text);
 		if (item.kind === "userMessage") {
-			flush(true);
+			flush(!goesOn);
+			goesOn = running.has(item);
 			turn = [];
 			timing = item.timing;
 			// Only the card's own answer folds into it; a typed message is a normal one.
