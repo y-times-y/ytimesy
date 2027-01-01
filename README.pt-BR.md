@@ -62,14 +62,6 @@ O ytimesy é o agente, não uma janela para o agente de outra empresa. Ele roda 
 <img src="docs/images/bash.svg" alt="Tokens de entrada por execução com read, write e edit e só com bash: GPT-6 Astra 24.091 e 14.899, GPT-6.3 Astra 18.360 e 12.368, Opus 5.5 25.674 e 20.398, Opus 5.6 21.064 e 16.945" width="900">
 </div>
 
-### Falta alguma coisa? Peça, e o app cria.
-
-No app desktop, abra Configurações, Mods e diga o que você quer. Não há fork para manter atualizado nem nada para compilar.
-
-- **Mods mudam o app:** um visual novo, um painel, um botão ou uma página inteira. Eles rodam isolados, só acessam o que declaram e acompanham a sua conta na web.
-- **Plugins dão novas capacidades:** ler arquivos, executar comandos, usar as suas próprias ferramentas. Eles ficam no seu computador, e nenhum roda até você permitir.
-- **Nada é definitivo.** Desfaça qualquer mudança. Um mod que falha volta para a última versão que funcionava.
-
 ### Cada projeto ganha um Super agent
 
 O **Super agent** coordena todos os chats de um projeto. Ele acompanha cada um, põe de volta para trabalhar o que falhou, corrige o rumo do que se desviou e avisa você primeiro quando algo precisa de uma decisão. Você pode responder a todos os chats a partir do dele.
@@ -93,6 +85,18 @@ Um único toggle move uma thread do seu Mac para a própria máquina dela na nuv
 - **Lembra como você trabalha.** "Use pnpm, não npm" é aprendido uma vez e não se perde.
 - **Continua trabalhando quando você sai.** Feche a aba; o trabalho continua e você se reconecta depois.
 - **Traga a sua própria assinatura ou chave de API.** Use a sua assinatura do ChatGPT, do Claude ou do Grok, ou as suas próprias chaves de API, em um único harness. Nada recorre silenciosamente a inferência paga.
+
+### Falta alguma coisa? Peça, e o app cria.
+
+No app desktop, abra Configurações, Mods e diga o que você quer. Não há fork para manter atualizado nem nada para compilar.
+
+<div align="center">
+<img src="docs/images/looks.svg" alt="O app do ytimesy com o Super agent e suas threads. Um pedido é digitado e o app inteiro muda para aquele visual: planetas gigantes, uma página de mangá, uma tarde de verão, uma vila em 16 bits, e de volta ao clássico" width="900">
+</div>
+
+- **Mods mudam o app:** um visual novo, um painel, um botão ou uma página inteira. Eles rodam isolados, só acessam o que declaram e acompanham a sua conta na web.
+- **Plugins dão novas capacidades:** ler arquivos, executar comandos, usar as suas próprias ferramentas. Eles ficam no seu computador, e nenhum roda até você permitir.
+- **Nada é definitivo.** Desfaça qualquer mudança. Um mod que falha volta para a última versão que funcionava.
 
 ## Como o ytimesy difere do T3 Code e do Orca
 

@@ -62,14 +62,6 @@ ytimesy is the agent, not a window onto someone else's. It runs on the ChatGPT o
 <img src="docs/images/bash.svg" alt="Input tokens per run with read, write and edit against only bash: GPT-6 Astra 24,091 and 14,899, GPT-6.3 Astra 18,360 and 12,368, Opus 5.5 25,674 and 20,398, Opus 5.6 21,064 and 16,945" width="900">
 </div>
 
-### Missing something? Ask, and the app builds it.
-
-In the desktop app, open Settings, Mods and say what you want. There is no fork to keep up to date and nothing to compile.
-
-- **Mods change the app:** a new look, a panel, a button or a whole page. They run locked down, reach only what they declare, and follow your account to the web.
-- **Plugins give it new abilities:** reading files, running commands, using your own tools. They stay on your computer, and none runs until you allow it.
-- **Nothing is permanent.** Undo any change. A mod that crashes goes back to its last working version.
-
 ### Every project gets a Super agent
 
 The **Super agent** coordinates all the chats in a project. It watches them, sends a failed one back to work, steers one that drifts, and pings you first when something needs a decision. Answer them all from one chat.
@@ -93,6 +85,18 @@ One toggle moves a thread from your Mac to its own cloud machine. It keeps worki
 - **Remembers how you work.** "Use pnpm, not npm" is learned once and kept.
 - **Keeps working when you leave.** Close the tab; the work continues and you reconnect later.
 - **Bring your own subscription or API key.** Use your ChatGPT, Claude or Grok subscription, or your own API keys, on one harness. Nothing silently falls back to paid inference.
+
+### Missing something? Ask, and the app builds it.
+
+In the desktop app, open Settings, Mods and say what you want. There is no fork to keep up to date and nothing to compile.
+
+<div align="center">
+<img src="docs/images/looks.svg" alt="The ytimesy app with the Super agent and its threads. A request is typed and the whole app changes into that look: giant planets, a manga page, a summer evening, a 16-bit village, and back to classic" width="900">
+</div>
+
+- **Mods change the app:** a new look, a panel, a button or a whole page. They run locked down, reach only what they declare, and follow your account to the web.
+- **Plugins give it new abilities:** reading files, running commands, using your own tools. They stay on your computer, and none runs until you allow it.
+- **Nothing is permanent.** Undo any change. A mod that crashes goes back to its last working version.
 
 ## How ytimesy differs from T3 Code and Orca
 
