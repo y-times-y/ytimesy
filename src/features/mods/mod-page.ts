@@ -13,6 +13,8 @@ type Composer = {
 
 type Threads = {
 	list(): unknown;
+	/** The Super agents section's rows. */
+	superAgents(): unknown;
 	open(id: string): boolean;
 };
 type Files = { open(path: string): boolean };

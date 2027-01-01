@@ -416,6 +416,32 @@ export function ProjectSidebar({
 	);
 	// A mod that draws the thread list (mod-parts.ts) sees these rows and
 	// opens a thread as a click on its row does.
+	const superAgentsForMods = () => [
+		...yRows.map(({ chat, project, working, needsYou }) => {
+			const own = chatStatus(chat);
+			const agent = superAgentOf(project, chat.id);
+			const name = projectDisplayName(project);
+			return {
+				id: chat.id,
+				title: agent ? superAgentLabel(agent, name) : name,
+				project: name || null,
+				status:
+					needsYou || own === "needs-you"
+						? "needs-you"
+						: working || own === "working"
+							? "working"
+							: "done",
+			};
+		}),
+		// One that has not run or loaded yet is listed too: its row is there.
+		...yPending.flatMap((project) => {
+			const id = superAgentChatId(project);
+			const name = projectDisplayName(project);
+			return id
+				? [{ id, title: name, project: name || null, status: "done" }]
+				: [];
+		}),
+	];
 	const modThreads = () =>
 		threadListInput(
 			threadRows.map(({ chat, project }) => ({
@@ -423,12 +449,18 @@ export function ProjectSidebar({
 				project: projectDisplayName(project) || null,
 				status: chatStatus(chat),
 			})),
-			{ selectedId: selectedChatId ?? null, pinnedIds: shownPinnedIds },
+			{
+				selectedId: selectedChatId ?? null,
+				pinnedIds: shownPinnedIds,
+				superAgents: superAgentsForMods(),
+			},
 		);
 	const openThreadForMod = (id: string) => {
-		const row = listedThreads.find((candidate) => candidate.chat.id === id);
-		if (!row) return false;
-		const { project } = row;
+		const project =
+			listedThreads.find((candidate) => candidate.chat.id === id)?.project ??
+			yRows.find((candidate) => candidate.chat.id === id)?.project ??
+			yPending.find((candidate) => superAgentChatId(candidate) === id);
+		if (!project) return false;
 		if (
 			!isFolderGroup(project) &&
 			project.id !== selectedProjectId &&
@@ -444,6 +476,7 @@ export function ProjectSidebar({
 		() =>
 			modPage.setThreads({
 				list: () => forMods.current.list(),
+				superAgents: () => forMods.current.list().superAgents,
 				open: (id) => forMods.current.open(id),
 			}),
 		[],
@@ -866,6 +899,11 @@ export function ProjectSidebar({
 						</span>
 					</span>
 				</button>
+				{superAgentId ? (
+					<div className="sidebar-chat-trailing">
+						<ModThreadRowExtras chatId={superAgentId} title={name} badgesOnly />
+					</div>
+				) : null}
 			</li>
 		);
 	}
@@ -985,6 +1023,7 @@ export function ProjectSidebar({
 					</span>
 				</button>
 				<div className="sidebar-chat-trailing" data-control="thread-actions">
+					<ModThreadRowExtras chatId={chat.id} title={name} badgesOnly />
 					{agent ? (
 						<SuperAgentSettingsButton
 							agent={agent}

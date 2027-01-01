@@ -101,6 +101,8 @@ export type ModServices = {
 	surface?(folder: string, call: SurfaceCall): unknown;
 	/** The thread list as parts see it (threads.read). */
 	listThreads?(): unknown;
+	/** The Super agents section's rows (threads.read). */
+	listSuperAgents?(): unknown;
 	/** Opens a thread, as clicking its row does; false when it is not listed. */
 	openThread?(id: string): boolean;
 	/** Opens a file of the open chat in the right panel. */
@@ -294,6 +296,8 @@ export function createModRuntime(
 				if (Array.isArray(listed) && listed.length > 0) return listed;
 				return services.listThreads?.() ?? listed ?? [];
 			}
+			case "threads.superAgents":
+				return services.listSuperAgents?.() ?? [];
 			case "app.openThread":
 				if (!services.openThread?.(call.id))
 					throw new Error("No thread with that id.");

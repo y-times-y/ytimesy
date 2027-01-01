@@ -28,6 +28,7 @@ describe("what a part's frame is given", () => {
 			),
 		).toEqual({
 			selectedId: "b",
+			superAgents: [],
 			threads: [
 				{
 					id: "a",
@@ -53,6 +54,34 @@ describe("what a part's frame is given", () => {
 				},
 			],
 		});
+	});
+
+	it("the thread list: the Super agents beside the threads, by the name their row shows", () => {
+		const input = threadListInput([], {
+			selectedId: "s1",
+			pinnedIds: [],
+			superAgents: [
+				{ id: "s1", title: "web", project: "web", status: "working" },
+				{ id: "s2", title: "Reviewer", project: "web", status: "done" },
+			],
+		});
+		expect(input.threads).toEqual([]);
+		expect(input.superAgents).toEqual([
+			{
+				id: "s1",
+				title: "web",
+				project: "web",
+				status: "working",
+				selected: true,
+			},
+			{
+				id: "s2",
+				title: "Reviewer",
+				project: "web",
+				status: "done",
+				selected: false,
+			},
+		]);
 	});
 
 	it("a file: its name, extension and text, cut at 512 KB", () => {

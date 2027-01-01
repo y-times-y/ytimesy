@@ -357,12 +357,14 @@ describe("the mod runtime", () => {
 		const openThread = vi.fn((id: string) => id === "c1");
 		const openFile = vi.fn(() => true);
 		const listThreads = vi.fn(() => [{ id: "c1", title: "One" }]);
+		const listSuperAgents = vi.fn(() => [{ id: "s1", title: "web" }]);
 		const { services } = setup();
 		const runtime = createModRuntime({
 			...services,
 			openThread,
 			openFile,
 			listThreads,
+			listSuperAgents,
 		});
 		const frame = { postMessage: vi.fn() };
 		runtime.register(frame, {
@@ -376,7 +378,9 @@ describe("the mod runtime", () => {
 		await call(2, "app.openThread", { id: "c1" });
 		await call(3, "app.openThread", { id: "gone" });
 		await call(4, "app.openFile", { path: "a.csv" });
+		await call(5, "threads.superAgents");
 		const replies = frame.postMessage.mock.calls.map(([message]) => message);
+		expect(replies[4]).toMatchObject({ id: 5, result: [{ id: "s1" }] });
 		expect(replies[0]).toMatchObject({ id: 1, result: [{ id: "c1" }] });
 		expect(replies[1]).toMatchObject({ id: 2, result: true });
 		expect(replies[2]).toMatchObject({

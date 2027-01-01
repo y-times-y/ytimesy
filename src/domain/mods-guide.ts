@@ -394,7 +394,7 @@ ${SURFACE_GUIDE.sections}
 
 | part | what it draws | needs | input (\`ytimesy.part.onInput\`) |
 | --- | --- | --- | --- |
-| \`thread-list\` | The sidebar's thread rows (search, filter and the + button stay) | \`threads.read\` | \`{ selectedId, threads: [{ id, title, project, status, updatedAt, pinned, selected, model, branch }] }\` (status: \`needs-you\`, \`working\`, \`done\`) |
+| \`thread-list\` | The sidebar's thread rows (search, filter and the + button stay) | \`threads.read\` | \`{ selectedId, threads: [{ id, title, project, status, updatedAt, pinned, selected, model, branch }], superAgents: [{ id, title, project, status, selected }] }\` (status: \`needs-you\`, \`working\`, \`done\`; the app keeps drawing the Super agents itself) |
 | \`new-thread\` | The new-thread screen above the composer | none (\`threads.read\` adds \`recent\`) | \`{ project, recent? }\` |
 | \`file-viewer\` | Preview of files by extension (\`"extensions": ["csv"]\`); Code still opens the editor | \`files.read\` | \`{ path, name, extension, text, truncated }\` |
 | \`diff\` | One changed file's diff in Changes | \`files.read\` | \`{ path, change, additions, deletions, hunks: [{ oldStart, newStart, lines: [{ kind: "add" \\| "del" \\| "ctx", text, oldNumber, newNumber }] }], truncated }\` |

@@ -94,6 +94,7 @@ function PaletteShortcuts() {
 function ThreadExtras(props: {
 	readonly chatId: string;
 	readonly title: string;
+	readonly badgesOnly?: boolean;
 }) {
 	const { threadBadges: badgeSlots, threadActions } = useSurfaceSlots();
 	threadBadges.useVersion();
@@ -102,7 +103,8 @@ function ThreadExtras(props: {
 		const badge = threadBadges.get(threadBadgeKey(key, props.chatId));
 		return badge ? [{ key, ...badge }] : [];
 	});
-	if (!badges.length && !threadActions.length) return null;
+	const menu = !props.badgesOnly && threadActions.length > 0;
+	if (!badges.length && !menu) return null;
 	return (
 		<>
 			{badges.map((badge) => (
@@ -115,7 +117,7 @@ function ThreadExtras(props: {
 					{badge.text}
 				</span>
 			))}
-			{threadActions.length ? (
+			{menu ? (
 				<Popover open={open} onOpenChange={setOpen}>
 					<PopoverTrigger asChild>
 						<button
@@ -159,10 +161,11 @@ function ThreadExtras(props: {
 	);
 }
 
-/** Mods' badges and menu on one thread row of the sidebar. */
+/** Mods' badges and menu on one thread row of the sidebar; a Super agent's row takes the badges only. */
 export function ModThreadRowExtras(props: {
 	readonly chatId: string;
 	readonly title: string;
+	readonly badgesOnly?: boolean;
 }) {
 	return (
 		<Quiet>

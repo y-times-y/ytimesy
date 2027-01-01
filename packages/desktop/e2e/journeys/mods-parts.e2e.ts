@@ -105,6 +105,56 @@ document.getElementById("open").onclick = async () => {
 </script>`,
 };
 
+/** Marks each Super agent it is told of, and hides the marked rows with its style. */
+const SUPER_AGENTS = {
+	"mod.json": JSON.stringify({
+		id: "agent-marks",
+		name: "Agent marks",
+		version: "1.0.0",
+		api: 2,
+		capabilities: ["threads.read"],
+		main: "main.js",
+		slots: [
+			{ type: "thread.badge", id: "away", title: "Away" },
+			{ type: "theme", id: "look", title: "Away", entry: "theme.css" },
+		],
+	}),
+	"main.js": `ytimesy.threads.superAgents().then((agents) => Promise.all(agents.map((a) => ytimesy.threads.badge("away", a.id, a.project, "accent"))));`,
+	"theme.css": `[data-slot="super-agent-row"]:has([data-mod-slot="agent-marks:away"]) { outline: 1px solid red; }`,
+};
+
+test("a mod is told of the Super agents, and its mark lands on their rows, one that has not run yet too", () =>
+	journey(
+		context,
+		"mods-super-agents",
+		async (app) => {
+			await app.addProjectFromFolder();
+			await app.openSidebar();
+			const agentRows = () =>
+				app.c.eval<{ title: string; mark: string | null }[]>(
+					`[...document.querySelectorAll('[data-slot="super-agent-row"]')].map(r => ({ title: r.querySelector('.sidebar-chat-title').textContent, mark: r.querySelector('[data-mod-slot="agent-marks:away"]')?.textContent ?? null }))`,
+					false,
+				);
+			await waitUntil(
+				async () => (await agentRows()).some((row) => row.title === "shop-app"),
+				"the folder project's Super agent row",
+				20_000,
+			);
+			await addMod(app, "agent-marks", SUPER_AGENTS);
+			await waitUntil(
+				async () => (await agentRows()).every((row) => row.mark),
+				"a mark on every Super agent row",
+				20_000,
+			);
+			const rows = await agentRows();
+			expect(rows.find((row) => row.title === "shop-app")?.mark).toBe(
+				"shop-app",
+			);
+			await shot(app, "parts-super-agents");
+		},
+		{ repos: ["shop-app"] },
+	));
+
 test("a mod draws the thread list: it shows, opens a thread through the app, follows the person to the web, and a crash shows the built-in list again with its state", () =>
 	journey(
 		context,

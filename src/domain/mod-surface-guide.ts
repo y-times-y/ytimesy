@@ -27,6 +27,7 @@ export const SURFACE_GUIDE = {
 		"- `ytimesy.block`: in a reply block's page only, `{ via, name, text, attributes, key }`. `text` is what the agent wrote inside the block; `attributes` are a directive's `{key=\"value\"}`; `key` stays the same across reloads (use it to keep state with `storage`).",
 		"- `ytimesy.badge.set(pageSlotId, count)`: the count on the page's sidebar entry (0 hides it).",
 		"- `ytimesy.threads.list()`: `[{ id, title, project, status, updatedAt }]`, status `working`, `needs-you` or `idle` (threads.read)",
+		"- `ytimesy.threads.superAgents()`: the Super agents section's rows, `[{ id, title, project, status, selected }]`, status `working`, `needs-you` or `done`. `badge` and `app.openThread` take their ids too, so a mod that hides or groups projects can do it for both lists (threads.read)",
 		"- `ytimesy.threads.badge(slotId, threadId, text, tone)`: 16 characters at most, empty clears; tone `neutral`, `accent`, `success`, `warning` or `danger` (threads.read)",
 		"- `ytimesy.overlay.show(slotId)`, `.hide(slotId)`",
 	].join("\n"),
