@@ -52,6 +52,8 @@ function setup(
 		concurrency?: number;
 		/** A read the test finishes by hand (by session number). */
 		hold?: number[];
+		/** Holds the answer of the nth read of the chats' states (from 1), already read. */
+		holdStates?: (call: number) => Promise<void> | undefined;
 	} = {},
 ) {
 	const rows = Array.from({ length: count }, (_, n) => row(n));
@@ -66,6 +68,7 @@ function setup(
 	const readOrder: number[] = [];
 	let reading = 0;
 	let maxReading = 0;
+	let stateReads = 0;
 	const failed = new Set<number>();
 	const stubs: ImportStubWrite[] = [];
 	const histories: ImportHistoryWrite[] = [];
@@ -109,10 +112,13 @@ function setup(
 				reading--;
 			}
 		},
-		states: async (ids) =>
-			new Map(
+		states: async (ids) => {
+			const found = new Map(
 				ids.flatMap((id) => (states.has(id) ? [[id, states.get(id)]] : [])),
-			) as Map<string, State>,
+			) as Map<string, State>;
+			await opts.holdStates?.(++stateReads);
+			return found;
+		},
 		stubs: async (batch) => {
 			events.push(`stubs:${batch.length}`);
 			for (const stub of batch) {
@@ -159,6 +165,72 @@ function setup(
 }
 
 const chat = (n: number) => importedChatId(key(n));
+
+/** A promise the test resolves by hand. */
+function gate() {
+	let resolve = () => {};
+	const promise = new Promise<void>((done) => {
+		resolve = done;
+	});
+	return { promise, resolve: () => resolve() };
+}
+
+describe("a list read while an import runs", () => {
+	it("a status check that began before the import never makes it skip a history", async () => {
+		const first = gate();
+		const t = setup(2, {
+			hold: [0],
+			concurrency: 1,
+			holdStates: (call) => (call === 1 ? first.promise : undefined),
+		});
+		const early = t.importer.status();
+		await t.importer.start();
+		await vi.waitFor(() => expect(t.readOrder).toEqual([0]));
+		// The early check's answer, from before the chats were listed, comes now.
+		first.resolve();
+		await early;
+		t.release(0);
+		await t.importer.whenIdle();
+		expect(t.histories.map((h) => h.chatId)).toEqual([chat(0), chat(1)]);
+		expect(await t.importer.status()).toMatchObject({
+			phase: "idle",
+			imported: 2,
+			loading: 0,
+			failed: 0,
+		});
+	});
+
+	it("an old answer that comes after the import does not bring the old list back", async () => {
+		const first = gate();
+		const t = setup(1, {
+			holdStates: (call) => (call === 1 ? first.promise : undefined),
+		});
+		const early = t.importer.status();
+		await t.importer.start();
+		await t.importer.whenIdle();
+		await vi.waitFor(() => expect(t.statuses.at(-1)?.phase).toBe("idle"));
+		first.resolve();
+		expect(await early).toMatchObject({ imported: 1, loading: 0 });
+	});
+
+	it("two imports asked for at once are one run", async () => {
+		const t = setup(3);
+		await Promise.all([t.importer.start(), t.importer.start()]);
+		await t.importer.whenIdle();
+		expect(t.events).toEqual(["stubs:3"]);
+		expect(t.readOrder).toEqual([0, 1, 2]);
+	});
+
+	it("an import asked for while the sync reads its list still gets every session", async () => {
+		const t = setup(3);
+		await Promise.all([
+			t.importer.sync({ add: [key(1)], refresh: [] }),
+			t.importer.start(),
+		]);
+		await vi.waitFor(() => expect(t.histories).toHaveLength(3));
+		expect([...t.readOrder].sort()).toEqual([0, 1, 2]);
+	});
+});
 
 describe("the bulk import job: the list first, the history after", () => {
 	it("lists every session as a chat first, newest first, before any history is read", async () => {
