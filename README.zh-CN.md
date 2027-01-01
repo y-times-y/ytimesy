@@ -9,31 +9,33 @@
 
 # ytimesy
 
-### 能自己开发新功能的编程智能体应用。
+### 一队编程智能体，就用你已付费的套餐。
 
-<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="下载 macOS 应用" width="180"></a>
+<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="下载 macOS 应用" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="下载 Android 应用" width="180"></a> <a href="https://ytimesy.com"><img src="docs/images/ios-web-app.svg" alt="在 iOS 上使用网页版" width="180"></a>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
 [![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
 
-[**官网**](https://ytimesy.com) · [**下载 Mac 版**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**架构**](docs/architecture.md) · [**参与贡献**](CONTRIBUTING.md)
+[**官网**](https://ytimesy.com) · [**下载 Mac 版**](https://ytimesy.com/download/mac) · [**下载 Android 版**](https://ytimesy.com/download/android) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**架构**](docs/architecture.md) · [**参与贡献**](CONTRIBUTING.md)
 
-**自有 harness，运行在你已有的 Claude、ChatGPT 或 Grok 套餐上。** 让一队智能体在你的 Mac 上或我们的云端机器上工作，两者都能从任意浏览器控制。
+**自有 harness，运行在你已有的 Claude、ChatGPT 或 Grok 套餐上。** 让一队智能体在你的 Mac 上或我们的云端机器上工作，两者都能从任意浏览器或你的 Android 手机控制。
 
-缺什么功能？说一声，应用自己做出来。每个项目还有一个 **Super agent**，负责拆分工作、跟进进展，需要你做决定时会来问你。
+每个项目都有一个 **Super agent**，负责拆分工作、跟进进展，需要你做决定时会来问你。
 
-<img src="docs/images/hero.svg" alt="ytimesy 应用界面，包含 Super agent 及其线程。输入一句要求，整个应用就变成那种外观：巨大的行星、漫画页面、夏日傍晚、16 位像素村庄，再回到经典外观" width="900">
+<img src="docs/images/hero.webp" alt="Super agent 启动三个线程，右侧显示它们正在工作。打开其中一个线程，可以看到命令、代码、差异和通过的测试。回到 Super agent，回答一个问题后，三个线程全部完成" width="900">
 
 </div>
 
 ---
 
-## 下载桌面应用
+## 下载应用
 
 [**下载 Mac 版**](https://ytimesy.com/download/mac)（适用于 Apple 芯片）· [Intel Mac](https://ytimesy.com/download) · [所有版本](https://github.com/y-times-y/ytimesy/releases)
 
-打开 `.dmg`，把 ytimesy 拖到“应用程序”文件夹，打开后登录即可。暂不支持 Windows 和 Linux。应用会自动更新：新版本准备好后，右下角会出现提示，可以选择 **Restart to update**（重启以更新）或 **Remind me later**（稍后提醒）。
+打开 `.dmg`，把 ytimesy 拖到“应用程序”文件夹，打开后登录即可。应用会自动更新：新版本准备好后，右下角会出现提示，可以选择 **Restart to update**（重启以更新）或 **Remind me later**（稍后提醒）。
+
+Android 用户请在手机上打开 [Android 下载链接](https://ytimesy.com/download/android)。iOS、Windows 和 Linux 用户请使用[网页版](https://ytimesy.com)，iOS 应用即将推出。
 
 桌面应用为 ytimesy 增加的能力：
 
@@ -60,14 +62,6 @@ ytimesy 本身就是智能体，而不是别家智能体的操作界面。它运
 <img src="docs/images/bash.svg" alt="每次运行的输入 token，带 read、write、edit 与只用 bash 的对比：GPT-6 Astra 24,091 与 14,899，GPT-6.3 Astra 18,360 与 12,368，Opus 5.5 25,674 与 20,398，Opus 5.6 21,064 与 16,945" width="900">
 </div>
 
-### 缺什么功能？说一声，应用自己做出来。
-
-在桌面应用中打开“设置”里的 Mods，说出你想要的。不用维护 fork，也不用编译。
-
-- **Mod 改变应用本身：** 新外观、面板、按钮，甚至整个页面。它们在受限环境中运行，只能访问自己声明的内容，并随你的账号同步到网页版。
-- **插件带来新能力：** 读取文件、运行命令、使用你自己的工具。它们只留在你的电脑上，未经你允许不会运行。
-- **随时可以还原。** 任何改动都能撤销。崩溃的 Mod 会回到上一个正常的版本。
-
 ### 每个项目都有一个 Super agent
 
 **Super agent** 负责协调项目里的所有对话。它会一直关注这些对话，让失败的重新开工，把跑偏的拉回正轨，需要你做决定时主动找你。你可以在它这一个对话里回复所有对话。
@@ -92,6 +86,18 @@ ytimesy 本身就是智能体，而不是别家智能体的操作界面。它运
 - **你离开后照常工作。** 关掉标签页，工作仍在继续，之后再连回来即可。
 - **自带订阅或 API 密钥。** 在同一套 harness（智能体运行框架）上使用你的 ChatGPT、Claude 或 Grok 订阅，或者你自己的 API 密钥。绝不会悄悄回退到付费推理。
 
+### 缺什么功能？说一声，应用自己做出来。
+
+在桌面应用中打开“设置”里的 Mods，说出你想要的。不用维护 fork，也不用编译。
+
+<div align="center">
+<img src="docs/images/looks.svg" alt="ytimesy 应用界面，包含 Super agent 及其线程。输入一句要求，整个应用就变成那种外观：巨大的行星、漫画页面、夏日傍晚、16 位像素村庄，再回到经典外观" width="900">
+</div>
+
+- **Mod 改变应用本身：** 新外观、面板、按钮，甚至整个页面。它们在受限环境中运行，只能访问自己声明的内容，并随你的账号同步到网页版。
+- **插件带来新能力：** 读取文件、运行命令、使用你自己的工具。它们只留在你的电脑上，未经你允许不会运行。
+- **随时可以还原。** 任何改动都能撤销。崩溃的 Mod 会回到上一个正常的版本。
+
 ## ytimesy 与 T3 Code、Orca 的区别
 
 [T3 Code](https://github.com/pingdotgg/t3code) 和 [Orca](https://github.com/stablyai/orca) 是其他智能体的控制界面：它们运行你已安装并登录的智能体 CLI（例如 Claude Code 和 Codex），并为这些工具提供统一的界面。ytimesy 则本身就是智能体。
@@ -100,7 +106,7 @@ ytimesy 本身就是智能体，而不是别家智能体的操作界面。它运
 - **说一声就有新功能。** 在应用里说出你想要的，它就会加上相应的面板、页面、命令或工具。在 T3 Code 中，智能体可以更换外观，更大的改动则需要运行你自己的 fork。Orca 提供插件，由你安装或编写。
 - **自带云端机器。** 一个开关就能把线程从你的 Mac 移到 ytimesy 提供的机器上，电脑关机时照常工作。T3 Code 和 Orca 也能在笔记本之外运行智能体，但要用你自己配置的机器或云账号。
 
-如果你想要的是给已经在用的智能体套上一个统一界面，这两个项目都是不错的选择，而且都有 ytimesy 目前还没有的 Windows、Linux 和手机应用。以上比较依据各项目 2026 年 12 月 27 日的 README 和文档。
+如果你想要的是给已经在用的智能体套上一个统一界面，这两个项目都是不错的选择，而且都有 ytimesy 目前还没有的 Windows、Linux 和 iOS 应用。以上比较依据各项目 2026 年 12 月 27 日的 README 和文档。
 
 ## 工作原理
 

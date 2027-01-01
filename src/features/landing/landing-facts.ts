@@ -1,6 +1,6 @@
 /** The front page's headline (the first-launch journey looks for it too). */
 export const LANDING_HEADLINE =
-	"The coding agent app that builds its own features";
+	"A team of coding agents on the plan you already pay for";
 
 /**
  * Terminal-Bench 4.0 numbers on the front page and in the launch post

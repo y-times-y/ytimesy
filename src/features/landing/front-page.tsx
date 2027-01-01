@@ -22,8 +22,8 @@ export function LandingPage() {
 							{LANDING_HEADLINE}
 						</h1>
 						<p className="landing-lead">
-							Run a team of agents on your Mac or on our cloud machines, with
-							the Claude, ChatGPT or Grok plan you already have.
+							Our own harness for your Claude, ChatGPT or Grok plan. Use it on
+							your Mac, in the cloud and from your phone.
 						</p>
 						<div className="landing-actions">
 							<HeroDownloadButtons />

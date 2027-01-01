@@ -9,31 +9,33 @@
 
 # ytimesy
 
-### 自分で機能を作る、コーディングエージェントアプリ。
+### いま契約しているプランで動く、コーディングエージェントのチーム。
 
-<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="macOS 版アプリをダウンロード" width="180"></a>
+<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="macOS 版アプリをダウンロード" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="Android 版アプリをダウンロード" width="180"></a> <a href="https://ytimesy.com"><img src="docs/images/ios-web-app.svg" alt="iOS では Web アプリを利用" width="180"></a>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
 [![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
 
-[**Web サイト**](https://ytimesy.com) · [**Mac 版をダウンロード**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**アーキテクチャ**](docs/architecture.md) · [**コントリビューション**](CONTRIBUTING.md)
+[**Web サイト**](https://ytimesy.com) · [**Mac 版をダウンロード**](https://ytimesy.com/download/mac) · [**Android 版**](https://ytimesy.com/download/android) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**アーキテクチャ**](docs/architecture.md) · [**コントリビューション**](CONTRIBUTING.md)
 
-**独自のハーネスが、すでに契約している Claude、ChatGPT、Grok のプランで動きます。** エージェントのチームを Mac でも、ytimesy のクラウドマシンでも動かせ、どちらもブラウザから操作できます。
+**独自のハーネスが、すでに契約している Claude、ChatGPT、Grok のプランで動きます。** エージェントのチームを Mac でも、ytimesy のクラウドマシンでも動かせ、どちらもブラウザや Android スマートフォンから操作できます。
 
-足りない機能は、頼めばアプリが作ります。さらに、プロジェクトごとに **Super agent** がつき、作業を振り分け、進み具合を確認し、判断が必要なときはあなたに尋ねます。
+プロジェクトごとに **Super agent** がつき、作業を振り分け、進み具合を確認し、判断が必要なときはあなたに尋ねます。
 
-<img src="docs/images/hero.svg" alt="Super agent とスレッドが並ぶ ytimesy アプリ。要望を入力すると、アプリ全体がその見た目に変わる。巨大な惑星、漫画のページ、夏の夕暮れ、16 ビットの村、そして元の見た目へ" width="900">
+<img src="docs/images/hero.webp" alt="Super agent が 3 つのスレッドを開始し、右側に作業中と表示される。1 つのスレッドを開くと、コマンド、コード、差分、成功したテストが見える。Super agent に戻って質問に 1 つ答えると、3 つとも完了する" width="900">
 
 </div>
 
 ---
 
-## デスクトップアプリをダウンロード
+## アプリをダウンロード
 
 [**Mac 版をダウンロード**](https://ytimesy.com/download/mac)（Apple シリコン用）· [Intel Mac](https://ytimesy.com/download) · [すべてのバージョン](https://github.com/y-times-y/ytimesy/releases)
 
-`.dmg` を開き、ytimesy を「アプリケーション」フォルダにドラッグして起動し、サインインします。Windows と Linux にはまだ対応していません。アプリは自動でアップデートされます。新しいバージョンの準備ができると右下に通知が表示され、**Restart to update**（再起動してアップデート）か **Remind me later**（あとで通知）を選べます。
+`.dmg` を開き、ytimesy を「アプリケーション」フォルダにドラッグして起動し、サインインします。アプリは自動でアップデートされます。新しいバージョンの準備ができると右下に通知が表示され、**Restart to update**（再起動してアップデート）か **Remind me later**（あとで通知）を選べます。
+
+Android では、スマートフォンで [Android 版のダウンロード](https://ytimesy.com/download/android)を開いてください。iOS、Windows、Linux では [Web アプリ](https://ytimesy.com)を利用できます。iOS 版は近日公開です。
 
 デスクトップアプリで ytimesy に加わる機能:
 
@@ -60,14 +62,6 @@ ytimesy は、ほかのエージェントを操作する画面ではなく、そ
 <img src="docs/images/bash.svg" alt="1 回あたりの入力トークン。read、write、edit ありと bash のみの比較：GPT-6 Astra 24,091 と 14,899、GPT-6.3 Astra 18,360 と 12,368、Opus 5.5 25,674 と 20,398、Opus 5.6 21,064 と 16,945" width="900">
 </div>
 
-### 足りない機能は、頼めばアプリが作ります。
-
-デスクトップアプリの「設定」の Mods を開き、欲しいものを伝えるだけです。フォークの更新もビルドも要りません。
-
-- **Mod はアプリそのものを変えます。** 見た目、パネル、ボタン、新しいページまで。制限された環境で動き、宣言したものにしかアクセスできず、同じアカウントの Web 版でも使えます。
-- **プラグインは新しい能力を加えます。** ファイルの読み取り、コマンドの実行、自分のツールの利用など。お使いのコンピューターの中だけにとどまり、許可するまで動きません。
-- **いつでも元に戻せます。** どの変更も取り消せます。クラッシュした Mod は、最後に動いていたバージョンに戻ります。
-
 ### プロジェクトごとに Super agent
 
 **Super agent** は、プロジェクト内のすべてのチャットをまとめる調整役です。チャットを見守り、失敗したものは作業に戻し、脱線したものは軌道修正し、判断が必要なときは先に知らせてくれます。すべてのチャットに、このチャット 1 つから返答できます。
@@ -92,6 +86,18 @@ ytimesy は、ほかのエージェントを操作する画面ではなく、そ
 - **席を離れても作業は続く。** タブを閉じても作業は進み、あとから再接続できます。
 - **自分のサブスクリプションや API キーを持ち込める。** ChatGPT、Claude、Grok のサブスクリプション、または自分の API キーを、1 つのハーネスで使えます。知らないうちに有料の推論へフォールバックすることはありません。
 
+### 足りない機能は、頼めばアプリが作ります。
+
+デスクトップアプリの「設定」の Mods を開き、欲しいものを伝えるだけです。フォークの更新もビルドも要りません。
+
+<div align="center">
+<img src="docs/images/looks.svg" alt="Super agent とスレッドが並ぶ ytimesy アプリ。要望を入力すると、アプリ全体がその見た目に変わる。巨大な惑星、漫画のページ、夏の夕暮れ、16 ビットの村、そして元の見た目へ" width="900">
+</div>
+
+- **Mod はアプリそのものを変えます。** 見た目、パネル、ボタン、新しいページまで。制限された環境で動き、宣言したものにしかアクセスできず、同じアカウントの Web 版でも使えます。
+- **プラグインは新しい能力を加えます。** ファイルの読み取り、コマンドの実行、自分のツールの利用など。お使いのコンピューターの中だけにとどまり、許可するまで動きません。
+- **いつでも元に戻せます。** どの変更も取り消せます。クラッシュした Mod は、最後に動いていたバージョンに戻ります。
+
 ## T3 Code や Orca との違い
 
 [T3 Code](https://github.com/pingdotgg/t3code) と [Orca](https://github.com/stablyai/orca) は、ほかのエージェントを操作するためのコントロール画面です。Claude Code や Codex など、インストールしてサインイン済みのエージェント CLI を実行し、それらを 1 つのインターフェースにまとめます。一方、ytimesy はそれ自体がエージェントです。
@@ -100,7 +106,7 @@ ytimesy は、ほかのエージェントを操作する画面ではなく、そ
 - **頼むだけで新機能。** アプリの中で欲しいものを伝えると、パネル、ページ、コマンド、ツールを追加します。T3 Code ではエージェントが見た目を変えられますが、大きな変更には自分のフォークが必要です。Orca には、インストールするか自分で書くプラグインがあります。
 - **クラウドマシンつき。** トグル 1 つで、スレッドを Mac から ytimesy が用意するマシンへ移せます。コンピューターの電源が切れていても動き続けます。T3 Code と Orca もノートパソコンの外でエージェントを動かせますが、自分で用意したマシンやクラウドアカウントを使います。
 
-すでに使っているエージェントを 1 つのインターフェースにまとめたいなら、どちらも良い選択肢です。どちらにも、ytimesy にはまだない Windows、Linux、スマートフォン向けのアプリがあります。比較は 2026 年 12 月 27 日時点の各プロジェクトの README とドキュメントに基づきます。
+すでに使っているエージェントを 1 つのインターフェースにまとめたいなら、どちらも良い選択肢です。どちらにも、ytimesy にはまだない Windows、Linux、iOS 向けのアプリがあります。比較は 2026 年 12 月 27 日時点の各プロジェクトの README とドキュメントに基づきます。
 
 ## 仕組み
 

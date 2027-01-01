@@ -9,7 +9,7 @@ export const Route = createFileRoute("/blog/")({
 			...sitePreviewMeta({
 				title: "Blog · ytimesy",
 				description:
-					"Notes from the team building ytimesy, the coding agent app that builds its own features.",
+					"Notes from the team building ytimesy, a team of coding agents on the plan you already pay for.",
 				url: `${SITE_ORIGIN}/blog`,
 			}),
 		],
