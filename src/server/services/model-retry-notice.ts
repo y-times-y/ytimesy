@@ -1,6 +1,7 @@
 import { APICallError, type LanguageModel, wrapLanguageModel } from "ai";
 import type { ApiAgentEvent } from "#/domain/api-agent-event";
 import type { RetryReason } from "#/domain/live-step";
+import { noModelAllowance, withoutRetry } from "#/domain/model-allowance";
 
 /**
  * Why a request that failed before any output is asked again; null when it is
@@ -46,6 +47,9 @@ export function withRetryNotice(
 					}
 					return result;
 				} catch (error) {
+					// A limit of zero is the same a minute later: never asked again.
+					if (APICallError.isInstance(error) && noModelAllowance(error))
+						throw withoutRetry(error);
 					failures++;
 					const why = modelRetryReason(error);
 					// The last failure is the turn's error, not a retry.

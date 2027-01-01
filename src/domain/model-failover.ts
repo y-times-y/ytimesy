@@ -43,7 +43,9 @@ export type FailoverReason =
 	/** A fallback's provider account has no credit left (HTTP 402). */
 	| "out-of-credit"
 	/** A fallback's API key was refused (HTTP 401 or 403). */
-	| "key-refused";
+	| "key-refused"
+	/** The account's limit for this one model is zero (model-allowance.ts); its other models may serve. */
+	| "no-allowance";
 
 const REASON_TEXT: Record<FailoverReason, string> = {
 	outage: "outage",
@@ -56,6 +58,7 @@ const REASON_TEXT: Record<FailoverReason, string> = {
 	"signed-out": "token refused",
 	"out-of-credit": "out of credit",
 	"key-refused": "key refused",
+	"no-allowance": "model not allowed on this account",
 };
 
 /** Why a route stopped, for the person reading the chat. */
@@ -81,6 +84,7 @@ function failingSentence(from: RouteLabel, reason: FailoverReason) {
 		"plan-refused": `${from.connection} refused this request`,
 		"out-of-credit": `${from.connection} is out of credit`,
 		"key-refused": `${from.connection} refused its key`,
+		"no-allowance": `${from.connection} doesn't allow requests to ${from.model} right now`,
 	}[reason];
 }
 
@@ -467,6 +471,7 @@ const ROUTE_GONE_FOR_TURN: ReadonlySet<FailoverReason> = new Set([
 	"usage-limit",
 	"signed-out",
 	"plan-access",
+	"no-allowance",
 ]);
 
 /**
