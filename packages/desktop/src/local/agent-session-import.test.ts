@@ -166,9 +166,18 @@ function setup(
 
 const chat = (n: number) => importedChatId(key(n));
 
+/** A promise the test resolves by hand. */
+function gate() {
+	let resolve = () => {};
+	const promise = new Promise<void>((done) => {
+		resolve = done;
+	});
+	return { promise, resolve: () => resolve() };
+}
+
 describe("a list read while an import runs", () => {
 	it("a status check that began before the import never makes it skip a history", async () => {
-		const first = Promise.withResolvers<void>();
+		const first = gate();
 		const t = setup(2, {
 			hold: [0],
 			concurrency: 1,
@@ -192,7 +201,7 @@ describe("a list read while an import runs", () => {
 	});
 
 	it("an old answer that comes after the import does not bring the old list back", async () => {
-		const first = Promise.withResolvers<void>();
+		const first = gate();
 		const t = setup(1, {
 			holdStates: (call) => (call === 1 ? first.promise : undefined),
 		});
