@@ -833,16 +833,18 @@ def app_update():
     see("kept words down to the last letter")
     shot("update-running")
 
-    # Fails before its first screen: back to the last one that worked, for good.
-    server("reset?update=early")
-    launch("What should we ship?")
-    see("Update ready", 30)
+    # Fails before its first screen: back to the last one that worked, for good,
+    # and again when the next one is just as broken.
     for _ in range(2):
-        start()
-        see("What should we ship?", 30)
-        time.sleep(3)
-        assert running(), "the app closed on a broken update"
-    assert "Update ready" not in texts(), "a broken update was offered again"
+        server("reset?update=early")
+        launch("What should we ship?")
+        see("Update ready", 30)
+        for _ in range(2):
+            start()
+            see("What should we ship?", 30)
+            time.sleep(3)
+            assert running(), "the app closed on a broken update"
+        assert "Update ready" not in texts(), "a broken update was offered again"
 
     # Fails once it is on screen: the app closes, and repairs itself from the next one.
     server("reset?update=late")

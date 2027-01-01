@@ -4,5 +4,7 @@ nodeLinker: hoisted
 
 patchedDependencies:
   '@shopify/flash-list@2.3.3': patches/@shopify__flash-list@2.3.3.patch
+  # After a broken update: the older version gets a screen again, and one that works is always kept.
+  expo-updates@58.0.25: patches/expo-updates@58.0.25.patch
   # The sidebar opens by a flick or a quarter of the way: it wanted half its width.
   react-native-gesture-handler@3.3.0: patches/react-native-gesture-handler@3.3.0.patch

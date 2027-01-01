@@ -5,7 +5,7 @@
  * release named here, then change this number. Installed apps read it from
  * /api/version and offer the update.
  */
-export const ANDROID_BUILD = 150;
+export const ANDROID_BUILD = 152;
 
 export const androidApkUrl = (build: number) =>
 	`https://github.com/y-times-y/ytimesy/releases/download/android-${build}/ytimesy-android.apk`;
