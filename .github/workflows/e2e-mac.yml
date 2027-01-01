@@ -1,0 +1,132 @@
+# One shard of the desktop journeys on a hosted Mac (packages/desktop/e2e).
+# Called by e2e.yml (all of them, each night and by hand) and by desktop.yml
+# (the short set, before a release's draft).
+#
+# GitHub drops a job it found no Mac for in 15 minutes ("The job was not
+# acquired by Runner"). With `retry` a dropped shard asks again at once, twice at
+# most, instead of waiting for the whole run to end (2027-01-01: two drops cost
+# 0.2.1 an hour). Only a job that never started is asked for again: a journey
+# that failed stays failed.
+name: E2E Mac
+
+on:
+  workflow_call:
+    inputs:
+      shard:
+        type: number
+        required: true
+      shards:
+        type: number
+        required: true
+      short:
+        description: "core-journeys.txt and release-journeys.txt only"
+        type: boolean
+        default: false
+      retry:
+        type: boolean
+        default: false
+    outputs:
+      passed:
+        description: "true when one try ran and passed: a dropped one leaves the call's own result red"
+        value: ${{ jobs.first.outputs.passed || jobs.second.outputs.passed || jobs.third.outputs.passed }}
+
+permissions:
+  contents: read
+
+jobs:
+  first:
+    runs-on: macos-latest
+    timeout-minutes: 55
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+      passed: ${{ steps.passed.outputs.passed }}
+    steps: &journeys
+      - id: started
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      # The stack's throwaway database: macOS runners have no Docker, so a
+      # local Postgres on the rehearsal port and user (scripts/rehearsal/db.ts).
+      - name: Postgres
+        run: |
+          brew install postgresql@17
+          PG="$(brew --prefix postgresql@17)/bin"
+          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U rehearsal --auth=trust
+          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 55432 -c max_connections=300" -l "$RUNNER_TEMP/pg.log" start
+          "$PG/psql" -h 127.0.0.1 -p 55432 -U rehearsal -d postgres -c "alter user rehearsal password 'rehearsal'"
+          echo "REHEARSAL_DB_EXTERNAL=1" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      - name: Web build (what the stack serves)
+        run: YTIMESY_TARGET=cloudflare pnpm build
+      - run: pnpm install --frozen-lockfile
+        working-directory: packages/desktop
+      - name: App build
+        run: pnpm build
+        working-directory: packages/desktop
+      # The built-in browser's helper (browser-only-when-needed journey): the
+      # agent's browser_open drives a real page through it.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: packages/desktop/browser-tools/go.sum
+      - name: Browser tools build
+        run: UNIVERSAL=0 sh browser-tools/build.sh
+        working-directory: packages/desktop
+      # The journeys make projects from throwaway git repositories.
+      - name: Git identity
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+      # The step has the time limit, not the job: a step out of time is a failure
+      # and its artifacts are kept, a job out of time is cancelled without them.
+      - name: Journeys
+        timeout-minutes: 42
+        env:
+          E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
+          VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
+          E2E_SET: all
+          SHARD: ${{ inputs.shard }}
+          SHARDS: ${{ inputs.shards }}
+          SHORT: ${{ inputs.short }}
+        run: |
+          files=()
+          if [ "$SHORT" = true ]; then
+            while read -r name; do
+              file="packages/desktop/e2e/journeys/$name.e2e.ts"
+              [ -f "$file" ] || { echo "::error::The short set names a missing journey: $name"; exit 1; }
+              files+=("$file")
+            done < <(grep -hvE '^(#|$)' packages/desktop/e2e/core-journeys.txt packages/desktop/e2e/release-journeys.txt)
+          fi
+          pnpm e2e:desktop ${files[@]+"${files[@]}"} "--shard=$SHARD/$SHARDS"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-failures-${{ inputs.shard }}
+          path: ${{ runner.temp }}/e2e-artifacts
+          if-no-files-found: ignore
+      - id: passed
+        run: echo "passed=true" >> "$GITHUB_OUTPUT"
+  second:
+    needs: first
+    if: ${{ always() && inputs.retry && (needs.first.result == 'abandoned' || needs.first.result == 'cancelled') && needs.first.outputs.started != 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 55
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+      passed: ${{ steps.passed.outputs.passed }}
+    steps: *journeys
+  third:
+    needs: second
+    if: ${{ always() && inputs.retry && (needs.second.result == 'abandoned' || needs.second.result == 'cancelled') && needs.second.outputs.started != 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 55
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+      passed: ${{ steps.passed.outputs.passed }}
+    steps: *journeys

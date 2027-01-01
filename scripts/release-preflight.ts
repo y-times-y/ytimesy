@@ -7,8 +7,9 @@
  *   node --import tsx scripts/release-preflight.ts cli --tag cli-v0.1.3
  *
  * All three: the commit is on main and the CI workflow's `check` finished
- * green on it (a run still in progress is waited for). A web deploy may also
- * start on a pull request's green result when it tested exactly these files.
+ * green on it (a run still in progress is waited for). A web deploy and a
+ * desktop release may also start on a pull request's green result when it
+ * tested exactly these files.
  * Desktop and CLI also:
  * the tag names a real version, newer than the last published one; the CLI's
  * package.json says the same version; the desktop changelog has its section.
@@ -384,7 +385,7 @@ async function main() {
 		const problem = await ciProblem(
 			sha,
 			Number(option("--wait-minutes") ?? 30),
-			product === "web",
+			product !== "cli",
 		);
 		if (problem) problems.push(problem);
 	}
