@@ -1,9 +1,10 @@
 import { ChevronDown, ChevronRight } from "lucide-react-native";
 import { memo, useMemo, useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import type { FileChangeEntry } from "#/domain/session-item";
+import { lineKey, sideOf } from "@/lib/pulls";
 import { color, radius, space } from "@/lib/theme";
-import { diffLines } from "@/lib/timeline";
+import { type DiffLine, diffLines } from "@/lib/timeline";
 import { Code } from "./code";
 import { Icon, Press, Txt } from "./ui";
 
@@ -37,9 +38,15 @@ export function Counts({
 export const FileDiff = memo(function FileDiff({
 	change,
 	startsOpen = true,
+	onLine,
+	marked,
 }: {
 	change: FileChangeEntry;
 	startsOpen?: boolean;
+	/** A line was pressed. */
+	onLine?: (path: string, line: DiffLine) => void;
+	/** Lines with something written on them (see lineKey). */
+	marked?: ReadonlySet<string>;
 }) {
 	const [open, setOpen] = useState(startsOpen);
 	const parts = change.path.split("/");
@@ -82,6 +89,8 @@ export const FileDiff = memo(function FileDiff({
 			{open ? (
 				<Patch
 					language={change.path.split(".").pop() ?? ""}
+					marked={marked}
+					onLine={onLine && ((line) => onLine(change.path, line))}
 					patch={change.preview}
 				/>
 			) : null}
@@ -92,8 +101,12 @@ export const FileDiff = memo(function FileDiff({
 function Patch({
 	patch,
 	language,
+	onLine,
+	marked,
 }: {
 	patch: string | null;
+	onLine?: (line: DiffLine) => void;
+	marked?: ReadonlySet<string>;
 	/** The file's ending, for the colours. */
 	language: string;
 }) {
@@ -114,26 +127,47 @@ function Patch({
 				showsHorizontalScrollIndicator={false}
 			>
 				<View style={styles.column}>
-					{shown.map((line, index) => (
-						// biome-ignore lint/suspicious/noArrayIndexKey: a diff's lines do not move
-						<View key={index} style={[styles.line, lineStyle[line.kind]]}>
-							<Txt
-								selectable={false}
-								size="code"
-								style={styles.gutter}
-								tone={lineTone[line.kind]}
+					{shown.map((line, index) => {
+						const on =
+							line.number !== null &&
+							marked?.has(lineKey(sideOf(line.kind), line.number));
+						const body = (
+							<>
+								<Txt
+									selectable={false}
+									size="code"
+									style={[styles.gutter, on ? styles.marked : null]}
+									tone={on ? "strong" : lineTone[line.kind]}
+								>
+									{line.number ?? ""}
+								</Txt>
+								<Txt selectable={!onLine} size="code" tone="faint">
+									{line.kind === "hunk" ? (
+										line.text
+									) : (
+										<Code language={language} text={line.text || " "} />
+									)}
+								</Txt>
+							</>
+						);
+						const style = [styles.line, lineStyle[line.kind]];
+						return onLine && line.number !== null ? (
+							<Pressable
+								accessibilityHint="Comment on this line"
+								// biome-ignore lint/suspicious/noArrayIndexKey: a diff's lines do not move
+								key={index}
+								onPress={() => onLine(line)}
+								style={({ pressed }) => [style, pressed ? styles.held : null]}
 							>
-								{line.number ?? ""}
-							</Txt>
-							<Txt selectable size="code" tone="faint">
-								{line.kind === "hunk" ? (
-									line.text
-								) : (
-									<Code language={language} text={line.text || " "} />
-								)}
-							</Txt>
-						</View>
-					))}
+								{body}
+							</Pressable>
+						) : (
+							// biome-ignore lint/suspicious/noArrayIndexKey: a diff's lines do not move
+							<View key={index} style={style}>
+								{body}
+							</View>
+						);
+					})}
 				</View>
 			</ScrollView>
 			{shown.length < lines.length ? (
@@ -188,6 +222,8 @@ const styles = StyleSheet.create({
 	removedLine: { backgroundColor: color.removedLine },
 	hunkLine: { marginTop: space.xs },
 	gutter: { paddingRight: space.md, textAlign: "right", width: 48 },
+	marked: { backgroundColor: color.attention },
+	held: { backgroundColor: color.selected },
 	more: { alignItems: "center", padding: space.md },
 });
 

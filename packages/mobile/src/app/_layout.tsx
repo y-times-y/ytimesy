@@ -119,6 +119,10 @@ export default function RootLayout() {
 								options={{ ...sheet, sheetAllowedDetents: [0.65, 1] }}
 							/>
 							<Stack.Screen
+								name="write-pull"
+								options={{ ...sheet, sheetAllowedDetents: [0.65, 1] }}
+							/>
+							<Stack.Screen
 								name="memory-line"
 								options={{ ...sheet, sheetAllowedDetents: [0.65, 1] }}
 							/>

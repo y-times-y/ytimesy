@@ -122,6 +122,11 @@ export const SERVER_FUNCTIONS = {
 		name: "startIssueChatFn",
 		method: "POST",
 	},
+	startPullRequestChat: {
+		file: "src/features/pull-requests/pull-request-review.fn.ts",
+		name: "startPullRequestReviewChat",
+		method: "POST",
+	},
 	memory: { file: MEMORY, name: "readMemoryFn", method: "GET" },
 	editMemory: { file: MEMORY, name: "editMemoryFn", method: "POST" },
 	saveMemoryMode: { file: MEMORY, name: "saveMemoryModeFn", method: "POST" },

@@ -24,6 +24,7 @@ export const color = {
 	attention: "#3B82F6",
 	success: "#4ADE80",
 	failure: "#F87171",
+	pending: "#D9B45A",
 	merged: "#A78BFA",
 	addedLine: "rgba(74,222,128,0.10)",
 	removedLine: "rgba(248,113,113,0.10)",

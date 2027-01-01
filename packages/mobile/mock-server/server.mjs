@@ -41,6 +41,7 @@ const functions = new Map(
 	[
 		[AGENTS, "listProjectAgentSessions", "GET"],
 		["src/features/pull-requests/issue-chat.fn.ts", "startIssueChatFn", "POST"],
+		["src/features/pull-requests/pull-request-review.fn.ts", "startPullRequestReviewChat", "POST"],
 		["src/features/workspace/memory.fn.ts", "readMemoryFn", "GET"],
 		["src/features/workspace/memory.fn.ts", "editMemoryFn", "POST"],
 		["src/features/workspace/memory.fn.ts", "saveMemoryModeFn", "POST"],
@@ -146,6 +147,7 @@ function seed() {
 		archived: [],
 		secrets: [],
 		merged: new Set(),
+		pulls: PULLS(),
 		issues: ISSUES(),
 		memories: MEMORIES(),
 		memoryMode: "spec",
@@ -517,7 +519,7 @@ const issueDetail = (issue) => ({
 	...listedIssue(issue),
 	body: issue.body,
 	viewer: "test-person",
-	linkedPullRequests: issue.number === 137 ? [{ number: 131, title: PULLS[1].title, url: "https://github.com/acme/web/pull/131", state: "open" }] : [],
+	linkedPullRequests: issue.number === 137 ? [{ number: 131, title: state.pulls[1].title, url: "https://github.com/acme/web/pull/131", state: "open" }] : [],
 	conversation: issue.comments.map((comment, index) => ({ id: index + 1, author: person(comment.login), body: comment.body, createdAt: new Date(Date.now() - 3_600_000).toISOString(), url: null })),
 });
 
@@ -527,49 +529,110 @@ const MEMORIES = () => ({
 	"projects/acme-web--1/deploy.md": "# Deploy\n\n- Releases go out from main [source: manual; added: 2026-12-03]\n",
 });
 
-const PULLS = [
-	{ number: 128, title: "Fix flaky checkout test", head: "fix/flaky-checkout", waiting: true, checks: { passed: 4, failed: 0, pending: 0 }, body: "The test raced the cart seed.\n\n- Waits for `cart.ready` instead of sleeping\n- Asserts the total" },
-	{ number: 131, title: "Add dark mode toggle to settings", head: "feat/dark-mode", waiting: false, checks: { passed: 2, failed: 1, pending: 1 }, body: "Adds the toggle and keeps the choice." },
-];
+const SETTINGS_DIFF = [
+	"diff --git a/src/settings/theme.tsx b/src/settings/theme.tsx",
+	"--- a/src/settings/theme.tsx",
+	"+++ b/src/settings/theme.tsx",
+	"@@ -8,5 +8,8 @@ export function ThemeSetting() {",
+	"   const [theme, setTheme] = useState(\"light\");",
+	"-  return <Select value={theme} />;",
+	"+  const dark = theme === \"dark\";",
+	"+  useEffect(() => {",
+	"+    localStorage.setItem(\"theme\", theme);",
+	"+  }, [theme]);",
+	"+  return <Switch on={dark} onChange={setTheme} />;",
+	" }",
+].join("\n");
 
+const PULLS = () => [
+	{
+		number: 128, title: "Fix flaky checkout test", author: "test-person", head: "fix/flaky-checkout", waiting: true, state: "open",
+		checks: [["Lint", "passed"], ["Unit tests", "passed"], ["Preview", "passed"]],
+		body: "The test raced the cart seed.\n\n- Waits for `cart.ready` instead of sleeping\n- Asserts the total",
+		reviews: [["sam", "APPROVED"]],
+		conversation: [{ kind: "review", login: "sam", reviewState: "APPROVED", body: "Good catch. The sleep was hiding the race." }],
+		files: [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }],
+	},
+	{
+		number: 131, title: "Add dark mode toggle to settings", author: "acme-dev", head: "feat/dark-mode", waiting: false, state: "open",
+		checks: [["Unit tests", "failed"], ["Lint", "passed"], ["Preview", "passed"]],
+		body: "Adds the toggle and keeps the choice.",
+		reviews: [["sam", "CHANGES_REQUESTED"]],
+		conversation: [
+			{ kind: "review", login: "sam", reviewState: "CHANGES_REQUESTED", body: "Nice. One thing before this goes in." },
+			{ kind: "inline", login: "sam", body: "This runs on the server too, where there is no `localStorage`.", path: "src/settings/theme.tsx", line: 11, side: "RIGHT", thread: { id: "thread-1", resolved: false }, diffHunk: "@@ -8,5 +8,8 @@\n+  const dark = theme === \"dark\";\n+  useEffect(() => {\n+    localStorage.setItem(\"theme\", theme);" },
+		],
+		files: [{ path: "src/settings/theme.tsx", change: "update", additions: 5, deletions: 1, preview: SETTINGS_DIFF }],
+	},
+	{
+		number: 119, title: "Faster product search", author: "acme-dev", head: "perf/search", waiting: false, state: "merged",
+		checks: [["Lint", "passed"]], body: "", reviews: [], conversation: [],
+		files: [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }],
+	},
+	{
+		number: 133, title: "Round cart prices once", author: "acme-dev", head: "fix/rounding", waiting: false, state: "open", conflicts: true,
+		checks: [["Lint", "passed"], ["Unit tests", "passed"]], body: "Totals were rounded twice.", reviews: [], conversation: [],
+		files: [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }],
+	},
+].map((pull) => ({ ...pull, conversation: pull.conversation.map((entry, index) => ({ databaseId: pull.number * 100 + index, ...entry })) }));
+
+const countOf = (pull, wanted) => pull.checks.filter(([, how]) => how === wanted).length;
 const listedPull = (pull) => ({
 	number: pull.number,
 	title: pull.title,
 	url: `https://github.com/acme/web/pull/${pull.number}`,
-	author: "acme-dev",
+	author: pull.author,
 	authorAvatarUrl: null,
 	draft: false,
-	state: "open",
+	state: pull.state,
 	head: pull.head,
 	base: "main",
 	updatedAt: new Date(Date.now() - pull.number * 60_000).toISOString(),
 	labels: [],
-	checks: pull.checks,
-	additions: 2,
-	deletions: 1,
+	checks: pull.state === "open" ? { passed: countOf(pull, "passed"), failed: countOf(pull, "failed"), pending: countOf(pull, "pending") } : null,
+	review: pull.reviews.length ? { kind: pull.reviews.at(-1)[1] === "APPROVED" ? "approved" : "changes", by: person(pull.reviews.at(-1)[0]) } : null,
+	additions: pull.files[0].additions,
+	deletions: pull.files[0].deletions,
 	waiting: pull.waiting,
 });
 
 const pullDetail = (pull) => ({
 	...listedPull(pull),
-	state: state.merged.has(pull.number) ? "merged" : "open",
 	body: pull.body,
 	headSha: "5d6e7f8",
 	createdAt: new Date(Date.now() - 86_400_000).toISOString(),
-	mergeable: true,
-	mergeableState: "clean",
-	changedFiles: 1,
-	comments: 0,
-	checks: [
-		{ name: "Lint", state: "passed", url: null },
-		{ name: "Unit tests", state: pull.checks.failed ? "failed" : "passed", url: "https://github.com/acme/web/actions" },
-		{ name: "Preview", state: pull.checks.pending ? "pending" : "passed", url: null },
-	],
-	reviews: [],
-	files: [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }],
-	conversation: [],
+	mergeable: !pull.conflicts,
+	mergeableState: pull.conflicts ? "dirty" : "clean",
+	changedFiles: pull.files.length,
+	comments: pull.conversation.length,
+	viewer: "test-person",
+	requestedReviewers: [],
+	checks: pull.checks.map(([name, how], index) => ({ name, state: how, url: "https://github.com/acme/web/actions", job: { runId: 1, jobId: index + 1 } })),
+	reviews: pull.reviews.map(([author, how]) => ({ author, state: how, submittedAt: null })),
+	files: pull.files,
+	conversation: pull.conversation.map(({ login, ...entry }) => ({ id: `${entry.kind}:${entry.databaseId}`, createdAt: new Date(Date.now() - 3_600_000).toISOString(), url: null, inReplyTo: null, thread: null, ...entry, author: person(login) })),
 	participants: [],
 });
+
+/** What the page can change, as GitHub would take it. */
+function changePull(pull, body) {
+	const say = (entry) => pull.conversation.push({ databaseId: pull.number * 100 + pull.conversation.length, login: "test-person", ...entry });
+	if (body.action === "merge") {
+		pull.state = "merged";
+		state.merged.add(pull.number);
+	}
+	if (body.action === "state") pull.state = body.state;
+	if (body.action === "comment") say({ kind: "comment", body: body.body });
+	if (body.action === "reply") say({ kind: "inline", body: body.body, inReplyTo: body.commentId });
+	if (body.action === "resolve-thread") pull.conversation.find((entry) => entry.thread?.id === body.threadId).thread.resolved = body.resolved;
+	if (body.action === "rerun") pull.checks[body.target.jobId - 1][1] = "pending";
+	if (body.action === "line-comment") say({ kind: "inline", path: body.path, line: body.line, side: body.side, body: body.body });
+	if (body.action === "review") {
+		pull.reviews.push(["test-person", { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }[body.event]]);
+		if (body.body) say({ kind: "review", reviewState: pull.reviews.at(-1)[1], body: body.body });
+		for (const comment of body.comments) say({ kind: "inline", ...comment });
+	}
+}
 
 function addChat(chat) {
 	state.chats.set(chat.id, {
@@ -766,6 +829,13 @@ function callFunction(name, data) {
 			const chat = { id: randomUUID(), projectId: data.projectId, title: `Issue #${data.number}: ${data.title}`, turnStatus: "idle", items: [], updatedAt: new Date().toISOString() };
 			addChat(chat);
 			startTurn(state.chats.get(chat.id), `Work on issue #${data.number} "${data.title}"`);
+			return { projectId: data.projectId, sessionId: chat.id };
+		}
+		case "startPullRequestReviewChat": {
+			const fix = data.task === "fix";
+			const chat = { id: randomUUID(), projectId: data.projectId, title: `${fix ? "Fix" : "Review"} PR #${data.number}`, turnStatus: "idle", items: [], updatedAt: new Date().toISOString() };
+			addChat(chat);
+			startTurn(state.chats.get(chat.id), `${fix ? "Fix" : "Review"} pull request #${data.number} "${data.title}"`);
 			return { projectId: data.projectId, sessionId: chat.id };
 		}
 		case "readMemoryFn":
@@ -1005,6 +1075,7 @@ const server = createServer(async (request, response) => {
 			requests: state.requests,
 			secrets: state.secrets,
 			merged: [...state.merged],
+			pulls: state.pulls.map(({ number, state: how, reviews, conversation }) => ({ number, state: how, reviews, said: conversation.map((entry) => entry.body) })),
 			issues: state.issues,
 			memories: state.memories,
 			memoryMode: state.memoryMode,
@@ -1215,13 +1286,13 @@ const server = createServer(async (request, response) => {
 		const body = request.method === "POST" ? JSON.parse(await readBody(request)) : null;
 		const number = Number(body?.number ?? url.searchParams.get("number"));
 		const mine = String(body?.repositoryId ?? url.searchParams.get("repositoryId")) === "1";
-		if (!number) return send(response, 200, { pullRequests: mine ? PULLS.filter((pull) => !state.merged.has(pull.number)).map(listedPull) : [] });
-		const pull = PULLS.find((entry) => entry.number === number);
+		if (!number) return send(response, 200, { pullRequests: mine ? state.pulls.filter((pull) => pull.state === (url.searchParams.get("state") ?? "open")).map(listedPull) : [] });
+		const pull = state.pulls.find((entry) => entry.number === number);
 		if (!mine || !pull) return send(response, 404, { error: "Pull request not found" });
 		if (body?.action === "merge") {
 			if (body.headSha !== "5d6e7f8") return send(response, 409, { error: "The pull request changed. Read it again." });
-			state.merged.add(number);
 		}
+		if (body) changePull(pull, body);
 		return send(response, 200, pullDetail(pull));
 	}
 	return send(response, 404, { error: "Not found" });
