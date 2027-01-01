@@ -11,7 +11,7 @@
 
 ### Uma equipe de agentes de programação no plano que você já paga.
 
-<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="Baixar o app para macOS" width="180"></a> <a href="https://ytimesy.com/download/android"><img src="docs/images/download-android.svg" alt="Baixar o app para Android" width="180"></a> <a href="https://ytimesy.com"><img src="docs/images/ios-web-app.svg" alt="Use o app web no iOS" width="180"></a>
+<a href="https://ytimesy.com/download/mac"><picture><source media="(max-width: 640px)" srcset="docs/images/download-mac-small.svg"><img src="docs/images/download-mac.svg" alt="Baixar o app para macOS"></picture></a> <a href="https://ytimesy.com/download/android"><picture><source media="(max-width: 640px)" srcset="docs/images/download-android-small.svg"><img src="docs/images/download-android.svg" alt="Baixar o app para Android"></picture></a> <a href="https://ytimesy.com"><picture><source media="(max-width: 640px)" srcset="docs/images/ios-web-app-small.svg"><img src="docs/images/ios-web-app.svg" alt="Use o app web no iOS"></picture></a>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
