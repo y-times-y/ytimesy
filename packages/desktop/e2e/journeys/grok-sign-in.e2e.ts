@@ -34,11 +34,16 @@ const says = (app: Desktop, words: string, timeoutMs = 20_000) =>
 		`"${words}" over the Grok models`,
 		timeoutMs,
 	);
-const press = (app: Desktop, label: string) =>
-	app.c.eval(
-		`[...${GROK}.querySelectorAll('button')].find((b) => b.textContent.includes(${JSON.stringify(label)})).click()`,
+/** Clicks the button over the Grok models that has these words. */
+async function press(app: Desktop, label: string) {
+	const buttons = await app.c.eval<string[]>(
+		`[...${GROK}.querySelectorAll('button')].map((b) => b.textContent)`,
 		false,
 	);
+	const at = buttons.findIndex((text) => text.includes(label));
+	expect(at, `"${label}" over the Grok models`).toBeGreaterThanOrEqual(0);
+	await app.c.eval(`${GROK}.querySelectorAll('button')[${at}].click()`, false);
+}
 
 test("Grok signs in from the model list, stays signed in for weeks, and says so when xAI ends it", () =>
 	journey(
@@ -79,9 +84,11 @@ test("Grok signs in from the model list, stays signed in for weeks, and says so 
 			await waitUntil(
 				async () =>
 					existsSync(app.openedLinksFile) &&
-					readFileSync(app.openedLinksFile, "utf8").includes(
-						"https://accounts.x.ai/oauth2/device",
-					),
+					readFileSync(app.openedLinksFile, "utf8")
+						.split("\n")
+						.some(
+							(link) => link.trim() === "https://accounts.x.ai/oauth2/device",
+						),
 				"xAI's page opened in the browser",
 				10_000,
 			);
