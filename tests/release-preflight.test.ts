@@ -19,6 +19,9 @@ describe("release preflight (scripts/release-preflight.ts)", () => {
 		expect(journeysProblem(run("completed", "failure"))).toMatch(/journeys/);
 		expect(journeysProblem(run("completed", "success"))).toBeNull();
 		expect(journeysProblem(run("in_progress", null))).toBeNull();
+		// Stopped before they answered: like running, no failure.
+		expect(journeysProblem(run("completed", "cancelled"))).toBeNull();
+		expect(journeysProblem(run("completed", "skipped"))).toBeNull();
 		expect(journeysProblem([])).toBeNull();
 	});
 

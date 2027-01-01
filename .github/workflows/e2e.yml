@@ -10,7 +10,9 @@
 # nightly, by hand, and (as a reusable workflow) before a desktop release's
 # draft is made (desktop.yml), where they are the short set. The journeys tagged `@mac` need a real macOS
 # (packages/desktop/e2e/journey-set.ts); none is tagged yet, so there is no
-# macOS subset on pull requests to run. The job named `e2e` passes when every job that ran passes. A journey for a bug that another pull request is fixing is
+# macOS subset on pull requests to run. The job named `linux-journeys` is the
+# result of a pull request and a push; `e2e` is the result of a run with Mac
+# journeys and passes when every job that ran passes. A journey for a bug that another pull request is fixing is
 # marked `test.fails` with the bug and the pull request named; it fails loudly
 # once the fix makes it pass, so it gets switched on.
 #
@@ -180,20 +182,22 @@ jobs:
           if-no-files-found: ignore
   # The Linux journeys' own result: a hosted Mac that never starts turns `e2e`
   # red without saying anything about the code. A deploy reads this one
-  # (scripts/release-preflight.ts).
+  # (scripts/release-preflight.ts). A cancelled run gives no verdict at all.
   linux-journeys:
     needs: [plan, linux]
-    if: always()
+    if: ${{ !cancelled() && !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     steps:
       - name: Every Linux journey passed
         run: |
           for result in "${{ needs.plan.result }}" "${{ needs.linux.result }}"; do
-            case "$result" in success | skipped | cancelled) ;; *) exit 1 ;; esac
+            [ "$result" = success ] || exit 1
           done
+  # Only where Mac journeys ran: on a pull request or a push it would repeat
+  # linux-journeys and wait for a runner of its own.
   e2e:
     needs: [plan, linux, journeys]
-    if: always()
+    if: ${{ always() && (inputs.set != '' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     steps:
       # A job that did not run (skipped) is fine; one that ran must have passed.

@@ -44,7 +44,11 @@ import {
 import { RELEASED_ASSETS_PREFIX } from "../src/server/node/released-assets";
 import { buildOrigin } from "./build-origin";
 import { bootCheck } from "./origin-boot-check";
-import { originEnvironment, staleParameters } from "./origin-env";
+import {
+	changedParameters,
+	originEnvironment,
+	staleParameters,
+} from "./origin-env";
 import { acceptedBy, rollServers } from "./origin-rollout";
 import { assertBuiltAnalytics } from "./production-settings";
 import { serverNode } from "./server-node";
@@ -104,6 +108,26 @@ function getParameter(name: string): string {
 		],
 		{ allowFailure: true },
 	);
+}
+
+/** The stored settings by full name, or null when they cannot be read. */
+function storedSettings(): Map<string, string> | null {
+	const raw = aws(
+		[
+			"ssm",
+			"get-parameters-by-path",
+			"--path",
+			ORIGIN_PARAMETERS.envPrefix,
+			"--recursive",
+			"--with-decryption",
+			"--query",
+			"Parameters[].[Name,Value]",
+			"--output",
+			"json",
+		],
+		{ allowFailure: true },
+	);
+	return raw ? new Map(JSON.parse(raw) as [string, string][]) : null;
 }
 
 /** The release tarball: what the instance extracts and installs production dependencies for. */
@@ -281,31 +305,27 @@ try {
 		]);
 		uploadClientFiles(release.assets);
 	}
-	for (const [name, value] of environment.variables)
+	const stored = releaseOnly ? new Map<string, string>() : storedSettings();
+	const changed = changedParameters(
+		stored,
+		environment.variables,
+		ORIGIN_PARAMETERS.envPrefix,
+	);
+	for (const [name, value] of changed)
 		putParameter(
 			folder,
 			`${ORIGIN_PARAMETERS.envPrefix}${name}`,
 			value,
 			"SecureString",
 		);
-	const existing = releaseOnly
-		? ""
-		: aws(
-				[
-					"ssm",
-					"get-parameters-by-path",
-					"--path",
-					ORIGIN_PARAMETERS.envPrefix,
-					"--recursive",
-					"--query",
-					"Parameters[].Name",
-					"--output",
-					"json",
-				],
-				{ allowFailure: true },
-			);
+	if (!releaseOnly)
+		console.log(
+			stored
+				? `Wrote ${changed.size} changed setting(s) of ${environment.variables.size}.`
+				: `Wrote all ${changed.size} settings: the stored ones could not be read.`,
+		);
 	const stale = staleParameters(
-		existing ? (JSON.parse(existing) as string[]) : [],
+		[...(stored?.keys() ?? [])],
 		environment.variables,
 		ORIGIN_PARAMETERS.envPrefix,
 	);

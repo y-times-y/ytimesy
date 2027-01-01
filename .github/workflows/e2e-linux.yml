@@ -15,7 +15,7 @@
 name: E2E Linux
 
 on:
-  # Called by e2e.yml, whose `e2e` job is the pull request check.
+  # Called by e2e.yml, whose `linux-journeys` job is the pull request check.
   workflow_call:
     inputs:
       set:
@@ -44,7 +44,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: e2e-linux-${{ github.ref }}${{ inputs.files && '-files' || '' }}
+  # A run by hand or a nightly one has a group of its own: a push to main and
+  # the Mac run started by hand used to cancel each other's Linux journeys.
+  group: e2e-linux-${{ github.ref }}${{ inputs.files && '-files' || '' }}${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:

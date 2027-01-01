@@ -129,3 +129,20 @@ export function staleParameters(
 ): string[] {
 	return existing.filter((name) => !wanted.has(name.slice(prefix.length)));
 }
+
+/**
+ * The settings to write: those whose stored value differs. Each write is a
+ * call of about a second, and a deploy rarely changes one. `stored` is null
+ * when the stored values could not be read: then all of them.
+ */
+export function changedParameters(
+	stored: ReadonlyMap<string, string> | null,
+	wanted: ReadonlyMap<string, string>,
+	prefix: string,
+): Map<string, string> {
+	return new Map(
+		[...wanted].filter(
+			([name, value]) => stored?.get(`${prefix}${name}`) !== value,
+		),
+	);
+}

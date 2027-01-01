@@ -51,7 +51,8 @@ Another journey can therefore break after a merge: whoever turns `main` red
 fixes or reverts it first. A journey that needs a real macOS (Keychain, Dock, native menus,
 signing, launchd) carries `@mac` in its name; `E2E_SET=linux|mac|all` picks the
 group (`packages/desktop/e2e/journey-set.ts`). None is tagged yet. The job
-named `e2e` passes when every journey job that ran passes. Linux setup is in
+named `linux-journeys` is the result on a pull request and on main; `e2e` is the
+result of a run with Mac journeys. Linux setup is in
 `docs/linux-journeys.md`. Each journey is a short test of what a person does and sees, in the real
 app built from the commit (hidden), against the local stack with a scripted
 model. Run them locally with `pnpm e2e:desktop` after
@@ -76,7 +77,7 @@ again.
   never retry a journey to make it pass: a flaky journey is a bug of the
   journey or of the app.
 
-Make the `e2e` job a required status check on `main` too.
+Make the `linux-journeys` job a required status check on `main` too.
 
 Every night `.github/workflows/nightly-qa.yml` runs the whole suite on the
 latest main, then an agent that explores and opens draft PRs with failing

@@ -135,7 +135,13 @@ const JOURNEYS_CHECK = "linux-journeys";
  * half an hour on main, and a pull request ran the core ones already.
  */
 export function journeysProblem(runs: readonly CheckRun[]): string | null {
-	const verdict = ciVerdict(runs, JOURNEYS_CHECK);
+	const verdict = ciVerdict(
+		// Stopped before they answered: nothing failed.
+		runs.filter(
+			(run) => run.conclusion !== "cancelled" && run.conclusion !== "skipped",
+		),
+		JOURNEYS_CHECK,
+	);
 	return verdict.state === "failed"
 		? "The Linux journeys failed on this commit (E2E workflow). Fix what they found, or run them again if a runner broke."
 		: null;
