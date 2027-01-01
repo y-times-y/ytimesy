@@ -9,6 +9,7 @@
 // Resolves `seroval` and `ws` from the repository's node_modules.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
+import { answerUpdate, pickUpdate } from "./app-update.mjs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -914,6 +915,7 @@ const server = createServer(async (request, response) => {
 		state.asleep = url.searchParams.get("machine") === "asleep";
 		state.newer = url.searchParams.has("newer");
 		state.crash = url.searchParams.get("crash");
+		state.appUpdate = pickUpdate(url.searchParams.get("update"));
 		state.strict = url.searchParams.get("region") === "strict";
 		state.creation = url.searchParams.get("creation") ?? "yes";
 		if (url.searchParams.has("computer")) seedComputer(url.searchParams.get("computer"));
@@ -1049,6 +1051,7 @@ const server = createServer(async (request, response) => {
 		return send(response, 200, toCrossJSON({ result, error: undefined, context: {} }), { "x-tss-serialized": "true" });
 	}
 	// Asked and told without a session, as on the real site.
+	if (answerUpdate(request, url, response, state.appUpdate)) return;
 	if (url.pathname === "/api/version") return send(response, 200, { build: "mock", androidBuild: state.newer ? 999_999 : 1, crash: state.crash });
 	if (url.pathname === "/api/client-error") {
 		ERRORS.push(JSON.parse(await readBody(request)));

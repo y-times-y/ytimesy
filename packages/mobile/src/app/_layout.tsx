@@ -2,6 +2,7 @@ import { type ErrorBoundaryProps, Stack } from "expo-router";
 import { DarkTheme, ThemeProvider } from "expo-router/react-navigation";
 import { StatusBar } from "expo-status-bar";
 import * as SystemUI from "expo-system-ui";
+import { useUpdates } from "expo-updates";
 import { useEffect } from "react";
 import { AppState, Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -13,7 +14,7 @@ import { holdSplash, showApp } from "@/lib/splash";
 import { color } from "@/lib/theme";
 import { startRefreshing, stopRefreshing, useApp } from "@/stores/app";
 import { useThreadNotifications } from "@/stores/notifications";
-import { watchForUpdate } from "@/stores/update";
+import { updateDownloaded, watchForUpdate } from "@/stores/update";
 
 watchCrashes();
 holdSplash();
@@ -38,6 +39,15 @@ const sheet = {
 	sheetCornerRadius: 24,
 	contentStyle: { backgroundColor: color.surface },
 } as const;
+
+/** The updater downloads on its own; say so once it has. */
+function useDownloadedUpdate() {
+	const { isUpdatePending, downloadedUpdate } = useUpdates();
+	const id = downloadedUpdate?.updateId ?? "back";
+	useEffect(() => {
+		if (isUpdatePending) updateDownloaded(id);
+	}, [isUpdatePending, id]);
+}
 
 /** The list stays current while the app is in front and rests behind. */
 function useRefreshInFront(signedIn: boolean) {
@@ -76,6 +86,7 @@ export default function RootLayout() {
 	const signedIn = useApp((state) => state.signedIn);
 	useRefreshInFront(signedIn);
 	useThreadNotifications(signedIn);
+	useDownloadedUpdate();
 	useEffect(() => {
 		const watching = watchForUpdate();
 		return () => watching.remove();

@@ -1,0 +1,176 @@
+diff --git a/android/src/main/java/expo/modules/updates/EnabledUpdatesController.kt b/android/src/main/java/expo/modules/updates/EnabledUpdatesController.kt
+index 3b3e503c976c3d130b41da7efb8c48fdeec706d8..0245c9d3d57bb427226dead2c4b9f5e988f0bfb8 100644
+--- a/android/src/main/java/expo/modules/updates/EnabledUpdatesController.kt
++++ b/android/src/main/java/expo/modules/updates/EnabledUpdatesController.kt
+@@ -130,7 +130,7 @@ class EnabledUpdatesController(
+       }
+ 
+       override fun onRequestRelaunch(shouldRunReaper: Boolean, callback: LauncherCallback) {
+-        relaunchReactApplication(shouldRunReaper, callback)
++        relaunchReactApplication(shouldRunReaper, callback, afterCrash = true)
+       }
+     },
+     controllerScope
+@@ -187,10 +187,12 @@ class EnabledUpdatesController(
+     stateMachine.queueExecution(startupProcedure)
+   }
+ 
+-  private fun relaunchReactApplication(shouldRunReaper: Boolean, callback: LauncherCallback) {
++  private fun relaunchReactApplication(shouldRunReaper: Boolean, callback: LauncherCallback, afterCrash: Boolean = false) {
++    // The activity may have been replaced since this instance was created.
++    val activity = reactHost.get()?.currentReactContext?.currentActivity ?: weakActivity?.get()
+     val procedure = RelaunchProcedure(
+       context,
+-      weakActivity,
++      activity?.let { WeakReference(it) },
+       updatesConfiguration,
+       logger,
+       database,
+@@ -202,7 +204,8 @@ class EnabledUpdatesController(
+       shouldRunReaper = shouldRunReaper,
+       reloadScreenManager = reloadScreenManager,
+       callback,
+-      controllerScope
++      controllerScope,
++      afterCrash
+     )
+     stateMachine.queueExecution(procedure)
+   }
+diff --git a/android/src/main/java/expo/modules/updates/procedures/RelaunchProcedure.kt b/android/src/main/java/expo/modules/updates/procedures/RelaunchProcedure.kt
+index 724e5c72a34e44e31d45524074776c92abedcbbf..f71ec93418fa2a9bed908e0782d7fde54eaa3222 100644
+--- a/android/src/main/java/expo/modules/updates/procedures/RelaunchProcedure.kt
++++ b/android/src/main/java/expo/modules/updates/procedures/RelaunchProcedure.kt
+@@ -35,7 +35,8 @@ class RelaunchProcedure(
+   private val shouldRunReaper: Boolean,
+   private val reloadScreenManager: ReloadScreenManager?,
+   private val callback: Launcher.LauncherCallback,
+-  private val procedureScope: CoroutineScope = CoroutineScope(Dispatchers.IO)
++  private val procedureScope: CoroutineScope = CoroutineScope(Dispatchers.IO),
++  private val afterCrash: Boolean = false
+ ) : StateMachineProcedure() {
+   override val loggerTimerLabel = "timer-relaunch"
+ 
+@@ -74,6 +75,11 @@ class RelaunchProcedure(
+       withContext(Dispatchers.Main) {
+         reloadScreenManager?.show(weakActivity?.get())
+         reactHost.restart(weakActivity?.get(), "Restart from RelaunchProcedure")
++        // A crash destroys the ReactHost, which forgets its surfaces: the restart has none to
++        // start again, and the splash screen would stay. A new activity brings its own.
++        if (afterCrash) {
++          weakActivity?.get()?.recreate()
++        }
+       }
+     }
+ 
+diff --git a/android/src/main/java/expo/modules/updates/selectionpolicy/ReaperSelectionPolicyFilterAware.kt b/android/src/main/java/expo/modules/updates/selectionpolicy/ReaperSelectionPolicyFilterAware.kt
+index 214a51b0148c7119e84dfe0ec9e553685acc1496..e01ae86381fb60dce49b3b49d6a18006b99d6c6e 100644
+--- a/android/src/main/java/expo/modules/updates/selectionpolicy/ReaperSelectionPolicyFilterAware.kt
++++ b/android/src/main/java/expo/modules/updates/selectionpolicy/ReaperSelectionPolicyFilterAware.kt
+@@ -11,7 +11,7 @@ private const val MIN_MAX_UPDATES_TO_KEEP = 2
+  * ReaperSelectionPolicy which chooses which updates to delete taking into account manifest filters
+  * originating from the server. If older updates are available, it will choose to keep up to
+  * `maxUpdatesToKeep - 1` older updates in addition to the one currently running, preferring
+- * updates that match the same filters if available.
++ * launchable updates and then updates that match the same filters if available.
+  *
+  * Uses `commitTime` to determine ordering of updates.
+  *
+@@ -44,20 +44,25 @@ class ReaperSelectionPolicyFilterAware @JvmOverloads constructor(
+ 
+     val maxOlderUpdatesToKeep = maxUpdatesToKeep - 1
+     // Use a set so fallback selection and deletion do not scan all retained updates per candidate.
+-    val olderUpdatesToKeep = olderUpdates
+-      .filter { SelectionPolicies.matchesFilters(it, filters) }
+-      .sortedByDescending { it.commitTime }
+-      .take(maxOlderUpdatesToKeep)
+-      .toMutableSet()
+-
+-    if (olderUpdatesToKeep.size < maxOlderUpdatesToKeep) {
+-      olderUpdatesToKeep.addAll(
+-        olderUpdates
+-          .filter { !olderUpdatesToKeep.contains(it) }
+-          .sortedByDescending { it.commitTime }
+-          .take(maxOlderUpdatesToKeep - olderUpdatesToKeep.size)
+-      )
++    val olderUpdatesToKeep = mutableSetOf<UpdateEntity>()
++    fun keepNewest(candidates: List<UpdateEntity>) {
++      val remainingSlots = maxOlderUpdatesToKeep - olderUpdatesToKeep.size
++      if (remainingSlots > 0) {
++        olderUpdatesToKeep.addAll(
++          candidates
++            .filter { !olderUpdatesToKeep.contains(it) }
++            .sortedByDescending { it.commitTime }
++            .take(remainingSlots)
++        )
++      }
+     }
++
++    // Updates that failed and never launched successfully cannot be launched again. Keep them only
++    // in slots left after launchable fallbacks, or error recovery may find no update to fall back to.
++    val launchableOlderUpdates = olderUpdates.filter { it.successfulLaunchCount > 0 || it.failedLaunchCount < 1 }
++    keepNewest(launchableOlderUpdates.filter { SelectionPolicies.matchesFilters(it, filters) })
++    keepNewest(launchableOlderUpdates)
++    keepNewest(olderUpdates)
+     updatesToDelete.removeAll(olderUpdatesToKeep)
+ 
+     // don't delete embedded update
+diff --git a/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift b/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift
+index 1d97809c27462cb1a547adf24d79cfc6d1525e89..7cbcdb8af2160fec853c9848fd1e75deb8b9f5d8 100644
+--- a/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift
++++ b/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift
+@@ -6,7 +6,7 @@
+  * A ReaperSelectionPolicy which chooses which updates to delete taking into account manifest filters
+  * originating from the server. If older updates are available, it will choose to keep up to
+  * `maxUpdatesToKeep - 1` older updates in addition to the one currently running, preferring
+- * updates that match the same filters if available.
++ * launchable updates and then updates that match the same filters if available.
+  *
+  * Uses `commitTime` to determine ordering of updates.
+  *
+@@ -59,24 +59,32 @@ public final class ReaperSelectionPolicyFilterAware: NSObject, ReaperSelectionPo
+       }
+     }
+ 
+-    // Embedded rows from previous binaries cannot be launched and must not occupy fallback slots.
+-    let launchableOlderUpdates = olderUpdates.filter {
+-      $0.status != .StatusEmbedded || $0.updateId == embeddedUpdateId
+-    }
+     let maxOlderUpdatesToKeep = maxUpdatesToKeep - 1
+-    let matchingUpdatesToKeep = launchableOlderUpdates
+-      .filter { SelectionPolicies.doesUpdate($0, matchFilters: filters) }
+-      .sorted { $0.commitTime.compare($1.commitTime) == .orderedDescending }
+-      .prefix(maxOlderUpdatesToKeep)
+-    var olderUpdatesToKeep = Set(matchingUpdatesToKeep)
+-
+-    if matchingUpdatesToKeep.count < maxOlderUpdatesToKeep {
+-      let remainingUpdatesToKeep = launchableOlderUpdates
++    var olderUpdatesToKeep = Set<Update>()
++    func keepNewest(_ candidates: [Update]) {
++      let remainingSlots = maxOlderUpdatesToKeep - olderUpdatesToKeep.count
++      guard remainingSlots > 0 else {
++        return
++      }
++      let newestCandidates = candidates
+         .filter { !olderUpdatesToKeep.contains($0) }
+         .sorted { $0.commitTime.compare($1.commitTime) == .orderedDescending }
+-        .prefix(maxOlderUpdatesToKeep - matchingUpdatesToKeep.count)
+-      olderUpdatesToKeep.formUnion(remainingUpdatesToKeep)
++        .prefix(remainingSlots)
++      olderUpdatesToKeep.formUnion(newestCandidates)
++    }
++
++    // Embedded rows from previous binaries cannot be launched and must not occupy fallback slots.
++    let retainableOlderUpdates = olderUpdates.filter {
++      $0.status != .StatusEmbedded || $0.updateId == embeddedUpdateId
++    }
++    // Updates that failed and never launched successfully cannot be launched again. Keep them only
++    // in slots left after launchable fallbacks, or error recovery may find no update to fall back to.
++    let launchableOlderUpdates = retainableOlderUpdates.filter {
++      $0.successfulLaunchCount > 0 || $0.failedLaunchCount < 1
+     }
++    keepNewest(launchableOlderUpdates.filter { SelectionPolicies.doesUpdate($0, matchFilters: filters) })
++    keepNewest(launchableOlderUpdates)
++    keepNewest(retainableOlderUpdates)
+ 
+     return olderUpdates.filter { !olderUpdatesToKeep.contains($0) && $0.updateId != embeddedUpdateId }
+   }

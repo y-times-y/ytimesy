@@ -5,7 +5,7 @@
 
 PACKAGE=com.ytimesy.app drives an installed build instead of Expo Go, and signs
 in first through the browser (e2e/android.sh, what CI runs).
-ONLY=push,merge runs some journeys, REPEAT=10 each of them ten times; PART=1/2 runs the first of two halves. Each starts from a fresh server and app.
+ONLY=push,merge runs some journeys, REPEAT=10 each of them ten times; PART=1/4 runs the first of four parts. Each starts from a fresh server and app.
 """
 import json, os, re, subprocess, threading, time, urllib.request
 
@@ -118,8 +118,9 @@ def compose(text):
     """Types into the composer; a draft kept from an earlier run goes first."""
     def field():
         items = screen()
-        at = next((i for i, item in enumerate(items) if item["text"] == "Attach an image"), 0)
-        return items[at - 1] if at else None
+        attach = next((i for i in items if i["text"] == "Attach an image"), None)
+        # Right above the button; an update's line is higher, though read just before it.
+        return attach and max((i for i in items if i["y"] < attach["y"] - 20), key=lambda i: i["y"])
     item = until(field, "find the composer")
     adb("shell", "input", "tap", str(int(item["x"])), str(int(item["y"])))
     time.sleep(0.8)
@@ -731,7 +732,7 @@ def approve_creation():
     """GitHub has yet to let ytimesy create repositories: asked once, then the project is made."""
     server("reset?creation=ask")
     launch("What should we build?")
-    tap("Project: web")
+    tap("Project: ")  # Whichever the journey before left open.
     tap("New project")
     tap("Project name")
     write("Side idea")
@@ -794,15 +795,77 @@ def delete_account():
 
 
 def update():
-    """A newer app is offered in the sidebar; without one, nothing is said."""
+    """A newer app is offered over the message box until closed, and in the sidebar; without one, nothing is said."""
     if not PACKAGE:
         return  # Expo Go has no build of its own.
-    assert "Update ytimesy" not in texts(), "an update was offered without one"
+    assert not {"Update ytimesy", "Update available"} & set(texts()), "an update was offered without one"
     server("reset?newer=1")
     launch("What should we build?")
+    see("Update available")
+    shot("update-line")
+    tap("Close")
+    gone("Update available")
+    launch("What should we build?")
+    time.sleep(3)  # The app has asked again by now.
+    assert "Update available" not in texts(), "a closed update line came back"
     open_sidebar()
     see("Update ytimesy")
     shot("update")
+
+
+def app_update():
+    """A small update arrives by itself; a broken one never keeps the app from opening."""
+    if not PACKAGE:
+        return
+    def start():
+        adb("shell", "am", "force-stop", PACKAGE)
+        time.sleep(1)
+        adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    def running():
+        return adb("shell", "pidof", PACKAGE).strip()
+    server("reset?update=good")
+    launch("What should we build?")
+    see("Update ready", 30)
+    shot("update-ready")
+    compose("kept words down to the last letter")
+    tap("Restart")
+    see("What should we ship?", 30)
+    see("kept words down to the last letter")
+    shot("update-running")
+
+    # Fails before its first screen: back to the last one that worked, for good,
+    # and again when the next one is just as broken.
+    for _ in range(2):
+        server("reset?update=early")
+        launch("What should we ship?")
+        see("Update ready", 30)
+        for _ in range(2):
+            start()
+            see("What should we ship?", 30)
+            time.sleep(3)
+            assert running(), "the app closed on a broken update"
+        assert "Update ready" not in texts(), "a broken update was offered again"
+
+    # Fails once it is on screen: the app closes, and repairs itself from the next one.
+    server("reset?update=late")
+    launch("What should we ship?")
+    see("Update ready", 30)
+    start()
+    until(running, "the app started")
+    until(lambda: not running(), "the broken update closed the app", 30)
+    server("reset?update=good")
+    for _ in range(3):
+        start()
+        time.sleep(10)
+        if running() and any("What should we ship?" in t for t in texts()):
+            break
+    see("What should we ship?")
+    time.sleep(4)
+    assert running(), "the repaired app closed"
+    told = [e["message"] for e in server()["errors"]]
+    assert any("after the first screen" in m for m in told), told
+    server("reset")
+    adb("shell", "pm", "clear", PACKAGE)  # The others test the app as built.
 
 
 def crash():
@@ -822,7 +885,7 @@ def crash():
     assert set(told[-1]) == {"kind", "message", "stack", "build", "platform"}, told
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, notifications, update, crash, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, notifications, update, app_update, crash, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]
@@ -832,7 +895,7 @@ only = [name for name in os.environ.get("ONLY", "").split(",") if name]
 # These begin on the first screen; the others on the sidebar's list.
 FROM_CHAT = (new_thread, sidebar, add_project)
 # These end signed out; an installed build then signs in through the browser again.
-SIGNS_OUT = (settings, delete_account)
+SIGNS_OUT = (settings, delete_account, app_update)
 signed_out = False
 if only:
     JOURNEYS = [j for j in JOURNEYS if j is sign_in or j.__name__ in only]

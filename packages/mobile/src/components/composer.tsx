@@ -34,6 +34,7 @@ import type { ChatHandle, PickedImage } from "@/stores/chat";
 import { Mark } from "./marks";
 import { showMenu } from "./menu";
 import { Icon, IconButton, Press, Txt } from "./ui";
+import { UpdateLine } from "./update-line";
 import { WaitingTray } from "./waiting";
 
 const BLOCKED: Record<SendBlocker, string> = {
@@ -137,6 +138,7 @@ export function Composer({
 			)?.mark ?? markOf(model))
 		: null;
 	const blocked = sendBlocker({ ...state, model });
+	const waiting = state.items.filter(isWaiting);
 	const hasContent = draft.trim().length > 0 || images.length > 0;
 	const ready = hasContent && !sending && !blocked && Boolean(model);
 
@@ -195,7 +197,9 @@ export function Composer({
 				</Press>
 			) : null}
 			<View>
-				<WaitingTray chat={chat} items={state.items.filter(isWaiting)} />
+				{/* One thing at a time sits on the message box: what waits comes first. */}
+				{waiting.length || blocked ? null : <UpdateLine />}
+				<WaitingTray chat={chat} items={waiting} />
 				<View style={styles.box}>
 					{images.length ? (
 						<ScrollView
