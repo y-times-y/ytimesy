@@ -277,18 +277,7 @@ const CARDS = [
 /** Threads for the cards the first five do not show, and one long transcript. */
 function seedMore(minutesAgo) {
 	const [web, api] = state.projects.map(({ id }) => id);
-	addChat({
-		id: "aaaaaaaa-0000-4000-8000-000000000008",
-		projectId: web,
-		title: "Compare hosting plans",
-		turnStatus: "completed",
-		workingSince: minutesAgo(2),
-		updatedAt: minutesAgo(2),
-		items: [
-			{ kind: "userMessage", id: "u1", text: "Should we move hosts?" },
-			{ kind: "agentMessage", id: "a1", text: CARDS },
-		],
-	});
+
 	addChat({
 		id: "aaaaaaaa-0000-4000-8000-000000000005",
 		projectId: web,
@@ -335,6 +324,23 @@ function seedMore(minutesAgo) {
 }
 
 /** An account made a minute ago: no GitHub, no project, no plan. */
+/** Only when asked: one more row would push the oldest threads off a small phone's list. */
+function seedCards() {
+	const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+	const [web] = state.projects.map(({ id }) => id);
+	addChat({
+		id: "aaaaaaaa-0000-4000-8000-000000000008",
+		projectId: web,
+		title: "Compare hosting plans",
+		turnStatus: "completed",
+		workingSince: minutesAgo(2),
+		updatedAt: minutesAgo(2),
+		items: [
+			{ kind: "userMessage", id: "u1", text: "Should we move hosts?" },
+			{ kind: "agentMessage", id: "a1", text: CARDS },
+		],
+	});}
+
 function seedNew() {
 	seed();
 	Object.assign(state, { projects: [], chats: new Map(), githubConnected: false, plans: new Set() });
@@ -899,6 +905,7 @@ const server = createServer(async (request, response) => {
 		// An app that signed in stays signed in.
 		const sessions = state?.sessions ?? [];
 		if (url.searchParams.get("account") === "new") seedNew();
+		if (url.searchParams.has("cards")) seedCards();
 		else seed();
 		state.asleep = url.searchParams.get("machine") === "asleep";
 		state.strict = url.searchParams.get("region") === "strict";

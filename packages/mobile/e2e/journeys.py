@@ -303,6 +303,9 @@ def steps():
 
 def cards():
     """A reply's cards are drawn, and a helper still at work is said."""
+    server("reset?cards=1")
+    launch("What should we build?")
+    open_sidebar()
     open_chat("Compare hosting plans")
     see("Waiting for helpers")
     see("Choose the region.")

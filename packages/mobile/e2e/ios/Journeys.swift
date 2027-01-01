@@ -322,6 +322,8 @@ final class Journeys: XCTestCase {
 	/// A reply's cards are drawn, and a helper still at work is said.
 	func test19Cards() throws {
 		arrive()
+		_ = try read("reset?cards=1")
+		XCTAssertTrue(element("Compare hosting plans").waitForExistence(timeout: 20))
 		element("Compare hosting plans").tap()
 		XCTAssertTrue(id("waiting-for-helpers").waitForExistence(timeout: 10))
 		see("Choose the region.")
