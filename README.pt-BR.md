@@ -88,7 +88,7 @@ Um único toggle move uma thread do seu Mac para a própria máquina dela na nuv
 
 ### Falta alguma coisa? Peça, e o app cria.
 
-No app desktop, abra Configurações, Mods e diga o que você quer. Não há fork para manter atualizado nem nada para compilar.
+No app desktop, é só pedir ao seu agente a mudança que você quer, direto no chat. Não há fork para manter atualizado nem nada para compilar.
 
 <div align="center">
 <img src="docs/images/looks.svg" alt="O app do ytimesy com o Super agent e suas threads. Um pedido é digitado e o app inteiro muda para aquele visual: planetas gigantes, uma página de mangá, uma tarde de verão, uma vila em 16 bits, e de volta ao clássico" width="900">

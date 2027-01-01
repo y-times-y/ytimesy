@@ -88,7 +88,7 @@ One toggle moves a thread from your Mac to its own cloud machine. It keeps worki
 
 ### Missing something? Ask, and the app builds it.
 
-In the desktop app, open Settings, Mods and say what you want. There is no fork to keep up to date and nothing to compile.
+In the desktop app, just ask your agent for the change you want, right in the chat. There is no fork to keep up to date and nothing to compile.
 
 <div align="center">
 <img src="docs/images/looks.svg" alt="The ytimesy app with the Super agent and its threads. A request is typed and the whole app changes into that look: giant planets, a manga page, a summer evening, a 16-bit village, and back to classic" width="900">
