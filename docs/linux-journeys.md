@@ -16,7 +16,8 @@ cloud-machine part is not built.
   (`packages/desktop/e2e/core-journeys.txt`) and the ones the pull request adds
   or changes (`packages/desktop/e2e/plan-journeys.sh`). That is the gate.
 - On a push to main, and on a pull request that changes the harness, these
-  workflows or the dependencies, it runs every Linux journey in 8 jobs. The
+  workflows or the dependencies, it runs every Linux journey in 8 jobs (main
+  skips them when its pull request ran them all on the same files). The
   macOS journeys run on main, nightly and before a release.
 - One journey by hand, while fixing it (minutes instead of every shard):
   `gh workflow run e2e-linux.yml --ref <branch> -f files="packages/desktop/e2e/journeys/x.e2e.ts"`.

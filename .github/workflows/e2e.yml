@@ -7,8 +7,8 @@
 #
 # Pull requests run the core Linux journeys and the ones they change
 # (e2e-linux.yml, ubuntu, xvfb): they are the gate. Pushes to main run them all. The macOS journeys run
-# nightly, by hand, and (as a reusable workflow) before a desktop release's
-# draft is made (desktop.yml), where they are the short set. The journeys tagged `@mac` need a real macOS
+# nightly and by hand (e2e-mac.yml), and before a desktop release's draft is
+# made (desktop.yml), where they are the short set. The journeys tagged `@mac` need a real macOS
 # (packages/desktop/e2e/journey-set.ts); none is tagged yet, so there is no
 # macOS subset on pull requests to run. The job named `linux-journeys` is the
 # result of a pull request and a push; `e2e` is the result of a run with Mac
@@ -47,12 +47,6 @@ on:
       - "pnpm-lock.yaml"
       - ".github/workflows/e2e.yml"
       - ".github/workflows/e2e-linux.yml"
-  workflow_call:
-    inputs:
-      set:
-        description: "full: every journey. short: core-journeys.txt and release-journeys.txt."
-        type: string
-        default: full
   workflow_dispatch:
   # Nightly: the macOS journeys on main.
   schedule:
@@ -65,9 +59,10 @@ concurrency:
   # The nightly run and one by hand have groups of their own: every push used
   # to cancel them.
   group: e2e-${{ github.ref }}-${{ github.workflow }}${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.run_id) || '' }}
-  # A newer push to main supersedes an older one's run (the newer commit holds
-  # everything the older had): nobody waits on 11 jobs of a commit already replaced.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  # A run on main finishes; the newest push waits for it and replaces any older
+  # one waiting. Cutting them off left main without an answer: of 92 runs in four
+  # days 64 were cancelled (2027-01-01).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Which Linux journeys to run. A pull request: the core set
@@ -76,11 +71,15 @@ jobs:
   # hand, or a pull request that changes what every journey stands on (the
   # harness, the workflows, the dependencies): all of them.
   plan:
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       files: ${{ steps.plan.outputs.files }}
       shards: ${{ steps.plan.outputs.shards }}
+      tree: ${{ steps.tested.outputs.tree }}
+      tested: ${{ steps.tested.outputs.tested }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,8 +88,15 @@ jobs:
         env:
           BASE: ${{ github.base_ref }}
         run: bash packages/desktop/e2e/plan-journeys.sh
+      # A push whose exact files already passed every journey on their pull
+      # request (`every-journey-<tree>` below) does not run them again.
+      - id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash packages/desktop/e2e/journeys-tested.sh
   linux:
     needs: plan
+    if: ${{ needs.plan.outputs.tested != 'true' }}
     uses: ./.github/workflows/e2e-linux.yml
     with:
       set: linux
@@ -104,100 +110,51 @@ jobs:
   # about 17 plus five of setup; a hosted Mac can take 27 for the same journeys. The job named e2e (the one people and scripts
   # read) passes only when all do.
   journeys:
-    # Nightly, by hand, and for a release (the only caller that names a `set`).
-    # The Linux journeys cover pull requests and main.
-    if: ${{ inputs.set != '' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-    runs-on: macos-latest
-    timeout-minutes: 55
+    # Nightly and by hand. The Linux journeys cover pull requests and main; a
+    # release runs the short set (desktop.yml).
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.set == 'short' && '[1, 2]' || '[1, 2, 3, 4, 5]') }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.20.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      # The stack's throwaway database: macOS runners have no Docker, so a
-      # local Postgres on the rehearsal port and user (scripts/rehearsal/db.ts).
-      - name: Postgres
-        run: |
-          brew install postgresql@17
-          PG="$(brew --prefix postgresql@17)/bin"
-          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U rehearsal --auth=trust
-          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 55432 -c max_connections=300" -l "$RUNNER_TEMP/pg.log" start
-          "$PG/psql" -h 127.0.0.1 -p 55432 -U rehearsal -d postgres -c "alter user rehearsal password 'rehearsal'"
-          echo "REHEARSAL_DB_EXTERNAL=1" >> "$GITHUB_ENV"
-      - run: pnpm install --frozen-lockfile
-      - name: Web build (what the stack serves)
-        run: YTIMESY_TARGET=cloudflare pnpm build
-      - run: pnpm install --frozen-lockfile
-        working-directory: packages/desktop
-      - name: App build
-        run: pnpm build
-        working-directory: packages/desktop
-      # The built-in browser's helper (browser-only-when-needed journey): the
-      # agent's browser_open drives a real page through it.
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26"
-          cache-dependency-path: packages/desktop/browser-tools/go.sum
-      - name: Browser tools build
-        run: UNIVERSAL=0 sh browser-tools/build.sh
-        working-directory: packages/desktop
-      # The journeys make projects from throwaway git repositories.
-      - name: Git identity
-        run: |
-          git config --global user.name "CI"
-          git config --global user.email "ci@example.com"
-      # The step has the time limit, not the job: a step out of time is a failure
-      # and its artifacts are kept, a job out of time is cancelled without them.
-      - name: Journeys
-        timeout-minutes: 42
-        env:
-          E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
-          VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
-          E2E_SET: all
-          SHARDS: ${{ inputs.set == 'short' && '2' || '5' }}
-          SHORT: ${{ inputs.set == 'short' }}
-        run: |
-          files=()
-          if [ "$SHORT" = true ]; then
-            while read -r name; do
-              file="packages/desktop/e2e/journeys/$name.e2e.ts"
-              [ -f "$file" ] || { echo "::error::The short set names a missing journey: $name"; exit 1; }
-              files+=("$file")
-            done < <(grep -hvE '^(#|$)' packages/desktop/e2e/core-journeys.txt packages/desktop/e2e/release-journeys.txt)
-          fi
-          pnpm e2e:desktop ${files[@]+"${files[@]}"} "--shard=${{ matrix.shard }}/$SHARDS"
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: e2e-failures-${{ matrix.shard }}
-          path: ${{ runner.temp }}/e2e-artifacts
-          if-no-files-found: ignore
+        shard: [1, 2, 3, 4, 5]
+    uses: ./.github/workflows/e2e-mac.yml
+    with:
+      shard: ${{ matrix.shard }}
+      shards: 5
   # The Linux journeys' own result: a hosted Mac that never starts turns `e2e`
   # red without saying anything about the code. A deploy reads this one
   # (scripts/release-preflight.ts). A cancelled run gives no verdict at all.
   linux-journeys:
     needs: [plan, linux]
-    if: ${{ !cancelled() && !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Every Linux journey passed
+        env:
+          TESTED: ${{ needs.plan.outputs.tested }}
         run: |
-          for result in "${{ needs.plan.result }}" "${{ needs.linux.result }}"; do
-            [ "$result" = success ] || exit 1
-          done
+          [ "${{ needs.plan.result }}" = success ] || exit 1
+          if [ "$TESTED" = true ]; then
+            echo "These exact files passed every journey on their pull request."
+            exit 0
+          fi
+          [ "${{ needs.linux.result }}" = success ] || exit 1
+      # Names the exact files that passed every journey, for main after the merge.
+      - name: Which files were tested
+        if: ${{ github.event_name == 'pull_request' && needs.plan.outputs.files == '' }}
+        run: echo "${{ needs.plan.outputs.tree }}" > tree.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'pull_request' && needs.plan.outputs.files == '' }}
+        with:
+          name: every-journey-${{ needs.plan.outputs.tree }}
+          path: tree.txt
+          retention-days: 7
+          overwrite: true
   # Only where Mac journeys ran: on a pull request or a push it would repeat
   # linux-journeys and wait for a runner of its own.
   e2e:
     needs: [plan, linux, journeys]
-    if: ${{ always() && (inputs.set != '' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     steps:
       # A job that did not run (skipped) is fine; one that ran must have passed.
