@@ -112,3 +112,33 @@ test("a new chat's first message stays sent when the chat cannot be read after i
 		},
 		{ repos: ["shop-app"], slowApp: true },
 	));
+
+// 2027-01-01: a project made by New project has no chat on the server, so the
+// chat's id is made with the send; it was lost, and the page stayed on
+// "Working on it…" for good.
+test("a new project's first thread opens when it cannot be read after its first message", () =>
+	journey(
+		context,
+		"accepted-unread-new-project",
+		async (app) => {
+			let readsWork = () => {};
+			await app.addProjectFromFolder();
+			await app.startChatInAddedFolder(FIRST, {
+				noWait: true,
+				picked: async () => {
+					readsWork = app.failAppReads();
+				},
+			});
+			await staysSent(app, [FIRST]);
+			const chatId = await app.c.eval<string>(
+				"location.pathname.split('/thread/')[1] ?? ''",
+				false,
+			);
+			expect(chatId, "the chat is open").not.toBe("");
+			readsWork();
+			await app.waitForReply(chatId, FIRST);
+			expect(await said(app)).toEqual([FIRST]);
+			expect(runs(app, FIRST)).toBe(1);
+		},
+		{ repos: ["shop-app"], slowApp: true },
+	));
