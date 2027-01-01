@@ -2,8 +2,8 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 const stored = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("react-native", () => ({ Platform: { OS: "android", Version: 35 } }));
+vi.mock("@/lib/installed", () => ({ APP_RUNS: "90 ab12cd34" }));
 vi.mock("@/lib/config", () => ({
-	APP_BUILD: 90,
 	APP_VERSION: "0.1.0",
 	BASE_URL: "https://x.test",
 }));
@@ -48,7 +48,7 @@ test("a crash is kept as the app closes, and told once at the next start", async
 	expect(sent()).toEqual([]);
 	await start();
 	expect(sent()).toMatchObject([
-		{ kind: "phone-fatal", message: "boom", build: "0.1.0 (90)", platform: "android 35" },
+		{ kind: "phone-fatal", message: "boom", build: "0.1.0 (90 ab12cd34)", platform: "android 35" },
 	]);
 	await start();
 	expect(sent()).toHaveLength(1);

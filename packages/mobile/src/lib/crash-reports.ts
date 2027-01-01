@@ -1,5 +1,6 @@
 import { Platform } from "react-native";
-import { APP_BUILD, APP_VERSION, BASE_URL } from "./config";
+import { APP_VERSION, BASE_URL } from "./config";
+import { APP_RUNS } from "./installed";
 import { readStored, removeStored, writeStoredNow } from "./storage";
 
 const LAST_KEY = "last-crash";
@@ -20,7 +21,7 @@ function reportOf(error: unknown, kind: Kind) {
 		message: message.slice(0, 300),
 		// The stack opens with the message, quotes and all.
 		stack: (known.stack ?? "").replace(known.message, message).slice(0, 3_000),
-		build: `${APP_VERSION} (${APP_BUILD})`,
+		build: `${APP_VERSION} (${APP_RUNS})`,
 		platform: `${Platform.OS} ${Platform.Version}`,
 	};
 }

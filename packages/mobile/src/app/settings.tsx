@@ -8,7 +8,8 @@ import { NotificationSettings } from "@/components/notification-settings";
 import { Sheet } from "@/components/sheet";
 import { TrainingSetting } from "@/components/training-setting";
 import { Button, Icon, Press, Txt } from "@/components/ui";
-import { APP_BUILD, APP_VERSION, BASE_URL } from "@/lib/config";
+import { APP_VERSION, BASE_URL } from "@/lib/config";
+import { APP_RUNS } from "@/lib/installed";
 import { color, space } from "@/lib/theme";
 import { signOut, useApp } from "@/stores/app";
 import { NOTIFICATIONS_OFFERED } from "@/stores/notifications";
@@ -109,7 +110,7 @@ export default function SettingsSheet() {
 				))}
 				<Txt size="tiny" tone="faint">
 					Version {APP_VERSION}
-					{APP_BUILD ? ` (${APP_BUILD})` : ""}
+					{APP_RUNS ? ` (${APP_RUNS})` : ""}
 				</Txt>
 			</View>
 		</Sheet>

@@ -812,6 +812,59 @@ def update():
     shot("update")
 
 
+def app_update():
+    """A small update arrives by itself; a broken one never keeps the app from opening."""
+    if not PACKAGE:
+        return
+    def start():
+        adb("shell", "am", "force-stop", PACKAGE)
+        time.sleep(1)
+        adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    def running():
+        return adb("shell", "pidof", PACKAGE).strip()
+    server("reset?update=good")
+    launch("What should we build?")
+    see("Update ready", 30)
+    shot("update-ready")
+    compose("kept words")
+    tap("Restart")
+    see("What should we ship?", 30)
+    see("kept words")
+    shot("update-running")
+
+    # Fails before its first screen: back to the last one that worked, for good.
+    server("reset?update=early")
+    launch("What should we ship?")
+    see("Update ready", 30)
+    for _ in range(2):
+        start()
+        see("What should we ship?", 30)
+        time.sleep(3)
+        assert running(), "the app closed on a broken update"
+    assert "Update ready" not in texts(), "a broken update was offered again"
+
+    # Fails once it is on screen: the app closes, and repairs itself from the next one.
+    server("reset?update=late")
+    launch("What should we ship?")
+    see("Update ready", 30)
+    start()
+    until(running, "the app started")
+    until(lambda: not running(), "the broken update closed the app", 30)
+    server("reset?update=good")
+    for _ in range(3):
+        start()
+        time.sleep(10)
+        if running() and any("What should we ship?" in t for t in texts()):
+            break
+    see("What should we ship?")
+    time.sleep(4)
+    assert running(), "the repaired app closed"
+    told = [e["message"] for e in server()["errors"]]
+    assert any("after the first screen" in m for m in told), told
+    server("reset")
+    adb("shell", "pm", "clear", PACKAGE)  # The others test the app as built.
+
+
 def crash():
     """A crash is told to us when the app opens again, without anything of the person's."""
     if not PACKAGE:
@@ -829,7 +882,7 @@ def crash():
     assert set(told[-1]) == {"kind", "message", "stack", "build", "platform"}, told
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, notifications, update, crash, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, preview, terminal, older, archive, notifications, update, app_update, crash, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]
@@ -839,7 +892,7 @@ only = [name for name in os.environ.get("ONLY", "").split(",") if name]
 # These begin on the first screen; the others on the sidebar's list.
 FROM_CHAT = (new_thread, sidebar, add_project)
 # These end signed out; an installed build then signs in through the browser again.
-SIGNS_OUT = (settings, delete_account)
+SIGNS_OUT = (settings, delete_account, app_update)
 signed_out = False
 if only:
     JOURNEYS = [j for j in JOURNEYS if j is sign_in or j.__name__ in only]

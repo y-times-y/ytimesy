@@ -264,7 +264,11 @@ export function Sidebar({
 								<View style={styles.linkIcon}>
 									<Icon of={Download} size={19} tint={color.attention} />
 								</View>
-								<Txt size="row">Update ytimesy</Txt>
+								<Txt size="row">
+									{updateReady === "restart"
+										? "Restart to update"
+										: "Update ytimesy"}
+								</Txt>
 							</Press>
 						) : null}
 						{computers.map((note) => (

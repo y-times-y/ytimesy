@@ -7,9 +7,10 @@ import { closeUpdateLine, getUpdate, useUpdate } from "@/stores/update";
 import { IconButton, Press, Txt } from "./ui";
 import { tray } from "./waiting";
 
-/** A newer app, on top of the message box until it is closed. */
+/** An update, on top of the message box until it is closed. */
 export function UpdateLine() {
 	const shown = useUpdate((state) => state.line);
+	const restart = useUpdate((state) => state.ready === "restart");
 	// Only one that arrives while the person looks moves in.
 	const before = useRef(shown).current;
 	if (!shown) return null;
@@ -20,7 +21,7 @@ export function UpdateLine() {
 			testID="update-line"
 		>
 			<Txt numberOfLines={1} size="label" style={styles.text} tone="secondary">
-				Update available
+				{restart ? "Update ready" : "Update available"}
 			</Txt>
 			<Press
 				hitSlop={{ top: 8, bottom: 8, left: 6 }}
@@ -30,7 +31,7 @@ export function UpdateLine() {
 				testID="update-line-get"
 			>
 				<Txt size="small" style={styles.word} weight="600">
-					Update
+					{restart ? "Restart" : "Update"}
 				</Txt>
 			</Press>
 			<IconButton

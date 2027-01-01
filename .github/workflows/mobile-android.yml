@@ -32,6 +32,8 @@ jobs:
   app:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      runtime: ${{ steps.native.outputs.runtime }}
     defaults:
       run:
         working-directory: packages/mobile
@@ -56,11 +58,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: .
       - run: pnpm install --frozen-lockfile
+      # What an update must match to reach this build, worked out before the
+      # native folder is made: mobile-update.yml works it out the same way.
+      - name: The native part's fingerprint
+        id: native
+        env:
+          EXPO_PUBLIC_YTIMESY_URL: ${{ inputs.phone && 'https://ytimesy.com' || 'http://127.0.0.1:8787' }}
+        run: |
+          runtime="$(pnpm exec expo-updates fingerprint:generate --platform android | sed -n '/^{/,$p' | jq -er .hash)"
+          echo "YTIMESY_RUNTIME=$runtime" >> "$GITHUB_ENV"
+          echo "runtime=$runtime" >> "$GITHUB_OUTPUT"
+          echo "Runtime \`$runtime\`" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build the app
         env:
           EXPO_PUBLIC_YTIMESY_URL: ${{ inputs.phone && 'https://ytimesy.com' || 'http://127.0.0.1:8787' }}
           EXPO_PUBLIC_YTIMESY_PUSH_TOKEN: ${{ !inputs.phone && 'ExponentPushToken[journeys-phone]' || '' }}
-          EXPO_PUBLIC_YTIMESY_BUILD: ${{ github.run_number }}
           ABI: ${{ inputs.phone && 'arm64-v8a' || 'x86_64' }}
         run: |
           pnpm exec expo prebuild --platform android --no-install
@@ -69,15 +81,45 @@ jobs:
             sed -i 's/<application /<application android:usesCleartextTraffic="true" /' android/app/src/main/AndroidManifest.xml
           fi
           # A phone takes an update only when this number does not go down.
-          if [ "$ABI" = arm64-v8a ]; then
-            sed -i "s/versionCode 1$/versionCode $GITHUB_RUN_NUMBER/" android/app/build.gradle
-            grep -q "versionCode $GITHUB_RUN_NUMBER$" android/app/build.gradle
-          fi
+          sed -i "s/versionCode 1$/versionCode $GITHUB_RUN_NUMBER/" android/app/build.gradle
+          grep -q "versionCode $GITHUB_RUN_NUMBER$" android/app/build.gradle
           cd android && ./gradlew assembleRelease -PreactNativeArchitectures="$ABI" --console=plain
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.phone && 'android-phone-unsigned' || 'android-app' }}
           path: packages/mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+  # The small updates, good and broken, that a journey sends to the built app.
+  updates:
+    if: ${{ !inputs.phone }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            packages/mobile/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm install --frozen-lockfile
+      - run: e2e/make-updates.sh "$RUNNER_TEMP/updates"
+        env:
+          EXPO_PUBLIC_YTIMESY_URL: http://127.0.0.1:8787
+          EXPO_PUBLIC_YTIMESY_PUSH_TOKEN: ExponentPushToken[journeys-phone]
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-updates
+          path: ${{ runner.temp }}/updates
           if-no-files-found: error
   # Apart from the build, so no dependency's build script runs beside the key.
   sign:
@@ -93,6 +135,7 @@ jobs:
         env:
           SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
           SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+          RUNTIME: ${{ needs.app.outputs.runtime }}
           # The certificate every installed app carries. An app signed with
           # another one could not update them.
           CERTIFICATE: 45a0587cd65d90df14fc72ed1427aa06f9fca25132cbbe5fd77e2b1082e7cced
@@ -109,13 +152,17 @@ jobs:
           test "$(grep -c 'certificate SHA-256' certs.txt)" = 1
           grep -q "SHA-256 digest: $CERTIFICATE" certs.txt
           "$tools/aapt2" dump badging ytimesy-android.apk | head -1
+          # Goes on the release beside the app: mobile-update.yml compares it.
+          echo "$RUNTIME" > runtime.txt
       - uses: actions/upload-artifact@v4
         with:
           name: android-phone
-          path: ytimesy-android.apk
+          path: |
+            ytimesy-android.apk
+            runtime.txt
           if-no-files-found: error
   journeys:
-    needs: app
+    needs: [app, updates]
     if: ${{ !inputs.phone }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -146,6 +193,10 @@ jobs:
         with:
           name: android-app
           path: ${{ runner.temp }}/app
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-updates
+          path: ${{ runner.temp }}/updates
       - name: Start the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -171,6 +222,7 @@ jobs:
           ONLY: ${{ inputs.only }}
           REPEAT: ${{ inputs.repeat }}
           OUT: ${{ runner.temp }}/journeys
+          UPDATES: ${{ runner.temp }}/updates
       - if: always()
         uses: actions/upload-artifact@v4
         with:
