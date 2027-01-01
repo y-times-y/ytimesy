@@ -225,6 +225,65 @@ for (const source of ["anthropic", "claude-code"] as const) {
 			{ repos: ["shop-app"], claudeCode: claude },
 		));
 
+	test(`Send now (${route}): what the agent did before the message stays in view while it goes on`, () =>
+		journey(
+			context,
+			`sent-now-keeps-progress-${source}`,
+			async (app) => {
+				await app.addProjectFromFolder();
+				const work = "Look around the shop";
+				const steer = "Only the front door";
+				// (The stand-in Claude Code ends only a plain "sleep N".)
+				const marker = "sleep 5";
+				let finish: () => void = () => undefined;
+				const held = new Promise<void>((resolve) => {
+					finish = resolve;
+				});
+				let ran = 0;
+				app.model.script = (asked) => {
+					if (!asked.allUserText.includes(work)) return undefined;
+					if (asked.allUserText.includes(steer))
+						return {
+							text: "The front door is fine.",
+							until: held,
+							first: { text: "On it now.", when: Promise.resolve() },
+						};
+					ran++;
+					return {
+						tool: {
+							name: claude ? "Bash" : "bash",
+							input: { command: marker },
+						},
+					};
+				};
+				const { chatId } = await app.startChat(work, { source });
+				await until("the command", () => ran === 1);
+				const feed = () =>
+					app.c.eval<{ worked: number; text: string }>(
+						`({ worked: document.querySelectorAll('details.session-work').length, text: document.body.innerText })`,
+						false,
+					);
+				await until("the command in the feed", async () =>
+					(await feed()).text.includes(marker),
+				);
+				await sendNow(app, steer);
+				await until("the agent going on", async () =>
+					(await feed()).text.includes("On it now."),
+				);
+				const during = await feed();
+				expect(during.text, "its command stays").toContain(marker);
+				expect(during.worked, "nothing folded while it works").toBe(0);
+				finish();
+				await app.waitForState(chatId, "idle", 30_000);
+				await until(
+					"the finished turn folded",
+					async () => (await feed()).worked > 0,
+				);
+				await clean(app);
+			},
+			{ repos: ["shop-app"], claudeCode: claude },
+		));
+
 	test(`the Super agent's steer (${route}) is read while the thread's model writes`, () =>
 		journey(
 			context,
