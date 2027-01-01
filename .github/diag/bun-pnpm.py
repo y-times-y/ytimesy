@@ -11,21 +11,19 @@ lock=next((f for f in('bun.lock','bun.lockb') if os.path.exists(d+'/'+f)),None);
 if not lock: raise SystemExit
 shutil.copy(d+'/'+lock,W+'/'+lock); pj=open(d+'/package.json').read()
 C={'pnpm':'pnpm install --frozen-lockfile','bun':'bun install --frozen-lockfile'}
-res={}
-for i in range(4):
-    for tool in(('pnpm','bun') if i%2==0 else ('bun','pnpm')):
-        d=fresh(tool)
-        if tool=='bun': shutil.copy(W+'/'+lock,d); open(d+'/package.json','w').write(pj)
-        for p in('store','buncache'): 
-            if i<4: shutil.rmtree(W+'/'+p,ignore_errors=True)
-        for mode in('nothing downloaded','already downloaded','nothing to do'):
-            if mode=='already downloaded': shutil.rmtree(d+'/node_modules')
-            a=time.perf_counter(); r=sh(C[tool],d,**env); b=time.perf_counter()-a
-            if r.returncode: print(tool,mode,'FAILED',r.stdout[-500:]); 
-            res.setdefault((tool,mode),[]).append(b)
-for m in('nothing downloaded','already downloaded','nothing to do'):
-    a,b=res['pnpm',m],res['bun',m]; print(f"{m:20} pnpm {st.median(a):6.2f}s  bun {st.median(b):6.2f}s  {st.median(a)/st.median(b):.1f}x   all {[round(x,1) for x in a]} {[round(x,1) for x in b]}",flush=True)
+print('migrated:',[l for l in r.stdout.splitlines() if 'igrat' in l][:3]); print('blocked:',sh('bun pm untrusted',d,**env).stdout[-700:])
+def versions(d):
+    import glob,json
+    out={}
+    for p in glob.glob(d+'/node_modules/*/package.json')+glob.glob(d+'/node_modules/@*/*/package.json'):
+        try: j=json.load(open(p)); out[j['name']]=j['version']
+        except Exception: pass
+    return out
 for tool in C:
-    print(tool,'node_modules MB',sh("du -sm node_modules | cut -f1",f'{W}/{tool}').stdout.strip())
-    for c in('npx --no-install tsc --version','npx --no-install vitest run src/domain --maxWorkers=4 2>&1 | tail -12','YTIMESY_TARGET=cloudflare npm run -s build 2>&1 | tail -8'):
-        a=time.perf_counter(); r=sh('set -o pipefail; '+c if 0 else c,f'{W}/{tool}',**env); print('--',tool,c[:60],'%.0fs'%(time.perf_counter()-a)); print(r.stdout[-900:],flush=True)
+    e=fresh(tool)
+    if tool=='bun': shutil.copy(W+'/'+lock,e); open(e+'/package.json','w').write(pj)
+    print(tool,'install exit',sh(C[tool],e,**env).returncode)
+a,b=versions(W+'/pnpm'),versions(W+'/bun'); df=sorted((k,a[k],b.get(k)) for k in a if a[k]!=b.get(k)); print('top-level packages',len(a),'different with bun',len(df),df[:30])
+for tool in C:
+    for c in('YTIMESY_TARGET=cloudflare npm run -s build 2>&1 | tail -2','grep -n typecheck package.json; npm run -s typecheck 2>&1 | tail -12; echo exit ${PIPESTATUS[0]}'):
+        t0=time.perf_counter(); q=s.run(['bash','-c',c],cwd=f'{W}/{tool}',env={**os.environ,'CI':'1',**env},stdout=s.PIPE,stderr=s.STDOUT,text=True); print('--',tool,c[:40],'%.0fs'%(time.perf_counter()-t0)); print(q.stdout[-1500:],flush=True)
