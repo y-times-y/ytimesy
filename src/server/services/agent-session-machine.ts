@@ -768,6 +768,8 @@ export async function bindAgentSessionMachine(
 		providerRef: executed.providerRef,
 		/** True when the chat's VM could not start for too long and a new one replaced it. */
 		replaced: executed.planKind === "replace-unstartable",
+		/** True when this turn booted it without the project's template: its packages install while the agent works. */
+		bootedFresh: executed.planKind === "boot-fresh",
 		/** The VM that was replaced (left running or paused, never destroyed), else null. */
 		replacedProviderRef: executed.replacedProviderRef ?? null,
 	};

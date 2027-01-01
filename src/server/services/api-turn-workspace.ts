@@ -22,7 +22,10 @@ import {
 	bindPreparedAgentTaskMachine,
 } from "./agent-session-machine";
 import type { AgentToolWorkspace } from "./agent-tool-workspace";
-import { startFreshMachineInstall } from "./fresh-machine-setup";
+import {
+	markFreshInstallStarting,
+	startFreshMachineInstall,
+} from "./fresh-machine-setup";
 import { detachedFromTurn } from "./machine-call-signal";
 import {
 	checkoutGitHubReads,
@@ -274,8 +277,15 @@ export function deferredApiTurnWorkspace(
 				);
 			}),
 		);
+		// Overlaps the checkout: the agent's first command may run before the
+		// install below has started.
+		const installMarked =
+			!owner.parentSessionId && "bootedFresh" in bound && bound.bootedFresh
+				? markFreshInstallStarting({ machines: scoped, vm })
+				: undefined;
 		const checkoutPath = await turnSpan("ws:checkout", () => checkingOut);
 		await metadataBlocked;
+		await installMarked;
 		options.onPhase?.("checkoutPrepared");
 		if (Date.now() - preparationStartedAt > SLOW_PREPARATION_MS)
 			logSlowMachine(scoped, vm, Date.now() - preparationStartedAt);
@@ -289,6 +299,7 @@ export function deferredApiTurnWorkspace(
 						userId: owner.userId,
 						projectId: owner.projectId,
 						sessionId: owner.id,
+						marked: installMarked !== undefined,
 					},
 				),
 			);

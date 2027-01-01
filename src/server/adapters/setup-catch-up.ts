@@ -1,4 +1,3 @@
-import { freshMachineNotice } from "#/domain/fresh-machine-setup";
 import { database } from "./database";
 import { forgetPeerInboxObservation } from "./peer-inbox-observation";
 
@@ -25,19 +24,14 @@ export const isSetupCatchUpRow = (id: string) => id.startsWith(ROW_PREFIX);
 const rowId = (sessionId: string) => `${ROW_PREFIX}${sessionId}`;
 
 /**
- * Records that this chat's machine booted without the template, and stages
- * the one notice its agent gets about it (delivered at its next model step).
+ * Records that this chat's machine booted without the template. Its agent
+ * learns of the install from its own commands (INSTALL_LINES).
  */
 export async function markFreshChatMachine(sessionId: string) {
 	await database().query(
 		`insert into agent_peer_inbox(id,recipient_id,message,accepted) values
-		 ($1,$3,'boot',true),($2,$3,$4,false) on conflict(id) do nothing`,
-		[
-			rowId(sessionId),
-			`fresh-machine:${sessionId}`,
-			sessionId,
-			freshMachineNotice(),
-		],
+		 ($1,$2,'boot',true) on conflict(id) do nothing`,
+		[rowId(sessionId), sessionId],
 	);
 	forgetPeerInboxObservation(sessionId);
 }

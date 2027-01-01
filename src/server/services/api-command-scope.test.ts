@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MEMORY_KILL_LINE } from "#/domain/background-command";
+import { INSTALL_STATE_PATH } from "#/domain/fresh-machine-setup";
 import { HEAVY_SLOTS_DIRECTORY, OPEN_HEAVY_SLOTS } from "#/domain/heavy-jobs";
 import { WorkspaceId } from "#/domain/ids";
 import { SOURCE_AGENT_SECRETS } from "#/domain/project-secret";
@@ -277,4 +278,97 @@ it("names memory when only a part of a longer command was killed for it", async 
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}
+});
+
+describe("a command while the project's packages are installing", () => {
+	/** One command run by the wrapper with its own install state file. */
+	async function machine(state: string | null) {
+		const directory = await mkdtemp(join(tmpdir(), "ytimesy-install-"));
+		const file = join(directory, "install");
+		if (state !== null) await writeFile(file, state);
+		const command = (text: string, ...flags: string[]) =>
+			run("python3", [
+				"-c",
+				COMMAND_RUN_SCRIPT.replaceAll(INSTALL_STATE_PATH, file),
+				join(directory, "scope"),
+				crypto.randomUUID(),
+				directory,
+				Buffer.from(text).toString("base64"),
+				"20",
+				...flags,
+			]).catch((error: { stdout: string; stderr: string }) => error);
+		return {
+			file,
+			agent: (text: string) => command(text, "agent"),
+			own: (text: string) => command(text),
+			remove: () => rm(directory, { recursive: true, force: true }),
+		};
+	}
+	const running = `running ${process.pid}\n`;
+
+	it.each([
+		["its install has not started yet", "starting\n"],
+		["its install runs", running],
+	])("tells the agent at its first command when %s", async (_when, state) => {
+		const vm = await machine(state);
+		try {
+			// The check's own failure hides behind a good exit code (2026-12-31).
+			const first = await vm.agent('tsr-not-there; echo "EXIT=$?"');
+			expect(first.stdout).toContain("EXIT=127");
+			expect(first.stderr).toContain("still installing");
+			// Reading goes on without a repeat of it; a failure names it again.
+			expect((await vm.agent("true")).stderr).toBe("");
+			expect((await vm.agent("exit 3")).stderr).toContain("still installing");
+		} finally {
+			await vm.remove();
+		}
+	});
+
+	it("says to run a failed command again when the install ended meanwhile", async () => {
+		const vm = await machine(running);
+		try {
+			const result = await vm.agent(`echo 'exit 0' > ${vm.file}; exit 1`);
+			expect(result.stderr).toContain("run it again");
+			expect((await vm.agent("exit 1")).stderr).toBe("");
+		} finally {
+			await vm.remove();
+		}
+	});
+
+	it.each([
+		["failed", "exit 7\n", "failed (exit 7)"],
+		["was cut off", "running 999999999\n", "did not finish"],
+	])("tells the agent once that the install %s", async (_how, state, text) => {
+		const vm = await machine(state);
+		try {
+			expect((await vm.agent("true")).stderr).toContain(text);
+			expect((await vm.agent("exit 1")).stderr).toBe("");
+		} finally {
+			await vm.remove();
+		}
+	});
+
+	it("stops believing an install that never started", async () => {
+		const vm = await machine("starting\n");
+		try {
+			const before = Date.now() / 1000 - 601;
+			await utimes(vm.file, before, before);
+			expect((await vm.agent("exit 1")).stderr).toBe("");
+		} finally {
+			await vm.remove();
+		}
+	});
+
+	it("is silent on a machine without one, and to commands that are not the agent's", async () => {
+		const plain = await machine(null);
+		const busy = await machine(running);
+		try {
+			expect((await plain.agent("exit 1")).stderr).toBe("");
+			expect((await busy.own("exit 1")).stderr).toBe("");
+			expect((await busy.agent("true")).stderr).toContain("still installing");
+		} finally {
+			await plain.remove();
+			await busy.remove();
+		}
+	});
 });

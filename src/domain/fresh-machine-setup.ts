@@ -35,15 +35,35 @@ export const SETUP_INSTALL_FILES: BackgroundInstallFiles = {
 /** How long a model step waits for the setup's install before its note says it still runs. */
 export const SETUP_INSTALL_WAIT_SECONDS = 300;
 
+/**
+ * How the fresh machine's install stands, for the wrapper every command runs
+ * in (api-command-scope.ts): `starting`, `running <pid>`, then `exit <code>`.
+ * Absent: this machine has no install of its own. In /tmp, so a read-only
+ * subagent's user sees it too.
+ */
+export const INSTALL_STATE_PATH = "/tmp/ytimesy-install";
+
 const shown = (path: string) => `~/${path}`;
 
 /** The chat's one line when it caught up with the project's setup. */
 export const SETUP_CAUGHT_UP_NOTICE =
 	"Project setup finished; this chat's machine caught up.";
 
-/** What the agent on a fresh machine is told, once, at its next model step. */
+/**
+ * What a command says beside its output while that install runs, and how it
+ * ended. This reaches every model: a message in the chat's inbox came after
+ * the first command at best, and never reached a Claude Code run.
+ */
+export const INSTALL_LINES = {
+	running: `[This project's packages are still installing on this machine (log: ${shown(FRESH_INSTALL_FILES.log)}). Reading and editing work now. Before you run its checks, tests, builds or tools, wait: for i in $(seq 50); do grep -qE '^(starting|running)' ${INSTALL_STATE_PATH} || break; sleep 2; done]`,
+	finished:
+		"[This project's packages finished installing while this ran. If it failed for a missing package or tool, run it again.]",
+	failed: `[Installing this project's packages %s (log: ${shown(FRESH_INSTALL_FILES.log)}). Install them yourself if you need them.]`,
+} as const;
+
+/** What a fresh machine's environment report says about its dependencies. */
 export function freshMachineNotice() {
-	return `This machine started before the project's setup finished, so it has the repository but not a prepared environment. Dependencies are installing in the background (log: ${shown(FRESH_INSTALL_FILES.log)}; ${shown(FRESH_INSTALL_FILES.status)} holds the exit code once it is done). Read, plan and edit now; before you rely on dependencies, check that file, and install what you need yourself if the install failed or is missing. Another note follows when the project's setup is saved.`;
+	return `This machine started before the project's setup finished, so it has the repository but not a prepared environment. Dependencies are installing in the background (log: ${shown(FRESH_INSTALL_FILES.log)}; ${shown(FRESH_INSTALL_FILES.status)} holds the exit code once it is done). Read, plan and edit now; before you rely on dependencies, check that file, and install what you need yourself if the install failed or is missing.`;
 }
 
 /**
@@ -102,10 +122,17 @@ export function backgroundInstallCommand(input: {
 	readonly files: BackgroundInstallFiles;
 	readonly prelude: string;
 	readonly after?: BackgroundInstallFiles;
+	/** Where the install's state is kept for the command wrapper (INSTALL_STATE_PATH). */
+	readonly statePath?: string;
 	/** The detached terminal's name; one per kind of install. */
 	readonly terminal: string;
 }) {
 	const { files } = input;
+	// Replaced whole: a command never reads half of it.
+	const state = (value: string) =>
+		input.statePath
+			? `echo "${value}" > ${quote(`${input.statePath}.tmp`)} && mv ${quote(`${input.statePath}.tmp`)} ${quote(input.statePath)}\n`
+			: "";
 	const waitForEarlier = input.after
 		? `for _ in $(seq 1 900); do
   if [ ! -e "$HOME/${input.after.log}" ] || [ -e "$HOME/${input.after.status}" ]; then break; fi
@@ -127,10 +154,11 @@ if [ "$result" -ne 0 ] && [ "$code" -eq 0 ]; then code=$result; fi`,
 	// Otherwise tmux sees PTY EOF and can terminate a still-running install.
 	const script = `exec 3>&1
 exec >"$HOME/${files.log}" 2>&1 </dev/null
-${waitForEarlier}code=0
+${state(`running $$`)}${waitForEarlier}code=0
 ${repositories}
 printf 'exit %s\\n' "$code" > "$HOME/${files.status}.tmp"
-mv "$HOME/${files.status}.tmp" "$HOME/${files.status}"`;
+mv "$HOME/${files.status}.tmp" "$HOME/${files.status}"
+${state("exit $code")}`;
 	// What an install writes inside a repository (a venv, node_modules) must
 	// not read as uncommitted changes, or the chat's next branch switch is
 	// refused. Git's local exclude file is never committed; tracked files

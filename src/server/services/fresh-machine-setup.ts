@@ -6,6 +6,7 @@ import {
 	FRESH_INSTALL_FILES,
 	freshMachineEnvironmentReport,
 	freshMachineInstall,
+	INSTALL_STATE_PATH,
 	type RepositoryInstall,
 	type SetupCatchUpInstall,
 	setupCatchUpNote,
@@ -52,6 +53,20 @@ async function projectRepositorySetups(userId: string, projectId: string) {
 
 const ENVIRONMENT_REPORT_PATH = "/tmp/ytimesy-environment.json";
 
+/** Says on the machine that an install is about to start; never throws. */
+export const markFreshInstallStarting = (guest: GuestMachine) =>
+	setInstallState(guest, `echo starting > ${INSTALL_STATE_PATH}`);
+
+const setInstallState = (guest: GuestMachine, command: string) =>
+	guest.machines
+		.exec(guest.vm, command, 10_000)
+		.then(() => undefined)
+		.catch(() => undefined);
+
+/** Nothing will install: commands stop speaking of it. */
+const clearInstallState = (guest: GuestMachine) =>
+	setInstallState(guest, `rm -f ${INSTALL_STATE_PATH}`);
+
 /**
  * On a chat machine that booted without the project's template (the
  * project's first build is still running, or failed), once its turn cloned
@@ -65,10 +80,14 @@ export async function startFreshMachineInstall(
 		readonly userId: string;
 		readonly projectId: string;
 		readonly sessionId: string;
+		/** This boot was marked as about to install (markFreshInstallStarting). */
+		readonly marked?: boolean;
 	},
 ) {
+	let taken = false;
 	try {
-		if (!(await takeFreshInstallStart(input.sessionId))) return;
+		taken = await takeFreshInstallStart(input.sessionId);
+		if (!taken) return input.marked ? clearInstallState(guest) : undefined;
 		const { project, repositories } = await projectRepositorySetups(
 			input.userId,
 			input.projectId,
@@ -112,12 +131,13 @@ export async function startFreshMachineInstall(
 				? [{ directory: repo.directory, install: repo.install }]
 				: [],
 		);
-		if (!installs.length) return;
+		if (!installs.length) return clearInstallState(guest);
 		await guest.machines.exec(
 			guest.vm,
 			backgroundInstallCommand({
 				installs,
 				files: FRESH_INSTALL_FILES,
+				statePath: INSTALL_STATE_PATH,
 				prelude: guestNodePath(),
 				terminal: "ytimesy-install",
 			}),
@@ -127,6 +147,7 @@ export async function startFreshMachineInstall(
 		console.warn("A fresh chat machine's install could not be started.", {
 			message: failureMessage(error).slice(0, 200),
 		});
+		if (taken) await clearInstallState(guest);
 	}
 }
 

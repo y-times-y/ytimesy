@@ -302,6 +302,7 @@ export function apiAgentCommandTools(
 		const path = paths(id);
 		if (background) maxSeconds = backgroundCommandMaxSeconds();
 		const scoped = scopedShellCommand({
+			agent: true,
 			turnId: background
 				? backgroundCommandScope(input.sessionId)
 				: input.turnId,
@@ -430,6 +431,7 @@ export function apiAgentCommandTools(
 					input.signal.throwIfAborted();
 					return output.capture(
 						scopedShellCommand({
+							agent: true,
 							turnId: input.turnId,
 							cwd,
 							command,
@@ -524,6 +526,7 @@ export function apiAgentCommandTools(
 											signal.throwIfAborted();
 											const result = await output.capture(
 												scopedShellCommand({
+													agent: true,
 													turnId: input.turnId,
 													cwd,
 													command,
