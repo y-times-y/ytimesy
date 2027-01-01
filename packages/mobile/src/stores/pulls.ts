@@ -14,6 +14,7 @@ import {
 import { call, getJson, postJson } from "@/lib/api";
 import type { Chat, Project } from "@/lib/chats";
 import { harnessOf } from "@/lib/models";
+import { readEach } from "@/lib/read-each";
 import { mayReachAi } from "./ai-permission";
 import { readOpenPulls, refresh, useApp } from "./app";
 import { chatFor } from "./chat";
@@ -46,31 +47,27 @@ const repositoryOf = (project: Project) => ({
 });
 
 /** Throws only when no project's list could be read; otherwise shows the rest. */
-export async function readPulls(state: PullState) {
-	if (state === "open") return readOpenPulls();
-	const lists = await Promise.allSettled(
-		useApp
-			.getState()
-			.projects.filter(
-				(project) => project.installationId && project.repositoryId,
-			)
-			.map(async (project) => {
-				const { pullRequests } = await getJson<{
-					pullRequests: RepositoryPullRequest[];
-				}>(PATH, { ...repositoryOf(project), state });
-				return [project.id, pullRequests] as const;
-			}),
-	);
-	const read = lists.flatMap((list) =>
-		list.status === "fulfilled" ? [list.value] : [],
-	);
-	const failed = lists.find((list) => list.status === "rejected");
-	if (failed && !read.length) throw failed.reason;
-	if (!useApp.getState().signedIn) return;
-	usePulls.setState((before) => ({
-		[state]: { ...before[state], ...Object.fromEntries(read) },
-	}));
-}
+export const readPulls = (state: PullState) =>
+	state === "open"
+		? readOpenPulls()
+		: readEach(
+				useApp
+					.getState()
+					.projects.filter(
+						(project) => project.installationId && project.repositoryId,
+					),
+				async (project) => {
+					const { pullRequests } = await getJson<{
+						pullRequests: RepositoryPullRequest[];
+					}>(PATH, { ...repositoryOf(project), state });
+					return pullRequests;
+				},
+				(read) =>
+					useApp.getState().signedIn &&
+					usePulls.setState((before) => ({
+						[state]: { ...before[state], ...read },
+					})),
+			);
 
 function keep(project: Project, pull: PullRequestDetail) {
 	if (!useApp.getState().signedIn) return;

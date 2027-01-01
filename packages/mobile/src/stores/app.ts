@@ -28,6 +28,7 @@ import {
 	readComputer,
 } from "@/lib/computer";
 import { DEV_SESSION } from "@/lib/config";
+import { readEach } from "@/lib/read-each";
 import { loadSession, storeSession } from "@/lib/sign-in";
 import { clearStored, readStored, writeStored } from "@/lib/storage";
 
@@ -443,12 +444,12 @@ export async function restore(item: ArchivedItem) {
 }
 
 /** Throws only when no project's list could be read; otherwise shows the rest. */
-export async function readOpenPulls() {
-	const listed = get().projects.filter(
-		(project) => project.installationId && project.repositoryId,
-	);
-	const lists = await Promise.allSettled(
-		listed.map(async (project) => {
+export const readOpenPulls = () =>
+	readEach(
+		get().projects.filter(
+			(project) => project.installationId && project.repositoryId,
+		),
+		async (project) => {
 			const answer = await getJson<{ pullRequests: RepositoryPullRequest[] }>(
 				"/api/github/pull-request",
 				{
@@ -457,17 +458,13 @@ export async function readOpenPulls() {
 					state: "open",
 				},
 			);
-			return [project.id, answer.pullRequests] as const;
-		}),
+			return answer.pullRequests;
+		},
+		// A project that failed keeps what it last showed.
+		(read) =>
+			get().signedIn &&
+			set(({ openPulls }) => ({
+				openPulls: { ...openPulls, ...read },
+				pullsLoaded: true,
+			})),
 	);
-	const read = lists.flatMap((list) =>
-		list.status === "fulfilled" ? [list.value] : [],
-	);
-	const failed = lists.find((list) => list.status === "rejected");
-	if (failed && !read.length) throw failed.reason;
-	// A project that failed keeps what it last showed.
-	set(({ openPulls }) => ({
-		openPulls: { ...openPulls, ...Object.fromEntries(read) },
-		pullsLoaded: true,
-	}));
-}
