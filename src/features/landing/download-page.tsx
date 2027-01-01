@@ -1,6 +1,7 @@
-import { Download } from "lucide-react";
+import { Download, Smartphone } from "lucide-react";
 import { AppPreview } from "./app-preview";
 import {
+	ANDROID_DOWNLOAD_PATH,
 	DESKTOP_INTEL_MAC_DOWNLOAD_PATH,
 	DESKTOP_MAC_DOWNLOAD_PATH,
 	DESKTOP_RELEASES_URL,
@@ -24,7 +25,7 @@ export function DownloadPage() {
 			<LandingHeader />
 			<main>
 				<section className="landing-hero" aria-labelledby="download-title">
-					<h1 id="download-title">ytimesy for Mac</h1>
+					<h1 id="download-title">Download ytimesy</h1>
 					<p className="landing-dim landing-download-lead">
 						Run chats on your own computer, with your own Claude Code, ChatGPT
 						or API key.
@@ -43,12 +44,22 @@ export function DownloadPage() {
 						>
 							Intel Mac
 						</a>
+						<a
+							className="landing-button landing-button-large landing-button-ghost"
+							href={ANDROID_DOWNLOAD_PATH}
+						>
+							<Smartphone size={16} aria-hidden="true" />
+							Android
+						</a>
 					</div>
 					<p className="landing-download-meta">
 						Apple silicon (M1 or newer) ·{" "}
 						<a href={DESKTOP_RELEASES_URL} target="_blank" rel="noreferrer">
 							All versions
 						</a>
+					</p>
+					<p className="landing-download-meta">
+						Android: open this page on your phone. iPhone is coming.
 					</p>
 					<ol className="landing-download-steps">
 						{STEPS.map((step, index) => (
