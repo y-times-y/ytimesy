@@ -255,3 +255,26 @@ it.each([
 		}
 	},
 );
+
+it("names memory when only a part of a longer command was killed for it", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "ytimesy-oom-"));
+	try {
+		const count = join(directory, "vmstat");
+		await writeFile(count, "pgfault 9\noom_kill 3\n");
+		// A type check inside a script: the kill ends it, the line goes on and ends well.
+		const command = `printf 'pgfault 9\\noom_kill 4\\n' > ${count}; bash -c 'kill -9 $$'; echo "EXIT=$?"`;
+		const result = await run("python3", [
+			"-c",
+			COMMAND_RUN_SCRIPT.replace("/proc/vmstat", count),
+			directory,
+			"c1",
+			directory,
+			Buffer.from(command).toString("base64"),
+			"20",
+		]);
+		expect(result.stdout).toContain("EXIT=137");
+		expect(result.stderr).toContain(MEMORY_KILL_LINE);
+	} finally {
+		await rm(directory, { recursive: true, force: true });
+	}
+});

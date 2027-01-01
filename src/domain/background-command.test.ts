@@ -209,5 +209,13 @@ it("says memory for certain when the machine's own count says so", () => {
 	expect(outOfMemoryNote(137, `out\n${MEMORY_KILL_LINE}\n`)).not.toContain(
 		"most likely",
 	);
-	expect(outOfMemoryNote(1, MEMORY_KILL_LINE)).toBe("");
+	expect(outOfMemoryNote(1, "FATAL")).toBe("");
+});
+
+it("names the tool when the kill was inside a longer command, whatever it ended with", () => {
+	for (const code of [0, 1]) {
+		const note = outOfMemoryNote(code, `EXIT=1\n${MEMORY_KILL_LINE}\n`);
+		expect(note).toContain("ran out of memory");
+		expect(note).toContain("change_machine");
+	}
 });

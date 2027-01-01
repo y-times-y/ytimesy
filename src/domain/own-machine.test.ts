@@ -67,3 +67,10 @@ describe("what an agent is told about its machine", () => {
 		expect(withMachineFacts(answered, null)).toBe(answered);
 	});
 });
+
+it("reads as the agent's own to use, not as a bill to the person", () => {
+	// 2026-12-31, a real run: "it would spend the user's machine time, so I'd rather avoid that".
+	expect(OWN_MACHINE_GAIN).toContain("without asking");
+	expect(OWN_MACHINE_GAIN).toContain("included machine time");
+	expect(OWN_MACHINE_GAIN).not.toContain("out of the person's");
+});
