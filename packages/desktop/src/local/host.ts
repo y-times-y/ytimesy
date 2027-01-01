@@ -62,6 +62,7 @@ import {
 	git as runGit,
 } from "../../../../src/server/jobs/device-workspace.ts";
 import {
+	parseXaiLogin,
 	XaiLoginExpired,
 	xaiLoginJson,
 } from "../../../../src/server/jobs/device-xai.ts";
@@ -618,6 +619,7 @@ export async function startLocalChats(input: {
 			},
 			...(codexSignIn ? { codexSignIn } : {}),
 			grokSignIn: grok.state(),
+			...(parseXaiLogin(store.keys().xai ?? "") ? { grokPlan: true } : {}),
 		};
 	};
 	/** xAI's API, or the development one (devXaiBackend). */

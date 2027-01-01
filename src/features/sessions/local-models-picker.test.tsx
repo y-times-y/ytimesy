@@ -40,10 +40,13 @@ const openRouterKey: LocalSectionModel[] = OFFERED_API_MODELS.map((model) => ({
 const queries = new QueryClient();
 function list(
 	models: readonly LocalSectionModel[],
-	props: Partial<Parameters<typeof LocalModels>[0]> & { current?: string } = {},
+	props: Partial<Parameters<typeof LocalModels>[0]> & {
+		current?: string;
+		grokPlan?: boolean;
+	} = {},
 ) {
-	const { current, ...rest } = props;
-	const sections = localSections(models);
+	const { current, grokPlan, ...rest } = props;
+	const sections = localSections(models, { grokPlan });
 	return renderToStaticMarkup(
 		<QueryClientProvider client={queries}>
 			<LocalModels
@@ -180,6 +183,41 @@ describe("Grok without a sign-in on this computer", () => {
 				grokSignIn: { status: "ready" },
 			}),
 		).not.toContain("Sign in with Grok");
+	});
+});
+
+describe("Grok on the person's plan", () => {
+	const grok = OFFERED_API_MODELS.find((model) => model.author === "x-ai");
+	const xai: LocalSectionModel = {
+		id: localRouteId("xai", grok?.directId as string),
+		label: grok?.label as string,
+		provider: "xai",
+	};
+	const shown = (models: readonly LocalSectionModel[], grokPlan?: boolean) =>
+		list(models, { current: "x-ai", grokPlan });
+
+	it("says it uses the Grok plan, with no price and no key", () => {
+		const html = shown([...plans, xai], true);
+		expect(html).toContain("Using your Grok plan");
+		expect(html).toContain("In plan");
+		expect(html).not.toContain("xAI key");
+		expect(html).not.toContain("with your key");
+		expect(html).not.toContain("Billed to your own key");
+	});
+
+	it("keeps the key's words and prices for an xAI key, and in an app that does not say which it is", () => {
+		for (const grokPlan of [false, undefined]) {
+			const html = shown([...plans, xai], grokPlan);
+			expect(html).toContain("Using your xAI key");
+			expect(html).toContain("with your key");
+			expect(html).not.toContain("In plan");
+		}
+	});
+
+	it("leaves Grok through an OpenRouter key a key's", () => {
+		const html = shown([...plans, ...openRouterKey], true);
+		expect(html).toContain("Using your OpenRouter key");
+		expect(html).not.toContain("In plan");
 	});
 });
 

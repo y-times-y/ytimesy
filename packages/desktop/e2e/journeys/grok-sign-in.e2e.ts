@@ -97,7 +97,10 @@ test("Grok signs in from the model list, stays signed in for weeks, and says so 
 				"the Grok models to pick",
 				30_000,
 			);
-			expect(await grokText(app)).not.toContain("Sign in with Grok");
+			const signedIn = await grokText(app);
+			expect(signedIn).not.toContain("Sign in with Grok");
+			expect(signedIn).toContain("Using your Grok plan");
+			expect(signedIn).toContain("In plan");
 			await app.shot("grok-sign-in-3-signed-in");
 			await app.c.eval(
 				`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
