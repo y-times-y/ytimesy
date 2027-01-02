@@ -240,6 +240,65 @@
 	color: #9a9a9a;
 	font-size: 12px;
 }
+/* Two things to do on an iPhone, in order, each with its button. Both stay
+   above the cookie notice on a small phone. */
+.landing-install-page h1 {
+	font-size: clamp(28px, 5vw, 40px);
+	font-weight: 550;
+	letter-spacing: -0.02em;
+	line-height: 1.15;
+}
+.landing-install {
+	width: 100%;
+	max-width: 460px;
+	margin: 0;
+	padding: 0;
+	border: 1px solid #ffffff1a;
+	border-radius: 16px;
+	list-style: none;
+	text-align: left;
+}
+.landing-install li {
+	display: grid;
+	grid-template-columns: 22px 1fr auto;
+	align-items: center;
+	gap: 14px;
+	padding: 16px;
+}
+.landing-install li + li {
+	border-top: 1px solid #ffffff1a;
+}
+.landing-install li > span {
+	display: inline-grid;
+	place-items: center;
+	width: 22px;
+	height: 22px;
+	border: 1px solid #ffffff24;
+	border-radius: 999px;
+	color: #9a9a9a;
+	font-size: 12px;
+}
+.landing-install strong {
+	color: #ededed;
+	font-size: 16px;
+	font-weight: 550;
+}
+.landing-install p {
+	margin: 2px 0 0;
+	color: #9a9a9a;
+	font-size: 13px;
+	line-height: 1.4;
+}
+.landing-install .landing-button {
+	min-height: 40px;
+	min-width: 96px;
+}
+@media (max-width: 640px) {
+	.landing-hero.landing-install-page {
+		gap: 20px;
+		padding-top: 28px;
+	}
+}
 .landing-chip {
 	display: inline-flex;
 	align-items: center;
