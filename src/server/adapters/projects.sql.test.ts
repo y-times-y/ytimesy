@@ -17,7 +17,7 @@ beforeEach(async () => {
 	 kind text not null default 'repository', local_folder_id text,
 	 unique(user_id,repository_id,repository_set_key));
 	 create table project_repository(project_id uuid, repository_id bigint, installation_id bigint,
-	 full_name text, branch text, position integer);
+	 full_name text, branch text, position integer, folder text);
 	 create table agent_session(id text primary key, user_id text, project_id uuid, chat_role text, archived_at timestamptz, created_at timestamptz default now(), execution_place text not null default 'cloud');
 	 create table user_y_setting(user_id text primary key, enabled boolean not null default true);`);
 	// Several Super agents (rank, name, role) on agent_session.

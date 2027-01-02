@@ -1,15 +1,19 @@
 import { SETUP_FILES_REF } from "#/domain/git-branch-switch";
 import { clearStaleGitIndexLock } from "#/domain/git-stale-lock";
 import { SECRET_COMMIT_GUARD } from "#/domain/project-secret";
+import { checkoutFolder, type ProjectRepository } from "#/domain/projects";
 import {
 	commitCoAuthorTrailer,
 	type PublicationAuthor,
 } from "#/domain/publication";
 
-export function repositoryDirectory(fullName: string) {
-	const repo = fullName.split("/")[1];
-	if (!repo) throw new Error("Repository name is missing.");
-	return `/home/ubuntu/${repo}`;
+/** A repository's checkout on a Freestyle machine, under the folder it was added with. */
+export function repositoryDirectory(
+	repository: Pick<ProjectRepository, "fullName" | "folder">,
+) {
+	if (!repository.fullName.split("/")[1])
+		throw new Error("Repository name is missing.");
+	return `/home/ubuntu/${checkoutFolder(repository)}`;
 }
 
 /** Directories of generated files, at the root or anywhere below it. */

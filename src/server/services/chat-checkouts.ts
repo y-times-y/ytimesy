@@ -14,6 +14,7 @@ import {
 	repositoriesForProject,
 } from "#/domain/projects";
 import { PROJECT_CWD_PATH } from "../adapters/freestyle/clone-project";
+import { repositoryDirectory } from "../adapters/repository-setup";
 
 /** Runs a shell command on the chat's machine. */
 type MachineShell = (
@@ -51,10 +52,7 @@ export function firstCheckoutDirectory(
 	return directory?.startsWith("/")
 		? directory
 		: ((provider && providerClonedCheckoutPath(provider)) ??
-				projectCheckoutPath(
-					providerHome("freestyle"),
-					checkoutFolder(repository),
-				));
+				repositoryDirectory(repository));
 }
 
 /**
