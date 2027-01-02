@@ -102,8 +102,24 @@ final class LockScreen: XCTestCase {
 		sleep(1)
 		app.activate()
 		sleep(10)
+		// The first drawing takes the system minutes on a slow Mac. Locking again
+		// keeps the screen awake meanwhile.
+		let shown = inSystem("3 working, 1 needs you")
+		for _ in 0..<16 {
+			lock()
+			if shown.waitForExistence(timeout: 12) { break }
+		}
+		picture("lock-first")
+		XCTAssertTrue(shown.exists, "no box on the Lock Screen")
+		XCTAssertTrue(inSystem("Cancel waiting").exists)
+		// The system asks once whether the app may keep showing it.
+		let keep = springboard.buttons["Allow"]
+		if keep.exists { keep.tap() }
+		sleep(1)
+		picture("lock")
+
 		XCUIDevice.shared.press(.home)
-		sleep(2)
+		sleep(3)
 		picture("island")
 		let island = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035))
 		island.press(forDuration: 1.2)
@@ -111,17 +127,6 @@ final class LockScreen: XCTestCase {
 		picture("island-open")
 		XCUIDevice.shared.press(.home)
 		lock()
-		picture("lock-first")
-		// The first drawing of a box takes a slow Mac a while.
-		let shown = inSystem("3 working, 1 needs you").waitForExistence(timeout: 60)
-		picture("lock-waited")
-		XCTAssertTrue(shown, "no box on the Lock Screen")
-		XCTAssertTrue(inSystem("Cancel waiting").exists)
-		// The system asks once whether the app may keep showing it.
-		let keep = springboard.buttons["Allow"]
-		if keep.exists { keep.tap() }
-		sleep(1)
-		picture("lock")
 
 		let phone = try read("/__test/state")["phone"] as? [String: Any]
 		let token = phone?["liveToken"] as? String
