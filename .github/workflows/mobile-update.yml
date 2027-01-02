@@ -1,7 +1,8 @@
 name: Mobile (small update)
-# Sends main's phone app code to the installed Android apps, without a new app.
+# Sends main's phone app code to the installed apps, without a new app.
 # Only when the native part is the one in the app people have: otherwise this
-# stops, and the change needs a new app (mobile-android.yml with `phone`).
+# stops, and the change needs a new app (Android: mobile-android.yml with
+# `phone`; iPhone: a new build at Expo). `only_check` sends nothing.
 # The journeys have run on the pull request. To take an update back:
 # `eas update:republish` the one before it.
 on:
@@ -11,13 +12,22 @@ on:
         description: What changed, for the list at Expo
         type: string
         required: true
+      phones:
+        description: Who gets it
+        type: choice
+        options: [both, android, ios]
+        default: both
+      only_check:
+        description: Only check that it fits the installed apps
+        type: boolean
+        default: false
 concurrency:
   group: mobile-update
 permissions:
   contents: read
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || inputs.only_check
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -42,24 +52,43 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
-      - name: The same native part as the app people have
+      # Both are checked before either is sent.
+      - name: The same native part as the apps people have
         env:
           GH_TOKEN: ${{ github.token }}
+          PHONES: ${{ inputs.phones }}
         run: |
-          build="$(sed -n 's/^export const ANDROID_BUILD = \([0-9]*\);$/\1/p' ../../src/domain/android-release.ts)"
-          theirs="$(gh release download "android-$build" --repo "$GITHUB_REPOSITORY" --pattern runtime.txt --output -)"
-          ours="$(pnpm exec expo-updates fingerprint:generate --platform android | sed -n '/^{/,$p' | jq -er .hash)"
-          if [ "$ours" != "$theirs" ]; then
-            echo "::error::The native part changed since Android $build: this needs a new app."
-            exit 1
+          fits() {
+            if [ "$2" != "$3" ]; then
+              echo "::error::The native part changed since $1: this needs a new app."
+              echo "ours $2, theirs $3"
+              exit 1
+            fi
+            echo "$1 fits: $2"
+          }
+          ours() { pnpm exec expo-updates fingerprint:generate --platform "$1" | sed -n '/^{/,$p' | jq -er .hash; }
+          if [ "$PHONES" != ios ]; then
+            build="$(sed -n 's/^export const ANDROID_BUILD = \([0-9]*\);$/\1/p' ../../src/domain/android-release.ts)"
+            theirs="$(gh release download "android-$build" --repo "$GITHUB_REPOSITORY" --pattern runtime.txt --output -)"
+            fits "Android $build" "$(ours android)" "$theirs"
+            echo "ANDROID_RUNTIME=$theirs" >> "$GITHUB_ENV"
           fi
-          echo "YTIMESY_RUNTIME=$ours" >> "$GITHUB_ENV"
+          if [ "$PHONES" != android ]; then
+            theirs="$(sed -n 's/^export const IOS_RUNTIME = "\([0-9a-f]*\)";$/\1/p' ../../src/domain/ios-release.ts)"
+            fits "the iPhone app" "$(YTIMESY_PLATFORM=ios ours ios)" "$theirs"
+            echo "IOS_RUNTIME=$theirs" >> "$GITHUB_ENV"
+          fi
       - name: Send it
+        if: ${{ !inputs.only_check }}
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           MESSAGE: ${{ inputs.message }}
           # Expo's tool wants its own address in the settings it reads.
           YTIMESY_UPDATE_URL: https://u.expo.dev/5d9c2fa2-5867-44dd-8580-69b374163033
-        run: >-
-          pnpm dlx eas-cli@28.5.0 update --channel production --platform android
-          --environment production --message "$MESSAGE" --non-interactive
+        run: |
+          send() {
+            pnpm dlx eas-cli@28.5.0 update --channel production --platform "$1" \
+              --environment production --message "$MESSAGE" --non-interactive
+          }
+          if [ -n "$ANDROID_RUNTIME" ]; then YTIMESY_RUNTIME="$ANDROID_RUNTIME" send android; fi
+          if [ -n "$IOS_RUNTIME" ]; then YTIMESY_RUNTIME="$IOS_RUNTIME" YTIMESY_PLATFORM=ios send ios; fi

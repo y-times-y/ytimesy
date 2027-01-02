@@ -8,7 +8,6 @@ import type {
 	SubscriptionProvider,
 } from "#/domain/subscription-accounts";
 import { Field } from "@/components/field";
-import { openLink } from "@/components/markdown";
 import { Mark } from "@/components/marks";
 import { confirm, showMenu } from "@/components/menu";
 import { Sheet } from "@/components/sheet";
@@ -43,10 +42,8 @@ const BY_CODE = [
 		title: "ChatGPT",
 		start: "startChatgpt",
 		poll: "pollChatgpt",
-		hint: {
-			text: "First turn on device code sign-in in ChatGPT's security settings.",
-			url: "https://chatgpt.com/#settings/Security",
-		},
+		/** ChatGPT refuses every code until this is on for the account. */
+		settings: "https://chatgpt.com/#settings/Security",
 	},
 	{
 		provider: "grok",
@@ -54,7 +51,7 @@ const BY_CODE = [
 		title: "Grok",
 		start: "startGrok",
 		poll: "pollGrok",
-		hint: null,
+		settings: null,
 	},
 ] as const;
 
@@ -246,11 +243,12 @@ function CodePlan({
 		};
 	}, [pending]);
 
-	const start = async () => {
+	/** `fresh` replaces a waiting code: one made before the setting was on may fail. */
+	const start = async (fresh = false) => {
 		setBusy(true);
 		setError(null);
 		try {
-			const next = await call<Login>(plan.start, {});
+			const next = await call<Login>(plan.start, fresh ? { fresh } : {});
 			setLogin(next);
 			if (next.status === "connected") onConnected();
 		} catch (cause) {
@@ -274,6 +272,20 @@ function CodePlan({
 			) : null}
 			{login.status === "pending" ? (
 				<>
+					{plan.settings ? (
+						<>
+							<Step
+								of={1}
+								text="Turn on device code sign-in in ChatGPT, under Settings, Security and login."
+							/>
+							<Button
+								kind="quiet"
+								onPress={() => WebBrowser.openBrowserAsync(plan.settings)}
+								title="Open ChatGPT settings"
+							/>
+							<Step of={2} text="Enter this code. It works for 15 minutes." />
+						</>
+					) : null}
 					<Txt
 						accessibilityLabel={`Code ${login.userCode}`}
 						selectable
@@ -291,14 +303,20 @@ function CodePlan({
 						}}
 						title={`Copy code and open ${plan.title}`}
 					/>
-					{plan.hint ? (
+					{plan.settings ? (
 						<Txt
-							accessibilityRole="link"
-							onPress={() => openLink(plan.hint.url)}
+							accessibilityLabel="Get a new code"
+							accessibilityRole="button"
+							disabled={busy}
+							onPress={() => void start(true)}
 							size="small"
-							tone="link"
+							style={styles.renew}
+							tone="muted"
 						>
-							{plan.hint.text}
+							Code not accepted?{" "}
+							<Txt size="small" tone="link">
+								{busy ? "Getting a new code…" : "Get a new code"}
+							</Txt>
 						</Txt>
 					) : null}
 				</>
@@ -307,13 +325,26 @@ function CodePlan({
 					busy={busy}
 					disabled={!ready}
 					kind="quiet"
-					onPress={start}
+					onPress={() => void start()}
 					testID={`connect-${plan.provider}`}
 					title={`Connect ${plan.title}`}
 				/>
 			)}
 			{said ? <ErrorNote message={said} /> : null}
 		</Card>
+	);
+}
+
+function Step({ of, text }: { of: number; text: string }) {
+	return (
+		<View style={styles.step}>
+			<Txt size="label" tone="muted">
+				{of}
+			</Txt>
+			<Txt size="label" style={styles.grow} tone="secondary">
+				{text}
+			</Txt>
+		</View>
 	);
 }
 
@@ -407,6 +438,8 @@ function ClaudePlan({
 const styles = StyleSheet.create({
 	heading: { alignItems: "center", flexDirection: "row", gap: space.sm },
 	grow: { flex: 1 },
+	step: { flexDirection: "row", gap: space.sm },
+	renew: { paddingVertical: space.xs, textAlign: "center" },
 	code: {
 		fontFamily: mono,
 		letterSpacing: 2,

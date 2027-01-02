@@ -218,6 +218,8 @@ final class Journeys: XCTestCase {
 		id("connect-codex").tap()
 		see("WXYZ-1234")
 		keep("setup-7-code")
+		app.buttons["Get a new code"].firstMatch.tap()
+		see("WXYZ-5678")
 		app.buttons["Copy code and open ChatGPT"].firstMatch.tap()
 		// The page approves the code; the app closes it by itself.
 		see("Connected", 20)
