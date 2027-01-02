@@ -36,7 +36,7 @@ beforeEach(async () => {
 	);
 	const end = environments.indexOf("create table public.environment_build");
 	await db.exec(environments.slice(start, end));
-	await db.exec(migration("20270102090000_repository_folder.sql"));
+	await db.exec(migration("20270102150000_repository_folder.sql"));
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
 		const result = await db.query(sql, values);
 		return { ...result, rowCount: result.affectedRows || result.rows.length };

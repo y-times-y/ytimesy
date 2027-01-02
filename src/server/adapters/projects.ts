@@ -104,7 +104,7 @@ export async function saveProjectGroup(
  * A repository is its GitHub id; its name and installation change when it is
  * renamed or moved to another owner. Saves what GitHub says now; true when
  * something changed. The folder on the machines stays (the database keeps it,
- * 20270102090000_repository_folder.sql).
+ * 20270102150000_repository_folder.sql).
  */
 export async function followRepository(
 	userId: string,
