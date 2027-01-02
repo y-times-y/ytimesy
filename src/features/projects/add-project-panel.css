@@ -71,3 +71,30 @@
 	min-height: 0;
 	max-height: 220px;
 }
+.project-picker-making {
+	padding: 8px var(--list-row-pad-x) 10px;
+	border-bottom: 1px solid var(--menu-divider);
+	color: var(--list-text);
+	font-size: var(--list-meta-size);
+	line-height: 1.45;
+}
+.project-picker-making p {
+	margin: 0;
+}
+.project-picker-making > div {
+	display: flex;
+	gap: 14px;
+	margin-top: 8px;
+}
+.project-picker-making button {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--list-text-muted);
+	font: inherit;
+	cursor: pointer;
+}
+.project-picker-making button:hover,
+.project-picker-making button[data-primary] {
+	color: var(--list-text-strong);
+}

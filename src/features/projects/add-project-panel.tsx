@@ -5,15 +5,18 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { ChevronLeft, ExternalLink, RefreshCw } from "lucide-react";
+import { ChevronLeft, RefreshCw } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
 	addedProjectBranch,
 	GITHUB_LIST_UNREACHABLE,
 	githubRepositoryListMessage,
+	madeMeanwhile,
+	newRepositoryUrl,
 	projectPickerSections,
-	scratchRepositoryName,
+	repositoryName,
 } from "#/domain/add-project";
+import { installAddress } from "#/domain/github-install";
 import type { Project, RepositoryChoice } from "#/domain/projects";
 import { useInDesktopApp } from "../analytics/usage-choice";
 import { refreshAfterProjectAdded } from "../workspace/live-freshness";
@@ -26,6 +29,11 @@ import {
 } from "./api";
 import { useGithubConnectionNotice } from "./github-connection-notice";
 import { stillHere } from "./still-here";
+import {
+	type GithubRepositories,
+	githubReady,
+	useConnectGithub,
+} from "./use-connect-github";
 
 // The desktop app's folder step loads only there (it is not part of the entry).
 const OpenFolderButton = lazy(() =>
@@ -34,8 +42,9 @@ const OpenFolderButton = lazy(() =>
 	})),
 );
 
-/** GitHub's own new-repository page, private by default. */
-const NEW_REPOSITORY_URL = "https://github.com/new?visibility=private";
+/** A repository made on GitHub takes a moment to reach the app's list. */
+const LOOKS = 3;
+const LOOK_EVERY_MS = 1_500;
 
 /**
  * Every way to add a project, inline in the composer's project picker: a
@@ -63,13 +72,7 @@ export function AddProjectPanel({
 	const [connectionNotice] = useGithubConnectionNotice();
 	const repositories = useQuery({
 		queryKey: ["github", "repositories"],
-		queryFn: () =>
-			requestJson<{
-				repositories: RepositoryChoice[];
-				installationUrl: string;
-				/** False when GitHub would refuse: the app lacks the Administration permission. */
-				canCreateRepository?: boolean;
-			}>("/api/github/repositories"),
+		queryFn: () => requestJson<GithubRepositories>("/api/github/repositories"),
 		// A dropped fetch (Safari "Load failed") is not a missing GitHub connection.
 		retry: retryTransientRead,
 		retryDelay: transientReadRetryDelay,
@@ -78,16 +81,23 @@ export function AddProjectPanel({
 		staleTime: 5 * 60_000,
 		placeholderData: keepPreviousData,
 	});
-	// "Add from GitHub" installs the app in another tab; coming back to this
-	// tab asks GitHub again, so the new account's repositories show.
-	const installOpened = useRef(false);
-	const { refetch: refetchRepositories } = repositories;
+	// A repository being made on GitHub's own page, in another tab, and the
+	// repositories there were before it.
+	const [making, setMaking] = useState<{
+		readonly name: string;
+		readonly before: readonly RepositoryChoice[];
+		readonly state: "away" | "looking" | "missing";
+	} | null>(null);
+	// Something was opened on GitHub in another tab; coming back to this tab
+	// asks GitHub again, so what was made or allowed there shows.
+	const githubOpened = useRef(false);
+	const cameBack = useRef(() => {});
 	useEffect(() => {
 		const returned = () => {
-			if (!installOpened.current || document.visibilityState !== "visible")
+			if (!githubOpened.current || document.visibilityState !== "visible")
 				return;
-			installOpened.current = false;
-			void refetchRepositories();
+			githubOpened.current = false;
+			cameBack.current();
 		};
 		window.addEventListener("focus", returned);
 		document.addEventListener("visibilitychange", returned);
@@ -95,18 +105,13 @@ export function AddProjectPanel({
 			window.removeEventListener("focus", returned);
 			document.removeEventListener("visibilitychange", returned);
 		};
-	}, [refetchRepositories]);
+	}, []);
 	const added = async (project: Project, here = stillHere()) => {
 		await refreshAfterProjectAdded(queryClient);
 		// A chat the person opened meanwhile stays open.
 		if (here()) onAdded(project);
 	};
-	const connection = useMutation({
-		mutationFn: () => requestJson<{ url: string }>("/api/github/connect", {}),
-		onSuccess: ({ url }) => {
-			window.location.assign(url);
-		},
-	});
+	const connection = useConnectGithub(repositories.data);
 	const save = useMutation({
 		mutationFn: (repository: RepositoryChoice) =>
 			requestJson<Project>("/api/projects", {
@@ -128,6 +133,42 @@ export function AddProjectPanel({
 			await added(project, here);
 		},
 	});
+	/** The new repository, added as soon as the app can see it. */
+	const look = async (made: NonNullable<typeof making>) => {
+		setMaking({ ...made, state: "looking" });
+		for (let n = 1; ; n += 1) {
+			const now = await repositories.refetch();
+			const found = madeMeanwhile(
+				made.before,
+				now.data?.repositories ?? [],
+				made.name,
+			);
+			if (found) {
+				setMaking(null);
+				setCreating(false);
+				setScratchName("");
+				return save.mutate(found);
+			}
+			if (n === LOOKS) return setMaking({ ...made, state: "missing" });
+			await new Promise((resolve) => setTimeout(resolve, LOOK_EVERY_MS));
+		}
+	};
+	cameBack.current = () => {
+		if (making) void look(making);
+		else void repositories.refetch();
+	};
+	const openGithub = (url: string) => {
+		githubOpened.current = true;
+		window.open(url, "_blank", "noopener,noreferrer");
+	};
+	const makeOnGithub = (name: string) => {
+		setMaking({
+			name,
+			before: repositories.data?.repositories ?? [],
+			state: "away",
+		});
+		openGithub(newRepositoryUrl(name));
+	};
 	const rows = useMemo(
 		() =>
 			projectPickerSections({
@@ -137,13 +178,21 @@ export function AddProjectPanel({
 			}).repositories,
 		[projects, query, repositories.data?.repositories],
 	);
-	const scratch = scratchRepositoryName(scratchName);
+	const scratch = repositoryName(scratchName);
 	// GitHub refuses ytimesy's request to create a repository unless its app
-	// has the Administration permission: then "New repo" points to GitHub.
+	// has the Administration permission: then it is made on GitHub's own page,
+	// with the name filled in, and added here on the way back.
 	const canCreate = repositories.data?.canCreateRepository !== false;
-	const busy = save.isPending || create.isPending;
+	const looking = making?.state === "looking";
+	const busy = save.isPending || create.isPending || looking;
 	const unreachable = isUnreachableRead(repositories.error);
-	const connected = Boolean(repositories.data);
+	const connected = githubReady(repositories.data);
+	const installationUrl = repositories.data
+		? installAddress(
+				repositories.data.installationUrl,
+				desktop ? "desktop" : "web",
+			)
+		: undefined;
 
 	if (multi) {
 		return (
@@ -183,13 +232,13 @@ export function AddProjectPanel({
 						New repo
 					</button>
 				) : null}
-				{connected && repositories.data?.installationUrl ? (
+				{connected && installationUrl ? (
 					<a
-						href={repositories.data.installationUrl}
+						href={installationUrl}
 						target="_blank"
 						rel="noreferrer"
 						onClick={() => {
-							installOpened.current = true;
+							githubOpened.current = true;
 						}}
 					>
 						Add from GitHub
@@ -217,36 +266,58 @@ export function AddProjectPanel({
 					</button>
 				) : null}
 			</div>
-			{creating && !canCreate ? (
-				<p className="project-picker-create-elsewhere" role="status">
-					ytimesy can't create repositories on GitHub.{" "}
-					<a
-						href={NEW_REPOSITORY_URL}
-						target="_blank"
-						rel="noreferrer"
-						onClick={() => setCreating(false)}
-					>
-						Create on GitHub
-						<ExternalLink size={12} aria-hidden="true" />
-					</a>
-				</p>
+			{making && installationUrl ? (
+				<div className="project-picker-making" role="status">
+					<p>
+						{making.state === "away"
+							? `Create ${making.name} on GitHub, then come back here.`
+							: looking
+								? `Looking for ${making.name}…`
+								: `ytimesy can’t see ${making.name} yet. Choose it under Repository access on GitHub.`}
+					</p>
+					{looking ? null : (
+						<div>
+							{making.state === "missing" ? (
+								<button
+									type="button"
+									data-primary
+									onClick={() => openGithub(installationUrl)}
+								>
+									Choose on GitHub
+								</button>
+							) : null}
+							<button type="button" onClick={() => void look(making)}>
+								Check again
+							</button>
+							<button type="button" onClick={() => setMaking(null)}>
+								Cancel
+							</button>
+						</div>
+					)}
+				</div>
 			) : creating ? (
 				<form
 					className="project-picker-create"
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (scratch) create.mutate(scratch);
+						if (!scratch) return;
+						if (canCreate) create.mutate(scratch);
+						else makeOnGithub(scratch);
 					}}
 				>
 					<input
 						type="text"
-						placeholder="Repository name"
+						placeholder="Project name"
 						value={scratchName}
 						onChange={(event) => setScratchName(event.target.value)}
 						aria-label="New repository name"
 					/>
 					<button type="submit" disabled={!scratch || create.isPending}>
-						{create.isPending ? "Creating…" : "Create"}
+						{create.isPending
+							? "Creating…"
+							: canCreate
+								? "Create"
+								: "Create on GitHub"}
 					</button>
 					<button type="button" onClick={() => setCreating(false)}>
 						Cancel

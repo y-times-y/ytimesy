@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppSignInRouteImport } from './routes/app-sign-in'
 import { Route as DownloadRouteImport } from './routes/download'
+import { Route as GithubConnectedRouteImport } from './routes/github-connected'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as SupportRouteImport } from './routes/support'
@@ -43,6 +44,7 @@ import { Route as ApiGithubBranchesRouteImport } from './routes/api/github/branc
 import { Route as ApiGithubCallbackRouteImport } from './routes/api/github/callback'
 import { Route as ApiGithubConnectRouteImport } from './routes/api/github/connect'
 import { Route as ApiGithubDisconnectRouteImport } from './routes/api/github/disconnect'
+import { Route as ApiGithubInstalledRouteImport } from './routes/api/github/installed'
 import { Route as ApiGithubIssueRouteImport } from './routes/api/github/issue'
 import { Route as ApiGithubPullRequestRouteImport } from './routes/api/github/pull-request'
 import { Route as ApiGithubPullRequestsRouteImport } from './routes/api/github/pull-requests'
@@ -84,6 +86,11 @@ const AppSignInRoute = AppSignInRouteImport.update({
 const DownloadRoute = DownloadRouteImport.update({
   id: '/download',
   path: '/download',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GithubConnectedRoute = GithubConnectedRouteImport.update({
+  id: '/github-connected',
+  path: '/github-connected',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OnboardingRoute = OnboardingRouteImport.update({
@@ -241,6 +248,11 @@ const ApiGithubDisconnectRoute = ApiGithubDisconnectRouteImport.update({
   path: '/api/github/disconnect',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiGithubInstalledRoute = ApiGithubInstalledRouteImport.update({
+  id: '/api/github/installed',
+  path: '/api/github/installed',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiGithubIssueRoute = ApiGithubIssueRouteImport.update({
   id: '/api/github/issue',
   path: '/api/github/issue',
@@ -388,6 +400,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/app-sign-in': typeof AppSignInRoute
   '/download': typeof DownloadRoute
+  '/github-connected': typeof GithubConnectedRoute
   '/onboarding': typeof OnboardingRoute
   '/privacy': typeof PrivacyRoute
   '/support': typeof SupportRoute
@@ -419,6 +432,7 @@ export interface FileRoutesByFullPath {
   '/api/github/callback': typeof ApiGithubCallbackRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/disconnect': typeof ApiGithubDisconnectRoute
+  '/api/github/installed': typeof ApiGithubInstalledRoute
   '/api/github/issue': typeof ApiGithubIssueRoute
   '/api/github/pull-request': typeof ApiGithubPullRequestRoute
   '/api/github/pull-requests': typeof ApiGithubPullRequestsRoute
@@ -451,6 +465,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/app-sign-in': typeof AppSignInRoute
   '/download': typeof DownloadRoute
+  '/github-connected': typeof GithubConnectedRoute
   '/onboarding': typeof OnboardingRoute
   '/privacy': typeof PrivacyRoute
   '/support': typeof SupportRoute
@@ -482,6 +497,7 @@ export interface FileRoutesByTo {
   '/api/github/callback': typeof ApiGithubCallbackRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/disconnect': typeof ApiGithubDisconnectRoute
+  '/api/github/installed': typeof ApiGithubInstalledRoute
   '/api/github/issue': typeof ApiGithubIssueRoute
   '/api/github/pull-request': typeof ApiGithubPullRequestRoute
   '/api/github/pull-requests': typeof ApiGithubPullRequestsRoute
@@ -515,6 +531,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/app-sign-in': typeof AppSignInRoute
   '/download': typeof DownloadRoute
+  '/github-connected': typeof GithubConnectedRoute
   '/onboarding': typeof OnboardingRoute
   '/privacy': typeof PrivacyRoute
   '/support': typeof SupportRoute
@@ -546,6 +563,7 @@ export interface FileRoutesById {
   '/api/github/callback': typeof ApiGithubCallbackRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/disconnect': typeof ApiGithubDisconnectRoute
+  '/api/github/installed': typeof ApiGithubInstalledRoute
   '/api/github/issue': typeof ApiGithubIssueRoute
   '/api/github/pull-request': typeof ApiGithubPullRequestRoute
   '/api/github/pull-requests': typeof ApiGithubPullRequestsRoute
@@ -580,6 +598,7 @@ export interface FileRouteTypes {
     | '/'
     | '/app-sign-in'
     | '/download'
+    | '/github-connected'
     | '/onboarding'
     | '/privacy'
     | '/support'
@@ -611,6 +630,7 @@ export interface FileRouteTypes {
     | '/api/github/callback'
     | '/api/github/connect'
     | '/api/github/disconnect'
+    | '/api/github/installed'
     | '/api/github/issue'
     | '/api/github/pull-request'
     | '/api/github/pull-requests'
@@ -643,6 +663,7 @@ export interface FileRouteTypes {
     | '/'
     | '/app-sign-in'
     | '/download'
+    | '/github-connected'
     | '/onboarding'
     | '/privacy'
     | '/support'
@@ -674,6 +695,7 @@ export interface FileRouteTypes {
     | '/api/github/callback'
     | '/api/github/connect'
     | '/api/github/disconnect'
+    | '/api/github/installed'
     | '/api/github/issue'
     | '/api/github/pull-request'
     | '/api/github/pull-requests'
@@ -706,6 +728,7 @@ export interface FileRouteTypes {
     | '/'
     | '/app-sign-in'
     | '/download'
+    | '/github-connected'
     | '/onboarding'
     | '/privacy'
     | '/support'
@@ -737,6 +760,7 @@ export interface FileRouteTypes {
     | '/api/github/callback'
     | '/api/github/connect'
     | '/api/github/disconnect'
+    | '/api/github/installed'
     | '/api/github/issue'
     | '/api/github/pull-request'
     | '/api/github/pull-requests'
@@ -770,6 +794,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AppSignInRoute: typeof AppSignInRoute
   DownloadRoute: typeof DownloadRoute
+  GithubConnectedRoute: typeof GithubConnectedRoute
   OnboardingRoute: typeof OnboardingRoute
   PrivacyRoute: typeof PrivacyRoute
   SupportRoute: typeof SupportRoute
@@ -801,6 +826,7 @@ export interface RootRouteChildren {
   ApiGithubCallbackRoute: typeof ApiGithubCallbackRoute
   ApiGithubConnectRoute: typeof ApiGithubConnectRoute
   ApiGithubDisconnectRoute: typeof ApiGithubDisconnectRoute
+  ApiGithubInstalledRoute: typeof ApiGithubInstalledRoute
   ApiGithubIssueRoute: typeof ApiGithubIssueRoute
   ApiGithubPullRequestRoute: typeof ApiGithubPullRequestRoute
   ApiGithubPullRequestsRoute: typeof ApiGithubPullRequestsRoute
@@ -848,6 +874,13 @@ declare module '@tanstack/react-router' {
       path: '/download'
       fullPath: '/download'
       preLoaderRoute: typeof DownloadRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/github-connected': {
+      id: '/github-connected'
+      path: '/github-connected'
+      fullPath: '/github-connected'
+      preLoaderRoute: typeof GithubConnectedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/onboarding': {
@@ -1065,6 +1098,13 @@ declare module '@tanstack/react-router' {
       path: '/api/github/disconnect'
       fullPath: '/api/github/disconnect'
       preLoaderRoute: typeof ApiGithubDisconnectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/github/installed': {
+      id: '/api/github/installed'
+      path: '/api/github/installed'
+      fullPath: '/api/github/installed'
+      preLoaderRoute: typeof ApiGithubInstalledRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/github/issue': {
@@ -1290,6 +1330,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppSignInRoute: AppSignInRoute,
   DownloadRoute: DownloadRoute,
+  GithubConnectedRoute: GithubConnectedRoute,
   OnboardingRoute: OnboardingRoute,
   PrivacyRoute: PrivacyRoute,
   SupportRoute: SupportRoute,
@@ -1321,6 +1362,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiGithubCallbackRoute: ApiGithubCallbackRoute,
   ApiGithubConnectRoute: ApiGithubConnectRoute,
   ApiGithubDisconnectRoute: ApiGithubDisconnectRoute,
+  ApiGithubInstalledRoute: ApiGithubInstalledRoute,
   ApiGithubIssueRoute: ApiGithubIssueRoute,
   ApiGithubPullRequestRoute: ApiGithubPullRequestRoute,
   ApiGithubPullRequestsRoute: ApiGithubPullRequestsRoute,

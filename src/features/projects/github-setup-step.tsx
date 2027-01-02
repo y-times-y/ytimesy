@@ -1,10 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
 import { needsGithubSetup } from "#/domain/github-sign-in";
 import { authClient } from "../auth/client";
 import { GithubOptions } from "../onboarding/setup-options";
-import { getSetupState } from "../onboarding/setup-state.fn";
 import { requestJson } from "./api";
+import type { GithubRepositories } from "./use-connect-github";
 
 /**
  * A failed project setup whose cause is a missing GitHub link: the message
@@ -14,16 +13,9 @@ import { requestJson } from "./api";
 export function GithubSetupStep({ message }: { message: string }) {
 	const wanted = needsGithubSetup(message);
 	const userId = authClient.useSession().data?.user.id;
-	const readState = useServerFn(getSetupState);
-	const state = useQuery({
-		queryKey: ["setup-state", userId],
-		queryFn: () => readState(),
-		enabled: wanted && Boolean(userId),
-	});
 	const repositories = useQuery({
 		queryKey: ["github", "repositories"],
-		queryFn: () =>
-			requestJson<{ installationUrl: string }>("/api/github/repositories"),
+		queryFn: () => requestJson<GithubRepositories>("/api/github/repositories"),
 		retry: false,
 		enabled: wanted && Boolean(userId),
 	});
@@ -35,9 +27,8 @@ export function GithubSetupStep({ message }: { message: string }) {
 		>
 			<p>{message}</p>
 			<GithubOptions
-				signedIn={Boolean(state.data?.githubConnected)}
-				checking={state.isPending}
-				installationUrl={repositories.data?.installationUrl}
+				checking={repositories.isPending}
+				data={repositories.data}
 			/>
 		</section>
 	);

@@ -28,6 +28,7 @@ import {
 	authorizedRepository,
 	createAuthorizedRepository,
 	repositoryBranchSha,
+	startEmptyRepository,
 } from "../adapters/github";
 import { removeHandoffObjects } from "../adapters/handoff-store";
 import {
@@ -54,12 +55,26 @@ import type { WorkspaceMachines } from "./workspace-machines";
 import { enqueueProjectWorkspace } from "./workspaces";
 import { createProjectYSquared } from "./y-on-add";
 
-/** A missing branch is the user's to fix, not a GitHub outage. */
-function requireBranch(token: string, fullName: string, branch: string) {
+/**
+ * A missing branch is the user's to fix, not a GitHub outage. An empty
+ * repository has none at all: it gets its first commit here.
+ */
+function requireBranch(
+	token: string,
+	repository: Pick<RepositoryChoice, "fullName" | "defaultBranch">,
+	branch: string,
+) {
 	return Effect.gen(function* () {
-		const sha = yield* Effect.tryPromise(() =>
-			repositoryBranchSha(token, fullName, branch),
-		);
+		const { fullName } = repository;
+		const sha =
+			(yield* Effect.tryPromise(() =>
+				repositoryBranchSha(token, fullName, branch),
+			)) ??
+			(branch === repository.defaultBranch
+				? yield* Effect.tryPromise(() =>
+						startEmptyRepository(token, repository),
+					)
+				: null);
 		if (!sha)
 			return yield* rejectRequest(
 				`Branch ${branch} does not exist in ${fullName}.`,
@@ -115,7 +130,7 @@ export function connectProjectGroup(
 			const branch = isGeneratedSessionBranch(selected.branch)
 				? repository.defaultBranch
 				: selected.branch;
-			yield* requireBranch(token, repository.fullName, branch);
+			yield* requireBranch(token, repository, branch);
 			repositories.push({ ...repository, branch });
 			authorized.push(repository);
 		}
@@ -217,7 +232,7 @@ export function connectProject(
 			? repository.defaultBranch
 			: selection.branch;
 		if (!isGeneratedSessionBranch(storedBranch))
-			yield* requireBranch(token, repository.fullName, storedBranch);
+			yield* requireBranch(token, repository, storedBranch);
 		const existing = yield* Effect.tryPromise(() =>
 			projectForRepository(userId, selection.repositoryId),
 		);

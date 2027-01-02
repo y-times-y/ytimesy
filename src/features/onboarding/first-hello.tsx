@@ -14,7 +14,7 @@ import {
 	repositoryFinding,
 	sessionToCarryOn,
 } from "#/domain/first-hello";
-import type { Project, RepositoryChoice } from "#/domain/projects";
+import type { Project } from "#/domain/projects";
 import { connectedRepositories } from "#/domain/work-items";
 import { shownError } from "#/lib/shown-error";
 import { useInDesktopApp } from "../analytics/usage-choice";
@@ -27,6 +27,11 @@ import {
 } from "../local-import/use-session-scan";
 import { requestJson } from "../projects/api";
 import { OpenFolderButton } from "../projects/open-folder";
+import {
+	type GithubRepositories,
+	githubReady,
+	useConnectGithub,
+} from "../projects/use-connect-github";
 import { GithubMark } from "../workspace/github-mark";
 import { rememberFirstHello } from "./first-chat-card";
 import { getSetupState } from "./setup-state.fn";
@@ -236,22 +241,12 @@ function ChooseRepository(props: {
 	});
 	const repositories = useQuery({
 		queryKey: ["github", "repositories"],
-		queryFn: () =>
-			requestJson<{
-				repositories: RepositoryChoice[];
-				installationUrl: string;
-			}>("/api/github/repositories"),
+		queryFn: () => requestJson<GithubRepositories>("/api/github/repositories"),
 		retry: false,
 		enabled: state.data?.githubConnected === true,
 	});
-	const connect = useMutation({
-		mutationFn: () => requestJson<{ url: string }>("/api/github/connect", {}),
-		onSuccess: ({ url }) => {
-			setChoosing(true);
-			window.location.assign(url);
-		},
-	});
-	const back = repositories.isSuccess;
+	const connect = useConnectGithub(repositories.data);
+	const back = githubReady(repositories.data);
 	useEffect(() => {
 		if (!back || !wasChoosing()) return;
 		setChoosing(false);
@@ -263,9 +258,14 @@ function ChooseRepository(props: {
 				type="button"
 				className={props.className}
 				disabled={connect.isPending}
-				onClick={() =>
-					state.data?.githubConnected === false ? connect.mutate() : onChoose()
-				}
+				onClick={() => {
+					const missing =
+						state.data?.githubConnected === false ||
+						repositories.data?.installed === false;
+					if (!missing) return onChoose();
+					setChoosing(true);
+					connect.mutate();
+				}}
 			>
 				<GithubMark size={16} />
 				{connect.isPending ? "Opening GitHub…" : "Choose a repository"}

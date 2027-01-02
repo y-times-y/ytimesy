@@ -784,8 +784,10 @@ def setup():
     launch("No projects yet")
     shot("setup-empty")
     tap("New project")
-    see("You choose which ones.")
+    see("GitHub asks which repositories ytimesy may use. Pick All, and new ones show up here too.")
+    shot("setup-github")
     tap("Connect GitHub", last=True)
+    # One press: linking the account and installing the app follow each other.
     see("Or open a repository", 40)
     assert server()["githubConnected"], "GitHub's answer did not reach the server"
     shot("setup-repositories")
@@ -902,6 +904,27 @@ def approve_creation():
     back()
     until(lambda: "test-person/Side-idea" in server()["projects"], "project made on coming back", 20)
     see("Project: Side-idea")
+
+
+def made_on_github():
+    """Made on GitHub's own page, and not yet one ytimesy may use: it says so, and opens it once it may."""
+    server("reset?creation=no")
+    launch("What should we build?")
+    tap("Project: ")
+    tap("New project")
+    tap("Project name")
+    write("Dads app")
+    tap("Create")
+    time.sleep(6)  # GitHub's page.
+    back()
+    see("see Dads-app yet. Choose it under Repository access on GitHub.", 30)
+    shot("made-hidden")
+    server("made?name=Dads-app")
+    tap("Choose on GitHub")
+    see("Code accepted", 40)
+    back()
+    until(lambda: "test-person/Dads-app" in server()["projects"], "project opened on coming back", 20)
+    see("Project: Dads-app")
 
 
 def settings():
@@ -1048,7 +1071,7 @@ def crash():
     assert set(told[-1]) == {"kind", "message", "stack", "build", "platform"}, told
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, pulls, issues, memory, machine, preview, terminal, older, archive, notifications, update, app_update, crash, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, made_on_github, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, pulls, issues, memory, machine, preview, terminal, older, archive, notifications, update, app_update, crash, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]

@@ -3,14 +3,14 @@ import * as WebBrowser from "expo-web-browser";
 import { ChevronRight, Lock } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, StyleSheet, View } from "react-native";
-import { addedProjectBranch } from "#/domain/add-project";
+import { addedProjectBranch, CONNECT_GITHUB_HINT } from "#/domain/add-project";
 import { Field } from "@/components/field";
 import { Mark } from "@/components/marks";
 import { Sheet } from "@/components/sheet";
 import { Button, ErrorNote, Icon, Press, Txt } from "@/components/ui";
 import { ApiError, errorMessage, getJson, postJson } from "@/lib/api";
 import type { Project } from "@/lib/chats";
-import { connectGithub } from "@/lib/github";
+import { connectGithub, installGithubApp } from "@/lib/github";
 import { haptic } from "@/lib/haptics";
 import {
 	madeMeanwhile,
@@ -28,6 +28,8 @@ type Github = {
 	readonly repositories: readonly RepositoryChoice[];
 	readonly installationUrl: string;
 	readonly canCreateRepository?: boolean;
+	/** False: the account is linked, but the app is installed nowhere yet. */
+	readonly installed?: boolean;
 	/** Where the person lets ytimesy create repositories, when that is all it takes. */
 	readonly approveCreationUrl?: string;
 };
@@ -38,6 +40,9 @@ const CONNECT_FIRST = 409;
 const MOST_ROWS = 60;
 /** Fewer than this and looking is quicker than typing. */
 const SEARCH_FROM = 8;
+/** A repository made on GitHub takes a moment to reach the app's list. */
+const LOOKS = 3;
+const LOOK_EVERY_MS = 1_500;
 
 /** Shows a page of GitHub's; resolves once the person is back in the app. */
 async function backFrom(url: string) {
@@ -66,6 +71,11 @@ export default function AddProjectSheet() {
 	/** What is under way: "connect", "create", or a repository's id. */
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	/** Made on GitHub's own page, but not among the ones ytimesy may use. */
+	const [hidden, setHidden] = useState<{
+		readonly name: string;
+		readonly before: readonly RepositoryChoice[];
+	} | null>(null);
 
 	const read = useCallback(async () => {
 		try {
@@ -114,10 +124,15 @@ export default function AddProjectSheet() {
 	};
 	const connect = () =>
 		run("connect", async () => {
-			if (!(await connectGithub())) return;
-			haptic("success");
+			if (github) await installGithubApp(github.installationUrl);
+			else if (!(await connectGithub())) return;
 			recheckChats();
-			await read();
+			const now = await read();
+			if (now && now.installed !== false) haptic("success");
+			else if (now)
+				setError(
+					"One step is left on GitHub: choose repositories, then Install.",
+				);
 		});
 	/** The project is there: its first thread opens. */
 	const added = async (project: Project) => {
@@ -132,10 +147,31 @@ export default function AddProjectSheet() {
 			repositoryId: repository.repositoryId,
 			branch: addedProjectBranch(repository),
 		});
+	/** The new repository, opened as soon as ytimesy can see it. */
+	const open = async (made: NonNullable<typeof hidden>) => {
+		for (let n = 1; ; n += 1) {
+			const now = await read();
+			const found = madeMeanwhile(
+				made.before,
+				now?.repositories ?? [],
+				made.name,
+			);
+			if (found) return added(await fromRepository(found));
+			if (n === LOOKS) return setHidden(made);
+			await new Promise((resolve) => setTimeout(resolve, LOOK_EVERY_MS));
+		}
+	};
+	const allow = () =>
+		run("allow", async () => {
+			if (!hidden || !github) return;
+			await backFrom(github.installationUrl);
+			await open(hidden);
+		});
 	const wanted = repositoryName(name);
 	const create = () =>
 		run("create", async () => {
 			if (!wanted || !github) return;
+			setHidden(null);
 			let allowed = github.canCreateRepository !== false;
 			const { approveCreationUrl } = github;
 			if (!allowed && approveCreationUrl) {
@@ -152,23 +188,14 @@ export default function AddProjectSheet() {
 					await postJson<Project>("/api/github/repositories", { name: wanted }),
 				);
 			await backFrom(newRepositoryUrl(wanted));
-			const now = await read();
-			const made = madeMeanwhile(
-				github.repositories,
-				now?.repositories ?? [],
-				wanted,
-			);
-			if (made) return added(await fromRepository(made));
-			setError(
-				"ytimesy cannot see that repository yet. Choose it under Repositories on GitHub.",
-			);
+			await open({ name: wanted, before: github.repositories });
 		});
 
-	if (unconnected)
+	if (unconnected || github?.installed === false)
 		return (
 			<Sheet title="Connect GitHub">
 				<Txt size="label" tone="secondary">
-					Your agents work in your repositories. You choose which ones.
+					{CONNECT_GITHUB_HINT}
 				</Txt>
 				{error ? <ErrorNote message={error} /> : null}
 				<Button
@@ -213,6 +240,21 @@ export default function AddProjectSheet() {
 						</Txt>
 					</View>
 					{error ? <ErrorNote message={error} /> : null}
+					{hidden ? (
+						<View style={styles.create} testID="repository-hidden">
+							<Txt size="label" tone="secondary">
+								{`ytimesy can’t see ${hidden.name} yet. Choose it under Repository access on GitHub.`}
+							</Txt>
+							<Button
+								busy={busy === "allow"}
+								disabled={busy !== null}
+								kind="quiet"
+								onPress={allow}
+								testID="allow-repository"
+								title="Choose on GitHub"
+							/>
+						</View>
+					) : null}
 					<View style={styles.from}>
 						<Mark of="github" size={16} tint={color.secondary} />
 						<Txt size="label" style={styles.grow} tone="secondary" weight="600">

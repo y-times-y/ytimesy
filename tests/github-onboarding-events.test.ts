@@ -5,6 +5,13 @@ const mocks = vi.hoisted(() => ({
 	requireUser: vi.fn(),
 	finish: vi.fn(),
 	start: vi.fn(),
+	token: vi.fn(),
+	installed: vi.fn(),
+}));
+vi.mock("../src/server/adapters/github", () => ({
+	githubAppInstalled: mocks.installed,
+	githubInstallationUrl: () =>
+		"https://github.com/apps/ytimesy/installations/new",
 }));
 vi.mock("../src/server/adapters/analytics", () => ({
 	captureServerAnalytics: mocks.capture,
@@ -26,6 +33,7 @@ vi.mock("../src/server/auth/github-connection", async () => {
 	return {
 		GithubConnectionFailure,
 		finishGithubConnection: mocks.finish,
+		githubAccessToken: mocks.token,
 		startGithubConnection: mocks.start,
 	};
 });
@@ -40,6 +48,8 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.requireUser.mockResolvedValue({ id: "user-1" });
 	mocks.finish.mockResolvedValue(undefined);
+	mocks.token.mockResolvedValue("token");
+	mocks.installed.mockResolvedValue(true);
 	mocks.start.mockResolvedValue("https://github.com/login/oauth/authorize?x");
 });
 
@@ -146,7 +156,10 @@ it("finishes the phone app's connection with the app's own session", async () =>
 			}),
 		});
 	const response = await finish({ state: APP_STATE, code: "c" });
-	expect(await response.json()).toEqual({ connected: true });
+	expect(await response.json()).toEqual({
+		connected: true,
+		installUrl: null,
+	});
 	expect(mocks.finish).toHaveBeenCalledWith("user-1", APP_STATE, "c");
 	expect(mocks.capture.mock.calls[0]?.[2]).toEqual({ outcome: "connected" });
 
@@ -157,4 +170,64 @@ it("finishes the phone app's connection with the app's own session", async () =>
 	mocks.requireUser.mockRejectedValueOnce(new Error("Unauthorized"));
 	await expect(finish({ state: APP_STATE, code: "c" })).rejects.toThrow();
 	expect(mocks.finish).not.toHaveBeenCalled();
+});
+
+it("goes straight on to installing the app when it is installed nowhere", async () => {
+	mocks.installed.mockResolvedValue(false);
+	const get = await handler("../src/routes/api/github/callback", "GET");
+	const callback = (query: string) =>
+		get({
+			request: new Request(`https://ytimesy.com/api/github/callback?${query}`),
+		}).then((response) => response.headers.get("location"));
+	expect(await callback("state=s&code=c")).toBe(
+		"https://github.com/apps/ytimesy/installations/new?state=web",
+	);
+	// A failed connection comes back to say so, never on to another page.
+	expect(await callback("error=access_denied")).toContain("connection=denied");
+	const post = await handler("../src/routes/api/github/callback", "POST");
+	const answer = await post({
+		request: new Request("https://ytimesy.com/api/github/callback", {
+			method: "POST",
+			body: JSON.stringify({ state: APP_STATE, code: "c" }),
+		}),
+	});
+	expect(await answer.json()).toEqual({
+		connected: true,
+		installUrl: "https://github.com/apps/ytimesy/installations/new?state=app",
+	});
+	// GitHub cannot say: back to the app, which offers the step again.
+	mocks.installed.mockRejectedValue(new Error("down"));
+	expect(await callback("state=s&code=c")).toBe(
+		"https://ytimesy.com/?addProject=1",
+	);
+});
+
+it("an installation leads back to the app it was opened from, never the front page", async () => {
+	const get = await handler("../src/routes/api/github/installed", "GET");
+	const installed = (query: string) =>
+		get({
+			request: new Request(`https://ytimesy.com/api/github/installed?${query}`),
+		}).then((response) => response.headers.get("location"));
+	const done = "installation_id=5&setup_action=install";
+	expect(await installed(`${done}&state=web`)).toBe(
+		"https://ytimesy.com/?addProject=1",
+	);
+	expect(await installed(`${done}&state=app`)).toBe(
+		"ytimesy://github?installed=1",
+	);
+	expect(await installed(`${done}&state=desktop`)).toBe(
+		"https://ytimesy.com/github-connected?from=desktop",
+	);
+	mocks.requireUser.mockRejectedValue(new Error("Unauthorized"));
+	expect(await installed(done)).toBe("https://ytimesy.com/github-connected");
+	// Sent to the connection's own address instead: the same way back.
+	const callback = await handler("../src/routes/api/github/callback", "GET");
+	const response = await callback({
+		request: new Request(
+			`https://ytimesy.com/api/github/callback?code=c&${done}&state=app`,
+		),
+	});
+	expect(response.headers.get("location")).toBe(
+		`https://ytimesy.com/api/github/installed?code=c&${done}&state=app`,
+	);
 });

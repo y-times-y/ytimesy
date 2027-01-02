@@ -153,6 +153,8 @@ function seed() {
 		memoryMode: "spec",
 		deletions: 0,
 		githubConnected: true,
+		githubInstalled: true,
+		made: [],
 		/** May ytimesy create repositories: "yes", "ask" (the person has yet to approve), or "no". */
 		creation: "yes",
 		githubStates: new Set(),
@@ -358,7 +360,7 @@ const ERRORS = [];
 
 function seedNew() {
 	seed();
-	Object.assign(state, { projects: [], chats: new Map(), githubConnected: false, plans: new Set() });
+	Object.assign(state, { projects: [], chats: new Map(), githubConnected: false, githubInstalled: false, plans: new Set() });
 }
 
 // ---- a computer of the person's, whose threads the account has no record of ----
@@ -1135,6 +1137,17 @@ const server = createServer(async (request, response) => {
 		state.creation = "yes";
 		return send(response, 200, "<!doctype html><meta name=viewport content='width=device-width'><h1>Permission approved</h1>", { "content-type": "text/html" });
 	}
+	// A repository the person made on GitHub and lets ytimesy use.
+	if (url.pathname === "/__test/made") {
+		state.made.push({ installationId: 2, repositoryId: 2000 + state.made.length, fullName: `test-person/${url.searchParams.get("name")}`, defaultBranch: "main", private: true });
+		return send(response, 200, { ok: true });
+	}
+	// GitHub's installation page, which comes back to the app it was opened from.
+	if (url.pathname === "/__test/install") {
+		state.githubInstalled = true;
+		response.writeHead(303, { location: url.searchParams.get("state") === "app" ? "ytimesy://github?installed=1" : "/lost" });
+		return response.end();
+	}
 	// GitHub's page, where the person says yes at once.
 	if (url.pathname === "/__test/github") {
 		response.writeHead(302, { location: `${origin}/api/github/callback?${new URLSearchParams({ state: url.searchParams.get("state"), code: "github-code" })}` });
@@ -1241,11 +1254,11 @@ const server = createServer(async (request, response) => {
 		const { state: asked, code } = JSON.parse(await readBody(request));
 		if (!state.githubStates.delete(asked) || code !== "github-code") return send(response, 409, { error: "The GitHub connection took too long and expired. Connect GitHub again." });
 		state.githubConnected = true;
-		return send(response, 200, { connected: true });
+		return send(response, 200, { connected: true, installUrl: state.githubInstalled ? null : `${origin}/__test/install` });
 	}
 	if (url.pathname === "/api/github/repositories") {
 		if (!state.githubConnected) return send(response, 409, "Connect GitHub to choose repositories.");
-		if (request.method === "GET") return send(response, 200, { repositories: REPOSITORIES, installationUrl: `${origin}/__test/approve`, canCreateRepository: state.creation === "yes", ...(state.creation === "ask" ? { approveCreationUrl: `${origin}/__test/permission` } : {}) });
+		if (request.method === "GET") return send(response, 200, { repositories: state.githubInstalled ? [...REPOSITORIES, ...state.made] : [], installed: state.githubInstalled, installationUrl: state.githubInstalled ? `${origin}/__test/approve` : `${origin}/__test/install`, canCreateRepository: state.creation === "yes", ...(state.creation === "ask" ? { approveCreationUrl: `${origin}/__test/permission` } : {}) });
 		if (state.creation !== "yes") return send(response, 409, { error: "ytimesy's GitHub app cannot create repositories. Create it on GitHub, then add it here." });
 		const { name } = JSON.parse(await readBody(request));
 		if (!/^[A-Za-z0-9_.-]{1,100}$/.test(name)) return send(response, 400, "Repository name is invalid.");
@@ -1253,7 +1266,7 @@ const server = createServer(async (request, response) => {
 	}
 	if (url.pathname === "/api/projects" && request.method === "POST") {
 		const asked = JSON.parse(await readBody(request));
-		const repository = REPOSITORIES.find(({ repositoryId }) => repositoryId === asked.repositoryId);
+		const repository = [...REPOSITORIES, ...state.made].find(({ repositoryId }) => repositoryId === asked.repositoryId);
 		if (!repository || repository.defaultBranch !== asked.branch) return send(response, 400, { error: "Invalid request." });
 		return send(response, 200, addProject(repository));
 	}

@@ -41,6 +41,10 @@ export function addProjectCopy(phase: AddProjectPhase) {
 	};
 }
 
+/** GitHub asks which repositories: with all of them, new ones show up too. */
+export const CONNECT_GITHUB_HINT =
+	"GitHub asks which repositories ytimesy may use. Pick All, and new ones show up here too.";
+
 /** Empty-state copy for the repository list beside the composer. */
 export function githubRepositoryListMessage(input: {
 	readonly query: string;
@@ -53,10 +57,12 @@ export function githubRepositoryListMessage(input: {
 	if (input.query.trim()) return "No repositories match.";
 	if (input.loaded)
 		return input.hasProjects === false
-			? "The ytimesy app reaches no repositories yet. Add some from GitHub."
+			? "ytimesy can’t see any repositories yet. Add some from GitHub."
 			: "Every repository is already a project.";
 	if (input.unreachable) return GITHUB_LIST_UNREACHABLE;
-	return input.errorMessage || "Connect GitHub to see repositories.";
+	return input.errorMessage && !/^connect github/i.test(input.errorMessage)
+		? input.errorMessage
+		: CONNECT_GITHUB_HINT;
 }
 
 export function addedProjectBranch(
@@ -215,5 +221,29 @@ export function projectChoices(input: {
 			Number(right.selected) - Number(left.selected) ||
 			left.name.localeCompare(right.name) ||
 			left.project.fullName.localeCompare(right.project.fullName),
+	);
+}
+
+/** "My new app" is "My-new-app" on GitHub; null while it is no name yet. */
+export const repositoryName = (typed: string) =>
+	scratchRepositoryName(typed.trim().replace(/\s+/g, "-"));
+
+/** GitHub's own form with the name filled in, for when ytimesy may not create it. */
+export const newRepositoryUrl = (name: string) =>
+	`https://github.com/new?visibility=private&name=${encodeURIComponent(name)}`;
+
+/** The repository made meanwhile under that name; null when ytimesy cannot see it. */
+export function madeMeanwhile(
+	before: readonly RepositoryChoice[],
+	now: readonly RepositoryChoice[],
+	name: string,
+): RepositoryChoice | null {
+	const known = new Set(before.map(({ repositoryId }) => repositoryId));
+	const end = `/${name}`.toLowerCase();
+	return (
+		now.find(
+			({ repositoryId, fullName }) =>
+				!known.has(repositoryId) && fullName.toLowerCase().endsWith(end),
+		) ?? null
 	);
 }

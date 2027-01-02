@@ -1,6 +1,5 @@
 import {
 	filterRepositories,
-	scratchRepositoryName,
 	singleRepositoryProject,
 } from "#/domain/add-project";
 import {
@@ -16,6 +15,11 @@ import type {
 } from "#/domain/projects";
 import type { Project } from "./chats";
 
+export {
+	madeMeanwhile,
+	newRepositoryUrl,
+	repositoryName,
+} from "#/domain/add-project";
 export type { RepositoryChoice };
 
 /** Setting up from the phone: what the screens decide, without the screens. */
@@ -64,28 +68,4 @@ export function newRepositories(
 			({ repositoryId }) => !singleRepositoryProject(listed, repositoryId),
 		)
 		.sort((a, b) => a.fullName.localeCompare(b.fullName));
-}
-
-/** "My new app" is "My-new-app" on GitHub; null while it is no name yet. */
-export const repositoryName = (typed: string) =>
-	scratchRepositoryName(typed.trim().replace(/\s+/g, "-"));
-
-/** GitHub's own form with the name filled in, for when ytimesy may not create it. */
-export const newRepositoryUrl = (name: string) =>
-	`https://github.com/new?visibility=private&name=${encodeURIComponent(name)}`;
-
-/** The repository made meanwhile under that name; null when ytimesy cannot see it. */
-export function madeMeanwhile(
-	before: readonly RepositoryChoice[],
-	now: readonly RepositoryChoice[],
-	name: string,
-): RepositoryChoice | null {
-	const known = new Set(before.map(({ repositoryId }) => repositoryId));
-	const end = `/${name}`.toLowerCase();
-	return (
-		now.find(
-			({ repositoryId, fullName }) =>
-				!known.has(repositoryId) && fullName.toLowerCase().endsWith(end),
-		) ?? null
-	);
 }
