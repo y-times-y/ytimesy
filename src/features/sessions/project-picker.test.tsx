@@ -40,11 +40,9 @@ const folder: Project = {
 };
 const projects = [project("p1", "api", "acme/api"), folder];
 
-function render(node: ReactNode) {
+function render(node: ReactNode, client = new QueryClient()) {
 	return renderToStaticMarkup(
-		<QueryClientProvider client={new QueryClient()}>
-			{node}
-		</QueryClientProvider>,
+		<QueryClientProvider client={client}>{node}</QueryClientProvider>,
 	);
 }
 
@@ -130,11 +128,32 @@ it("adds a project inline: one action per row, no popup", () => {
 	expect(html).toContain("add-project-panel-actions");
 	// Words only, like the project list it opens from: Back and Refresh are the icons.
 	expect(html.match(/<svg/g)).toHaveLength(2);
-	// Not connected to GitHub: only what works without it.
-	expect(html).toContain("Connect GitHub");
+	// Until GitHub answers, neither Connect GitHub nor what needs it.
+	expect(html).not.toContain("Connect GitHub");
 	expect(html).not.toContain("New repo");
 	expect(html).not.toContain("Multi-repo");
 	expect(html).not.toContain('role="dialog"');
+});
+
+it("offers only Connect GitHub until the app is installed somewhere", () => {
+	const answered = (installed: boolean) => {
+		const client = new QueryClient();
+		client.setQueryData(["github", "repositories"], {
+			installationUrl:
+				"https://github.com/apps/ytimesy-agent/installations/new",
+			installed,
+			repositories: [],
+		});
+		return render(<AddProjectPanel projects={[]} onAdded={() => {}} />, client);
+	};
+	const missing = answered(false);
+	expect(missing).toContain("Connect GitHub");
+	expect(missing).not.toContain("Search repositories");
+	expect(missing).not.toContain("New repo");
+	const ready = answered(true);
+	expect(ready).not.toContain("Connect GitHub");
+	expect(ready).toContain("Search repositories");
+	expect(ready).toContain("New repo");
 });
 
 it("has no back button when there is no list to go back to", () => {
