@@ -626,11 +626,13 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 
 /** Starts ChatGPT sign-in for the account, outside any chat (first run, settings). */
 export const startChatgptSignIn = createServerFn({ method: "POST" })
-	.validator((data: unknown) => z.object({}).strict().parse(data))
-	.handler(async () => {
+	.validator((data: unknown) =>
+		z.object({ fresh: z.boolean().optional() }).strict().parse(data),
+	)
+	.handler(async ({ data }) => {
 		requireSameOrigin(getRequest());
 		const user = await requireUser(getRequest().headers);
-		return startCodexDeviceLogin(user.id);
+		return startCodexDeviceLogin(user.id, { fresh: data.fresh });
 	});
 
 /** Advances a pending ChatGPT sign-in; the composer polls this while it waits. */

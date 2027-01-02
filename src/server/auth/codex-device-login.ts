@@ -133,10 +133,16 @@ export async function deviceLoginFromSealed(
 /** Starts a sign-in, or returns the one already waiting for approval. */
 export async function startCodexDeviceLogin(
 	userId: string,
-	/** A name: sign in another ChatGPT account next to the main one. */
-	options: { addAs?: string } = {},
+	/**
+	 * addAs is a name: sign in another ChatGPT account next to the main one.
+	 * fresh replaces a waiting code: one made before device code sign-in was
+	 * turned on at ChatGPT may not work after.
+	 */
+	options: { addAs?: string; fresh?: boolean } = {},
 ): Promise<CodexDeviceLogin> {
-	const existing = await readCodexDeviceLogin(userId);
+	const existing: CodexDeviceLogin = options.fresh
+		? { status: "none" }
+		: await readCodexDeviceLogin(userId);
 	if (existing.status === "pending") {
 		// A waiting code is reused only when it has the same purpose.
 		const waiting = await openPending(

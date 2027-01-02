@@ -63,13 +63,15 @@ export const addClaudeAccountFn = createServerFn({ method: "POST" })
  * the composer's poll finishes it). With no main login yet it is the first.
  */
 export const startAddChatgptAccountFn = createServerFn({ method: "POST" })
-	.validator((data: unknown) => z.object({ label }).strict().parse(data))
+	.validator((data: unknown) =>
+		z.object({ label, fresh: z.boolean().optional() }).strict().parse(data),
+	)
 	.handler(async ({ data }) => {
 		const userId = await owner();
-		return startCodexDeviceLogin(
-			userId,
-			(await hasManagedCodexAuth(userId)) ? { addAs: data.label } : {},
-		);
+		return startCodexDeviceLogin(userId, {
+			fresh: data.fresh,
+			...((await hasManagedCodexAuth(userId)) ? { addAs: data.label } : {}),
+		});
 	});
 
 /** Starts xAI sign-in for another Grok account (the poll finishes it). With no main one yet it is the first. */

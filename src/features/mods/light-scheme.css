@@ -375,6 +375,12 @@ html[data-app-scheme="light"] .chatgpt-sign-in .chatgpt-sign-in-hint strong, htm
 html[data-app-scheme="light"] .chatgpt-sign-in-hint a { color: #424242; }
 html[data-app-scheme="light"] .chatgpt-sign-in-hint a:hover { color: #141414; }
 html[data-app-scheme="light"] .chatgpt-sign-in-done { color: #006503; }
+html[data-app-scheme="light"] .chatgpt-sign-in-steps { color: #424242; }
+html[data-app-scheme="light"] .chatgpt-sign-in-steps b { color: #141414; }
+html[data-app-scheme="light"] .chatgpt-sign-in-steps a, html[data-app-scheme="light"] .chatgpt-sign-in-steps .chatgpt-sign-in-code button { border: 1px solid rgba(0, 0, 0, 0.141); color: #141414; }
+html[data-app-scheme="light"] .chatgpt-sign-in-steps a:hover, html[data-app-scheme="light"] .chatgpt-sign-in-steps .chatgpt-sign-in-code button:hover { border-color: rgba(0, 0, 0, 0.302); }
+html[data-app-scheme="light"] .chatgpt-sign-in-steps p { color: #757575; }
+html[data-app-scheme="light"] .chatgpt-sign-in-steps p button { color: #424242; }
 html[data-app-scheme="light"] .claude-token-form input { border: 1px solid rgba(0, 0, 0, 0.141); background: rgba(0, 0, 0, 0.031); color: #141414; }
 html[data-app-scheme="light"] .claude-token-form input:focus { border-color: rgba(0, 0, 0, 0.302); }
 html[data-app-scheme="light"] .claude-token-form input::placeholder { color: #949494; }
