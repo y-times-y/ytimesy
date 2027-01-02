@@ -303,6 +303,17 @@ export function pullRequestReviewMessage(pull: {
 	return `Review pull request #${pull.number} "${title}" in ${pull.fullName} (${pull.url}). Read the diff and comment on issues.`;
 }
 
+/** What an agent is asked when the pull request cannot merge as it is. */
+export function pullRequestFixMessage(
+	pull: Parameters<typeof pullRequestReviewMessage>[0],
+): string {
+	const title = pull.title.replace(/\s+/g, " ").trim().slice(0, 200);
+	return `Fix pull request #${pull.number} "${title}" in ${pull.fullName} (${pull.url}). Work on its own branch: make the failing checks pass, resolve conflicts with its base branch and address the open review comments, then push to that branch. Do not merge it.`;
+}
+
+/** What an agent can be put on a pull request for. */
+export type PullRequestTask = "review" | "fix";
+
 /** What a review chat is started with. The open chat is not a field: the review does not continue it. */
 export type PullRequestReviewStart = {
 	readonly projectId: string;

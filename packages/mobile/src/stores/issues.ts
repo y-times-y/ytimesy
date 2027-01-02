@@ -10,6 +10,7 @@ import type {
 import { call, getJson, postJson } from "@/lib/api";
 import type { Project } from "@/lib/chats";
 import { harnessOf } from "@/lib/models";
+import { readEach } from "@/lib/read-each";
 import { mayReachAi } from "./ai-permission";
 import { refresh, useApp } from "./app";
 import { chatFor } from "./chat";
@@ -31,26 +32,22 @@ export const withIssues = (projects: readonly Project[]) =>
 	projects.filter((project) => project.installationId && project.repositoryId);
 
 /** Throws only when no project's list could be read; otherwise shows the rest. */
-export async function readIssues(state: IssueState) {
-	const lists = await Promise.allSettled(
-		withIssues(useApp.getState().projects).map(async (project) => {
+export const readIssues = (state: IssueState) =>
+	readEach(
+		withIssues(useApp.getState().projects),
+		async (project) => {
 			const { issues } = await getJson<{ issues: IssueSummary[] }>(PATH, {
 				...repositoryOf(project),
 				state,
 			});
-			return [project.id, issues] as const;
-		}),
+			return issues;
+		},
+		(read) =>
+			useApp.getState().signedIn &&
+			useIssues.setState((before) => ({
+				[state]: { ...before[state], ...read },
+			})),
 	);
-	const read = lists.flatMap((list) =>
-		list.status === "fulfilled" ? [list.value] : [],
-	);
-	const failed = lists.find((list) => list.status === "rejected");
-	if (failed && !read.length) throw failed.reason;
-	if (!useApp.getState().signedIn) return;
-	useIssues.setState((before) => ({
-		[state]: { ...before[state], ...Object.fromEntries(read) },
-	}));
-}
 
 export const readIssue = (project: Project, number: number) =>
 	getJson<IssueDetail>(PATH, { ...repositoryOf(project), number });

@@ -101,6 +101,17 @@ it("opens a new chat and sends the review there instead of an existing one", asy
 	expect(mocks.send.mock.calls[0]?.[2].idempotencyKey).toBe(review.requestId);
 });
 
+it("starts a fix in its own chat, told to work on the pull request's branch", async () => {
+	await expect(
+		startPullRequestReview(machines, { ...review, task: "fix" }),
+	).resolves.toEqual({ sessionId: "new-chat" });
+	expect(mocks.open.mock.calls[0]?.[0]).toMatchObject({ title: "Fix PR #12" });
+	const text = mocks.send.mock.calls[0]?.[2].text as string;
+	expect(text).toContain('Fix pull request #12 "Add parser" in acme/app');
+	expect(text).toContain("push");
+	expect(text).toContain("Do not merge it.");
+});
+
 it("returns the chat that already accepted this review without sending again", async () => {
 	mocks.holding.mockResolvedValue("already-chat");
 	await expect(startPullRequestReview(machines, review)).resolves.toEqual({

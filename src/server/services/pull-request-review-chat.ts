@@ -2,7 +2,11 @@ import { Effect } from "effect";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import { issueChatMessage } from "#/domain/github-issues";
 import { repositoriesForProject } from "#/domain/projects";
-import { pullRequestReviewMessage } from "#/domain/pull-request-review";
+import {
+	type PullRequestTask,
+	pullRequestFixMessage,
+	pullRequestReviewMessage,
+} from "#/domain/pull-request-review";
 import { chatHoldingSend } from "../adapters/agent-sessions";
 import { authorizedRepository } from "../adapters/github";
 import { projectForOwner } from "../adapters/projects";
@@ -90,11 +94,16 @@ async function startLinkedChat(
 	return { sessionId: opened.id };
 }
 
-/** A new chat that reviews this pull request. */
+/** A new chat that reviews this pull request, or makes it ready to merge. */
 export function startPullRequestReview(
 	machines: WorkspaceMachines,
-	input: LinkedChatStart,
+	input: LinkedChatStart & { readonly task?: PullRequestTask },
 ): Promise<{ readonly sessionId: string }> {
+	if (input.task === "fix")
+		return startLinkedChat(machines, input, {
+			title: `Fix PR #${input.number}`,
+			message: pullRequestFixMessage(input),
+		});
 	return startLinkedChat(machines, input, {
 		title: `Review PR #${input.number}`,
 		message: pullRequestReviewMessage(input),

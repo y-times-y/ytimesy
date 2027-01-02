@@ -7,7 +7,7 @@ import { requireUser } from "#/server/auth/auth";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FULL_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-/** Starts a new chat that reviews this pull request. The open chat is not accepted. */
+/** Starts a new chat that reviews this pull request, or fixes it. The open chat is not accepted. */
 export const startPullRequestReviewChat = createServerFn({ method: "POST" })
 	.validator(
 		(data: {
@@ -19,6 +19,7 @@ export const startPullRequestReviewChat = createServerFn({ method: "POST" })
 			number: number;
 			title: string;
 			url: string;
+			task?: string;
 		}) => {
 			if (!UUID.test(data.projectId) || !UUID.test(data.requestId))
 				throw new Error("Pull request not found.");
@@ -47,6 +48,7 @@ export const startPullRequestReviewChat = createServerFn({ method: "POST" })
 				number,
 				title,
 				url,
+				task: data.task === "fix" ? ("fix" as const) : ("review" as const),
 			};
 		},
 	)
