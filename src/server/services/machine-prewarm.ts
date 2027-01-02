@@ -13,6 +13,7 @@ import {
 	unusedMachinePrewarms,
 } from "../adapters/machine-prewarm";
 import { projectMachineSize } from "../adapters/project-machine-size";
+import { threadMachineSize } from "../adapters/thread-machine-size";
 import { workspaceForProject } from "../adapters/workspaces";
 import { isActiveYSquaredChat } from "../adapters/y-mode";
 import { MachineChatMovedError } from "./errors";
@@ -80,12 +81,14 @@ export async function prewarmChatMachine(
 		(await agentSessionHasItems(input.userId, input.sessionId))
 	)
 		return "skipped";
-	const [workspace, size, ySquared] = await Promise.all([
+	const [workspace, ownSize, projectSize, ySquared] = await Promise.all([
 		workspaceForProject(input.userId, input.projectId),
+		threadMachineSize(input.userId, input.sessionId),
 		projectMachineSize(input.userId, input.projectId),
 		// Y² never gets a machine (it reads only the database).
 		isActiveYSquaredChat(input.userId, input.projectId, session),
 	]);
+	const size = ownSize ?? projectSize;
 	// An EC2 template ref is not a Freestyle snapshot: the chat boots fresh at its first turn.
 	const snapshotId = freestyleSnapshotId(workspace?.templateSnapshotId);
 	if (!snapshotId || ySquared) return "skipped";

@@ -52,3 +52,34 @@ export async function changeThreadMachine(
 		);
 	return change;
 }
+
+/**
+ * A copy made while the first message was typed has the project's size: the
+ * one picked with that message is given to it before anything runs in it.
+ * A larger copy cannot shrink, so the thread then says what it really has.
+ * Never fails the turn: it starts at the size it has.
+ */
+export async function giveFirstMachineItsSize(
+	machines: Pick<WorkspaceMachines, "growMachine">,
+	thread: {
+		readonly userId: string;
+		readonly id: string;
+		readonly providerRef: string;
+		readonly size: MachineSizeId;
+	},
+	save: typeof setThreadMachineSize = setThreadMachineSize,
+): Promise<void> {
+	try {
+		const change = await machines.growMachine?.(
+			WorkspaceId(thread.providerRef),
+			thread.size,
+			thread.userId,
+		);
+		if (change?.kind === "cannot-shrink")
+			await save(thread.userId, thread.id, null);
+	} catch {
+		console.warn("A thread's first machine kept the size it was copied at.", {
+			session: thread.id,
+		});
+	}
+}

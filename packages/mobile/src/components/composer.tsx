@@ -23,6 +23,7 @@ import {
 	View,
 } from "react-native";
 import { useStore } from "zustand";
+import { machineSize, machineSpecShort } from "#/domain/machine-size";
 import type { SendBlocker } from "#/domain/send-blocked";
 import { imagesRefusal } from "@/lib/images";
 import { levelOf, markOf, sendBlocker } from "@/lib/models";
@@ -30,7 +31,12 @@ import { openSheet } from "@/lib/open-sheet";
 import { color, radius, space, type } from "@/lib/theme";
 import { isWaiting } from "@/lib/timeline";
 import { column } from "@/lib/wide";
-import type { ChatHandle, PickedImage } from "@/stores/chat";
+import {
+	type ChatHandle,
+	type PickedImage,
+	useMachineSize,
+} from "@/stores/chat";
+import { MachineBox } from "./machine-box";
 import { Mark } from "./marks";
 import { showMenu } from "./menu";
 import { Icon, IconButton, Press, Txt } from "./ui";
@@ -131,6 +137,7 @@ export function Composer({
 	const { draft, images, sending, stopping, projectId } = state;
 	const running = state.turnStatus === "running";
 	const model = chat.selectedModel();
+	const machine = useMachineSize(chat);
 	const level = levelOf(model, state.levelId);
 	const mark = model
 		? (state.sections.find(({ models }) =>
@@ -282,6 +289,25 @@ export function Composer({
 							) : null}
 							<Icon of={ChevronDown} size={13} tint={color.muted} />
 						</Press>
+						{machine ? (
+							<Press
+								accessibilityLabel={`Machine size: ${machineSize(machine).name}, ${machineSpecShort(machine)}`}
+								onPress={() =>
+									openSheet({
+										pathname: "/machine",
+										params: { projectId, chatId: state.sessionId ?? "" },
+									})
+								}
+								style={styles.machine}
+								testID="machine-button"
+							>
+								<MachineBox close of={machine} size={18} />
+								<Txt numberOfLines={1} size="small" tone="secondary">
+									{machineSize(machine).memory / 1024} GB
+								</Txt>
+								<Icon of={ChevronDown} size={13} tint={color.muted} />
+							</Press>
+						) : null}
 						<View style={styles.spring} />
 						{running && !hasContent ? (
 							<Press
@@ -373,6 +399,13 @@ const styles = StyleSheet.create({
 		alignItems: "center",
 		flexDirection: "row",
 		flexShrink: 1,
+		gap: 5,
+		minHeight: 36,
+		paddingHorizontal: space.xs,
+	},
+	machine: {
+		alignItems: "center",
+		flexDirection: "row",
 		gap: 5,
 		minHeight: 36,
 		paddingHorizontal: space.xs,

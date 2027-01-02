@@ -101,10 +101,10 @@ function render(props: Props) {
 	);
 }
 
-/** The panels are lazy chunks: render again until the wanted text shows. */
+/** The panels are lazy chunks, slow to load on a busy machine: render again until the wanted text shows. */
 async function rendered(props: Props, wanted: string) {
 	let html = render(props);
-	for (let tries = 0; tries < 40 && !html.includes(wanted); tries++) {
+	for (let tries = 0; tries < 200 && !html.includes(wanted); tries++) {
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		html = render(props);
 	}

@@ -65,6 +65,7 @@ import {
 	assertChatOpenToCaller,
 	assertRemoteStartForChat,
 } from "../adapters/remote-start-check";
+import { setFirstMachineSize } from "../adapters/thread-machine-size";
 import { dropOwnModelContinuation } from "../adapters/thread-model";
 import { workspaceForProject } from "../adapters/workspaces";
 import { isActiveYSquaredChat } from "../adapters/y-mode";
@@ -536,7 +537,7 @@ async function chatForHeldSend(
 		landed && (await agentSessionMetadataForOwner(scope.userId, landed));
 	if (replayed) return replayed;
 	const title = sessionTitleFromText(text);
-	return (
+	const opened =
 		(await reusableEmptyChat(
 			scope.userId,
 			projectId,
@@ -549,8 +550,12 @@ async function chatForHeldSend(
 			workspaceId,
 			harness: scope.harnessId,
 			title,
-		}))
-	);
+		}));
+	if (scope.machineSize)
+		await setFirstMachineSize(scope.userId, opened.id, scope.machineSize).catch(
+			() => undefined,
+		);
+	return opened;
 }
 
 /**

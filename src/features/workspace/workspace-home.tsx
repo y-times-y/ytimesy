@@ -128,6 +128,7 @@ import { withLocalProjects } from "#/domain/local-projects";
 import { parseLocalRouteId } from "#/domain/local-route";
 import { rereadOnComputerStatus } from "#/domain/local-status-reread";
 import { localThreadRows } from "#/domain/local-thread-list";
+import type { MachineSizeId } from "#/domain/machine-size";
 import { memoryHoldsLine } from "#/domain/memory-marker";
 import {
 	base64ByteLength,
@@ -506,6 +507,7 @@ import {
 } from "./live-freshness";
 import { openLiveProgress } from "./live-progress-connection";
 import { type LocalChatFiles, localChangesQuery } from "./local-chat-files";
+import { resizeThreadMachineFn } from "./machine-size.fn";
 import { readMemoryFn, undoMemoryLineFn } from "./memory.fn";
 import {
 	DEFAULT_MEMORY_VIEW,
@@ -596,6 +598,8 @@ type PendingSend = {
 	readonly attachments?: readonly IncomingAttachment[];
 	/** The branch a new chat starts from, when the person picked one. */
 	readonly baseBranch?: string;
+	/** A new chat's machine size, when the person picked one. */
+	readonly machineSize?: MachineSizeId;
 	/** A new local chat: the computer and the folder it works in. */
 	readonly localPlace?: {
 		readonly deviceId: string;
@@ -1181,6 +1185,7 @@ export function WorkspaceHome({
 		if (compact) setProjectsOpen(false);
 	}, [modPageKey]);
 	const startSession = useServerFn(startProjectAgentSession);
+	const resizeThreadMachine = useServerFn(resizeThreadMachineFn);
 	const prewarmSession = useServerFn(prewarmProjectAgentSession);
 	/** Chats whose machine copy was already asked for in this page. */
 	const prewarmedChats = useRef(new Set<string>());
@@ -5443,6 +5448,9 @@ export function WorkspaceHome({
 													...(pending.baseBranch
 														? { baseBranch: pending.baseBranch }
 														: {}),
+													...(pending.machineSize
+														? { machineSize: pending.machineSize }
+														: {}),
 													...(pending.localPlace
 														? {
 																localPlace: {
@@ -5626,6 +5634,36 @@ export function WorkspaceHome({
 	}
 
 	const activeChat = sidebarChats.find((chat) => chat.id === activeSessionId);
+	const resizeOpenMachine = async (size: MachineSizeId) => {
+		const projectId = selectedProject?.id;
+		const sessionId = activeSessionId;
+		if (!projectId || !sessionId) return;
+		try {
+			const { problem } = await resizeThreadMachine({
+				data: { projectId, sessionId, size },
+			});
+			if (problem) return void toast(problem);
+			queryClient.setQueryData(
+				["agent-sessions", projectId],
+				(chats: readonly SidebarChat[] | undefined) =>
+					chats?.map((chat) =>
+						chat.id === sessionId ? { ...chat, machineSize: size } : chat,
+					),
+			);
+		} catch {
+			toast("The machine was not changed. Try again.");
+		}
+	};
+	/** The open thread's machine; a computer's project or thread has none here. */
+	const composerMachine =
+		!selectedProject ||
+		isLocalProjectId(selectedProject.id) ||
+		activeChat?.executionPlace === "device"
+			? undefined
+			: {
+					size: (composerDraft ? null : activeChat?.machineSize) ?? null,
+					onResize: resizeOpenMachine,
+				};
 	const ySquaredOpen = openChatIsSuperAgent({
 		activeChat,
 		activeSessionId,
@@ -6612,6 +6650,7 @@ export function WorkspaceHome({
 												}}
 												setupPlaceholder={setupPlaceholder}
 												branchless={ySquaredOpen}
+												machine={composerMachine}
 												greeting={greeting}
 												headlineNote={
 													greeting && selectedProject
@@ -6923,6 +6962,9 @@ export function WorkspaceHome({
 																	: {}),
 																...(options?.baseBranch
 																	? { baseBranch: options.baseBranch }
+																	: {}),
+																...(options?.machineSize
+																	? { machineSize: options.machineSize }
 																	: {}),
 																...(options?.localPlace
 																	? { localPlace: options.localPlace }

@@ -112,3 +112,39 @@ export function machineSpecText(id?: MachineSizeId | null) {
 	const size = machineSize(id ?? DEFAULT_MACHINE_SIZE);
 	return `${size.name} · ${size.cpu} vCPU · ${size.memory / 1024} GiB RAM · ${size.storage / 1024} GiB disk`;
 }
+
+/** "4 CPUs · 8 GB", beside a size's name where a person picks one. */
+export function machineSpecShort(id: MachineSizeId) {
+	const size = machineSize(id);
+	return `${size.cpu} CPUs · ${size.memory / 1024} GB`;
+}
+
+/** A machine that exists only grows: a size with less of anything cannot be picked for it. */
+export function machineFits(
+	size: MachineSizeId,
+	has: MachineSizeId | null,
+): boolean {
+	if (!has) return true;
+	const [next, now] = [machineSize(size), machineSize(has)];
+	return next.cpu >= now.cpu && next.memory >= now.memory;
+}
+
+/** Why the size a person picked for their thread is not its machine's; null when it is. */
+export function machineChangeProblem(change: MachineChange): string | null {
+	switch (change.kind) {
+		case "first-start":
+		case "grown":
+		case "same":
+			return null;
+		case "cannot-shrink":
+			return "A thread's machine can only get bigger.";
+		case "fixed-size":
+			return "This thread's machine has a fixed size. Start a new thread for another one.";
+		case "on-computer":
+			return "This thread runs on a computer.";
+		case "refused":
+			return `The machine was not changed: ${change.reason}.`;
+		case "unconfirmed":
+			return "The machine may not have changed. Try again in a minute.";
+	}
+}

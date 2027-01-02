@@ -875,6 +875,7 @@ html[data-app-scheme="light"] .composer-control, html[data-app-scheme="light"] .
 html[data-app-scheme="light"] .composer-control:hover, html[data-app-scheme="light"] .composer-select:hover { background: rgba(0, 0, 0, 0.039); color: #141414; }
 html[data-app-scheme="light"] .composer-control:active { background: rgba(0, 0, 0, 0.078); }
 html[data-app-scheme="light"] .harness-select[data-state="open"] { background: rgba(0, 0, 0, 0.039); color: #141414; }
+html[data-app-scheme="light"] .machine-select[data-state="open"] { background: rgba(0, 0, 0, 0.039); color: #141414; }
 html[data-app-scheme="light"] .fast-control[aria-pressed="true"] { color: #141414; background: rgba(0, 0, 0, 0.094); border-color: rgba(0, 0, 0, 0.188); }
 html[data-app-scheme="light"] .send-face { background: #131313; color: #eaeaea; }
 html[data-app-scheme="light"] .send-face-stop { background: #131313; }

@@ -123,6 +123,10 @@ export default function RootLayout() {
 								options={{ ...sheet, sheetAllowedDetents: [0.65, 1] }}
 							/>
 							<Stack.Screen
+								name="machine"
+								options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
+							/>
+							<Stack.Screen
 								name="new"
 								options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
 							/>

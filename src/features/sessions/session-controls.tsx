@@ -19,6 +19,8 @@ interface SessionControlsProps {
 	/** Opens Settings to this computer's API keys (only when it is this one). */
 	onAddLocalKey?: () => void;
 	contextIndicator?: ReactNode;
+	/** The thread's machine size, beside the model. */
+	machine?: ReactNode;
 	connectionContent?: ReactNode;
 	harnessId: AgentProviderId;
 	onHarnessIdChange: (id: AgentProviderId) => void;
@@ -44,6 +46,7 @@ interface SessionControlsProps {
 
 export function SessionControls({
 	contextIndicator,
+	machine,
 	connectionContent,
 	harnessId,
 	onHarnessIdChange,
@@ -138,6 +141,7 @@ export function SessionControls({
 						onAlternateContextChange(false);
 					}}
 				/>
+				{machine}
 				<ModStatusItems />
 				{contextIndicator}
 			</div>

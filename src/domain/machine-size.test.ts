@@ -3,8 +3,12 @@ import {
 	DEFAULT_MACHINE_SIZE,
 	effectiveMachineResources,
 	MACHINE_SIZES,
+	type MachineSizeId,
+	machineChangeProblem,
+	machineFits,
 	machineSize,
 	machineSizeId,
+	machineSpecShort,
 	machineSpecText,
 } from "./machine-size";
 
@@ -67,4 +71,31 @@ it("says a machine size in words, the default when none is set", () => {
 	);
 	expect(machineSpecText()).toBe("Medium · 4 vCPU · 8 GiB RAM · 16 GiB disk");
 	expect(machineSpecText(null)).toBe(machineSpecText("medium"));
+});
+
+it("a person picks by CPUs and memory", () => {
+	expect(MACHINE_SIZES.map(({ id }) => machineSpecShort(id))).toEqual([
+		"2 CPUs · 4 GB",
+		"4 CPUs · 8 GB",
+		"4 CPUs · 16 GB",
+		"8 CPUs · 16 GB",
+	]);
+});
+
+it("offers every size to a new thread, and only as large or larger to one with a machine", () => {
+	const offered = (has: MachineSizeId | null) =>
+		MACHINE_SIZES.filter(({ id }) => machineFits(id, has)).map(({ id }) => id);
+	expect(offered(null)).toHaveLength(4);
+	expect(offered("medium")).toEqual(["medium", "large", "extra-large"]);
+	expect(offered("extra-large")).toEqual(["extra-large"]);
+});
+
+it("says why a machine is not the picked size, and nothing when it is", () => {
+	expect(machineChangeProblem({ kind: "first-start" })).toBeNull();
+	expect(
+		machineChangeProblem({ kind: "grown", fromGiB: 8, memoryGiB: 16 }),
+	).toBeNull();
+	expect(
+		machineChangeProblem({ kind: "refused", reason: "it is starting" }),
+	).toBe("The machine was not changed: it is starting.");
 });

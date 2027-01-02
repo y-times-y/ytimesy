@@ -33,3 +33,19 @@ export async function setThreadMachineSize(
 	);
 	return result.rows.length === 1;
 }
+
+/**
+ * The size a person picked with a first message, for a thread that has no
+ * machine yet. One that has a machine is resized instead (changeThreadMachine).
+ */
+export async function setFirstMachineSize(
+	userId: string,
+	sessionId: string,
+	size: MachineSizeId,
+): Promise<boolean> {
+	const result = await database().query(
+		"update agent_session set machine_size=$3 where id=$1 and user_id=$2 and parent_session_id is null and provider_ref is null returning id",
+		[sessionId, userId, size],
+	);
+	return result.rows.length === 1;
+}

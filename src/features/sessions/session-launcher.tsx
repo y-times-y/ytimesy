@@ -144,6 +144,10 @@ import {
 	ySquaredComposerKind,
 } from "#/domain/local-route";
 import {
+	DEFAULT_MACHINE_SIZE,
+	type MachineSizeId,
+} from "#/domain/machine-size";
+import {
 	type IncomingAttachment,
 	safeAttachmentName,
 } from "#/domain/message-attachment";
@@ -330,6 +334,7 @@ import {
 	writeComposerChoice,
 } from "./last-composer-choice";
 import { LOCAL_ENTRIES_CHANGED } from "./local-titles";
+import { MachineSizePicker } from "./machine-size-picker";
 import type { MemoryMarkerActions } from "./memory-markers";
 import { MentionPopover } from "./mention-popover";
 import {
@@ -452,6 +457,7 @@ export function SessionLauncher({
 	onOpenSettings,
 	setupPlaceholder,
 	branchless = false,
+	machine,
 	greeting = false,
 	headlineNote,
 	emptyState,
@@ -466,6 +472,13 @@ export function SessionLauncher({
 	mentionThreads?: readonly MentionThread[];
 	/** A chat without a branch of its own (Y²): no branch pill or picker. */
 	branchless?: boolean;
+	/** The thread's own machine in the cloud; absent where none can be picked. */
+	machine?: {
+		/** Its saved size; null when it takes the project's. */
+		readonly size: MachineSizeId | null;
+		/** Asks for another size; settles once the thread has it or was refused it. */
+		readonly onResize: (size: MachineSizeId) => Promise<void>;
+	};
 	/** The account is new: without a project the empty state asks for the first one. */
 	greeting?: boolean;
 	/** One line about the project under the headline; it may send a message. */
@@ -564,6 +577,8 @@ export function SessionLauncher({
 			readonly attachments?: readonly IncomingAttachment[];
 			/** The branch a new chat starts from, when the person picked one. */
 			readonly baseBranch?: string;
+			/** A new chat's machine size, when the person picked one. */
+			readonly machineSize?: MachineSizeId;
 			/** A new local chat: the computer and the folder it works in. */
 			readonly localPlace?: {
 				readonly deviceId: string;
@@ -1039,6 +1054,10 @@ export function SessionLauncher({
 		basePick && basePick.projectId === selectedProject?.id
 			? basePick.branch
 			: null;
+	/** The machine size picked for a new chat; its first message carries it. */
+	const [sizePick, setSizePick] = useState<MachineSizeId | null>(null);
+	/** The size an open chat's machine is being given. */
+	const [growingTo, setGrowingTo] = useState<MachineSizeId | null>(null);
 	/**
 	 * The last send that came back unsent. Sending the same message again reuses
 	 * its id, so a send the server did accept is not queued twice.
@@ -1843,6 +1862,27 @@ export function SessionLauncher({
 	/** The new chat is on the target computer, also while that has no model chosen for it. */
 	const placedOnTarget =
 		Boolean(target) && (localModelChosen || newChatPlace?.kind === "computer");
+	const onComputer =
+		(!followUpLayout && placedOnTarget) ||
+		// An open chat that runs on this or another computer has no cloud
+		// environment to set up: its project's setup card does not apply.
+		(followUpLayout &&
+			(ranLocally || placement.data?.place === "device" || sideOnComputer));
+	/** A computer's chats, a Super agent's and a side chat's have no machine of their own. */
+	const machineShown =
+		machine !== undefined &&
+		selectedProject !== undefined &&
+		!side &&
+		!branchless &&
+		!onComputer;
+	// What the thread has is the server's to say, once it says it.
+	const machineSizeShown =
+		growingTo ??
+		(followUpLayout
+			? (machine?.size ?? sizePick)
+			: (sizePick ?? machine?.size)) ??
+		selectedProject?.machineSize ??
+		DEFAULT_MACHINE_SIZE;
 	const goesWhereChosen =
 		followUpLayout ||
 		ySquaredKind !== null ||
@@ -2757,6 +2797,7 @@ export function SessionLauncher({
 		const reasoning = resolveReasoningLevel(selectedModel, reasoningId);
 		// Only a new chat's first message carries a base; the server ignores it later.
 		const startBranch = followUpLayout ? null : baseBranch;
+		const startSize = followUpLayout || !machineShown ? null : sizePick;
 		// A chat only this computer holds: its first message makes its record on
 		// the server (under the folder's project) and runs here, in the folder.
 		const firstSendPlace = placement.data
@@ -2864,6 +2905,7 @@ export function SessionLauncher({
 				},
 				...(encoded.length ? { attachments: encoded } : {}),
 				...(startBranch ? { baseBranch: startBranch } : {}),
+				...(startSize ? { machineSize: startSize } : {}),
 			})?.then((result) => {
 				letGo?.();
 				if (result !== "sent") unsend(result === "unsent");
@@ -3069,13 +3111,7 @@ export function SessionLauncher({
 			}}
 			currentBranch={session.selectedBranch}
 			branchless={branchless}
-			onComputer={
-				(!followUpLayout && placedOnTarget) ||
-				// An open chat that runs on this or another computer has no cloud
-				// environment to set up: its project's setup card does not apply.
-				(followUpLayout &&
-					(ranLocally || placement.data?.place === "device" || sideOnComputer))
-			}
+			onComputer={onComputer}
 		>
 			{!followUpLayout && !ySquaredKind && whereView.show ? (
 				<WhereItRuns
@@ -3773,6 +3809,21 @@ export function SessionLauncher({
 						<div className="session-toolbar" data-control="composer-toolbar">
 							<SessionControls
 								agentSessionId={session.agentSessionId}
+								machine={
+									machineShown && machine ? (
+										<MachineSizePicker
+											value={machineSizeShown}
+											has={followUpLayout ? machineSizeShown : null}
+											onChange={(size) => {
+												if (!followUpLayout) return setSizePick(size);
+												setGrowingTo(size);
+												void machine
+													.onResize(size)
+													.finally(() => setGrowingTo(null));
+											}}
+										/>
+									) : null
+								}
 								contextIndicator={
 									selectedTask ? (
 										// A sub-agent has its own context window: show its own.

@@ -490,6 +490,25 @@ def memory():
     back()
 
 
+def machine():
+    """How large a thread's machine is: picked for a new one, made larger at work."""
+    server("reset")
+    launch("What should we build?")
+    tap("Machine size: Medium, 4 CPUs · 8 GB")
+    see("8 CPUs · 16 GB")
+    shot("machine")
+    tap("Large, 4 CPUs · 16 GB")
+    see("Machine size: Large, 4 CPUs · 16 GB")
+    compose("Speed up the tests")
+    tap("Send")
+    until(lambda: any(chat.get("machineSize") == "large" for chat in server()["chats"]), "made large")
+    tap("Machine size: Large, 4 CPUs · 16 GB")
+    tap("Ultra, 8 CPUs · 16 GB")
+    until(lambda: any(chat.get("machineSize") == "extra-large" for chat in server()["chats"]), "made larger")
+    see("Machine size: Ultra, 8 CPUs · 16 GB")
+    shot("machine-thread")
+
+
 def preview():
     """The app an agent built, seen on the phone: asked for, opened, shared."""
     open_chat("Fix flaky checkout test")
@@ -952,7 +971,7 @@ def crash():
     assert set(told[-1]) == {"kind", "message", "stack", "build", "platform"}, told
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, issues, memory, preview, terminal, older, archive, notifications, update, app_update, crash, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, issues, memory, machine, preview, terminal, older, archive, notifications, update, app_update, crash, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]
