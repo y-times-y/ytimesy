@@ -68,7 +68,9 @@ export function keepLiveBox(
 		clearTimeout(timer);
 		timer = setTimeout(() => {
 			// Offline, or the system refused: once more, then at the next change.
-			sync().catch(() => {
+			sync().catch((cause) => {
+				// The phone's own log is the only place that can say why.
+				console.error("The box did not change:", cause);
 				if (after !== AGAIN_MS) soon(AGAIN_MS);
 			});
 		}, after);

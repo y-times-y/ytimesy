@@ -25,7 +25,8 @@ final class LockScreen: XCTestCase {
 		let text = String(data: try JSONSerialization.data(withJSONObject: box), encoding: .utf8)!
 		var url = URLComponents(string: server + "/__test/box")!
 		url.queryItems = [URLQueryItem(name: "is", value: text)]
-		_ = try Data(contentsOf: url.url!)
+		let told = String(data: try Data(contentsOf: url.url!), encoding: .utf8) ?? ""
+		XCTAssertTrue(told.contains("ok"), "the mock server refused the box: \(told)")
 	}
 
 	private func id(_ identifier: String) -> XCUIElement {
@@ -53,6 +54,14 @@ final class LockScreen: XCTestCase {
 		}
 	}
 
+	/// A question of the system's takes no tap while it fades in.
+	private func press(_ button: XCUIElement) {
+		for _ in 0..<4 where button.exists {
+			button.tap()
+			if button.waitForNonExistence(timeout: 5) { return }
+		}
+	}
+
 	func testBox() throws {
 		continueAfterFailure = false
 		let now = Date().timeIntervalSince1970 * 1000
@@ -69,7 +78,7 @@ final class LockScreen: XCTestCase {
 		if github.waitForExistence(timeout: 90) {
 			github.tap()
 			let go = springboard.buttons["Continue"]
-			if go.waitForExistence(timeout: 30) { go.tap() }
+			if go.waitForExistence(timeout: 30) { press(go) }
 		}
 		XCTAssertTrue(id("open-sidebar").waitForExistence(timeout: 90), "the app did not open")
 		picture("opened")
@@ -83,7 +92,7 @@ final class LockScreen: XCTestCase {
 		turnOn.tap()
 		let allow = springboard.buttons["Allow"]
 		XCTAssertTrue(allow.waitForExistence(timeout: 30), "the system did not ask about notifications")
-		allow.tap()
+		press(allow)
 		XCTAssertTrue(id("notify-working").waitForExistence(timeout: 30), "no switch for the box")
 		picture("settings")
 		try box("3 working, 1 needs you", 3, 1, three)

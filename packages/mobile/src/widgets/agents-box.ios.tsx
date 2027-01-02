@@ -161,15 +161,17 @@ function AgentsBox(box: LiveBox): LiveActivityLayout {
 			) : null}
 		</VStack>
 	);
-	const title = (
+	// The open island is 160 points high at most and cuts off the rest: four
+	// lines fit when what is above them stays beside the camera.
+	const heading = (text: string, color: string) => (
 		<Text
 			modifiers={[
 				font({ size: 14, weight: "semibold" }),
-				foregroundStyle(WHITE),
+				foregroundStyle(color),
 				lineLimit(1),
 			]}
 		>
-			{box.title}
+			{text}
 		</Text>
 	);
 	const count = (
@@ -194,7 +196,7 @@ function AgentsBox(box: LiveBox): LiveActivityLayout {
 			>
 				<HStack spacing={8}>
 					{mark(18, WHITE)}
-					{title}
+					{heading(box.title, WHITE)}
 					<Spacer />
 				</HStack>
 				{rows}
@@ -204,11 +206,20 @@ function AgentsBox(box: LiveBox): LiveActivityLayout {
 		compactTrailing: count,
 		minimal: box.needs ? mark(16, NEEDS) : count,
 		expandedLeading: (
-			<HStack modifiers={[padding({ leading: 6 })]}>{mark(20, WHITE)}</HStack>
+			<HStack spacing={7} modifiers={[padding({ leading: 6 })]}>
+				{mark(18, WHITE)}
+				{box.working || !box.needs
+					? heading(box.working ? `${box.working} working` : box.title, WHITE)
+					: null}
+			</HStack>
 		),
-		expandedCenter: title,
+		expandedTrailing: box.needs ? (
+			<HStack modifiers={[padding({ trailing: 6 })]}>
+				{heading(`${box.needs} need${box.needs > 1 ? "" : "s"} you`, NEEDS)}
+			</HStack>
+		) : null,
 		expandedBottom: (
-			<HStack modifiers={[padding({ horizontal: 6, top: 6 })]}>{rows}</HStack>
+			<HStack modifiers={[padding({ horizontal: 6, top: 4 })]}>{rows}</HStack>
 		),
 	};
 }
