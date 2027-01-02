@@ -10,6 +10,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
 	DEFAULT_ALLOWED_DOMAINS,
 	parseDomainList,
+	VM_NETWORK_CHOICES,
 	type VmNetworkMode,
 	type VmNetworkPolicy,
 	vmNetworkPolicy,
@@ -21,25 +22,6 @@ import {
 import { useAutoGrow } from "../app/use-auto-grow";
 import { readNetworkAccessFn, saveNetworkAccessFn } from "./network-access.fn";
 import { SettingsProblem } from "./settings-problem";
-
-const MODES: { id: VmNetworkMode; name: string; description: string }[] = [
-	{
-		id: "full",
-		name: "Full internet",
-		description: "Chat machines can reach any public address.",
-	},
-	{
-		id: "defaults",
-		name: "Common dependencies",
-		description:
-			"Package registries, GitHub, container registries and OS mirrors, plus your domains.",
-	},
-	{
-		id: "allowlist",
-		name: "Allowlist only",
-		description: "Only the domains you list below.",
-	},
-];
 
 /**
  * A typed form, so nothing is written ahead of the server: the form keeps
@@ -177,11 +159,11 @@ export function NetworkAccessView({
 				value={mode}
 				disabled={save.isPending}
 				onValueChange={(value) => {
-					const next = MODES.find((row) => row.id === value);
+					const next = VM_NETWORK_CHOICES.find((row) => row.id === value);
 					if (next) setMode(next.id);
 				}}
 			>
-				{MODES.map((row) => (
+				{VM_NETWORK_CHOICES.map((row) => (
 					<RadioGroup.Item
 						key={row.id}
 						value={row.id}

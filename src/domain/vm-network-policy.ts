@@ -17,6 +17,30 @@ import { z } from "zod";
  */
 export const VM_NETWORK_MODES = ["full", "defaults", "allowlist"] as const;
 export type VmNetworkMode = (typeof VM_NETWORK_MODES)[number];
+/** The modes as settings offer them. */
+export const VM_NETWORK_CHOICES: readonly {
+	readonly id: VmNetworkMode;
+	readonly name: string;
+	readonly description: string;
+}[] = [
+	{
+		id: "full",
+		name: "Full internet",
+		description: "Chat machines can reach any public address.",
+	},
+	{
+		id: "defaults",
+		name: "Common dependencies",
+		description:
+			"Package registries, GitHub, container registries and OS mirrors, plus your domains.",
+	},
+	{
+		id: "allowlist",
+		name: "Allowlist only",
+		description: "Only the domains you list below.",
+	},
+];
+
 export const DEFAULT_VM_NETWORK_MODE: VmNetworkMode = "full";
 export const MAX_PROJECT_DOMAINS = 50;
 

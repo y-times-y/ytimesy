@@ -340,6 +340,44 @@ final class Journeys: XCTestCase {
 		keep("setup-c3-cards-top")
 	}
 
+	/// A project's secrets, its machines and what they reach, set from the phone.
+	func test20ProjectSettings() throws {
+		arrive()
+		id("open-settings").tap()
+		XCTAssertTrue(element("Project settings").waitForExistence(timeout: 10))
+		element("Project settings").tap()
+		see("Full internet")
+		keep("setup-s1-project")
+		id("project-secrets").tap()
+		see("STRIPE_SECRET_KEY")
+		keep("setup-s2-secrets")
+		id("add-secret").tap()
+		XCTAssertTrue(id("secret-name").waitForExistence(timeout: 10))
+		id("secret-name").tap()
+		id("secret-name").typeText("RESEND_API_KEY")
+		id("secret-value").tap()
+		id("secret-value").typeText("re_12345678")
+		keep("setup-s3-add")
+		if !id("save-secret").isHittable { app.swipeUp() }
+		id("save-secret").tap()
+		see("5678")
+		let secrets = try read("state")["secrets"] as? [[String: Any]] ?? []
+		XCTAssertTrue(secrets.contains { $0["name"] as? String == "RESEND_API_KEY" && $0["kind"] as? String == "runtime" })
+		XCTAssertFalse(element("re_12345678").exists, "the value is on screen")
+		element("STRIPE_SECRET_KEY").tap()
+		app.buttons["Remove"].firstMatch.tap()
+		app.alerts.buttons["Remove"].tap()
+		XCTAssertTrue(element("STRIPE_SECRET_KEY").waitForNonExistence(timeout: 10))
+		app.navigationBars.buttons.firstMatch.tap()
+		element("Internet access").tap()
+		see("Allowlist only")
+		keep("setup-s4-network")
+		app.navigationBars.buttons.firstMatch.tap()
+		element("Machine setup").tap()
+		see("Environment ready")
+		keep("setup-s5-machine")
+	}
+
 	/// A thread's files on a machine that was asleep, and its changes.
 	func test12Files() throws {
 		arrive()

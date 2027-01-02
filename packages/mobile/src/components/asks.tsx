@@ -1,4 +1,4 @@
-import { Eye, EyeOff } from "lucide-react-native";
+import { Check } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
 import {
@@ -18,8 +18,11 @@ import {
 import { answersGiven } from "@/lib/answers";
 import { call, errorMessage } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
+import { secretsCardNote, secretsCardTitle } from "@/lib/project-settings";
 import { color, radius, space, type } from "@/lib/theme";
-import { Button, Card, ErrorNote, IconButton, Press, Txt } from "./ui";
+import { saveSecret } from "@/stores/project-settings";
+import { SecretField } from "./secret-field";
+import { Button, Card, ErrorNote, Icon, Press, Txt } from "./ui";
 
 /** Sends the person's answer; false when it did not go. */
 export type Answer = (text: string) => Promise<boolean>;
@@ -150,85 +153,98 @@ export function SecretsCard({
 	answer: Answer;
 }) {
 	const [values, setValues] = useState<Readonly<Record<string, string>>>({});
-	const [shown, setShown] = useState<readonly string[]>([]);
 	const [saved, setSaved] = useState<readonly string[]>([]);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const filled = secrets.filter(({ name }) => values[name]?.trim());
+	const filled = secrets.filter(
+		({ name }) => values[name]?.trim() && !saved.includes(name),
+	);
 
 	const submit = async (given: readonly RequestedSecret[]) => {
 		setBusy(true);
 		setError(null);
-		const done = [...saved];
-		try {
-			for (const { name, secretKind } of given) {
-				if (done.includes(name)) continue;
-				const value = values[name]?.trim();
-				await call("saveSecret", { projectId, name, value, kind: secretKind });
-				done.push(name);
-				setSaved([...done]);
-			}
-			const skipped = secrets
-				.map(({ name }) => name)
-				.filter((name) => !done.includes(name));
-			if (await answer(secretsAnsweredText(done, skipped))) setValues({});
-		} catch (cause) {
-			setError(errorMessage(cause));
-		} finally {
-			setBusy(false);
-		}
+		const answers = await Promise.allSettled(
+			given.map(({ name, secretKind }) =>
+				saveSecret(projectId, {
+					name,
+					value: values[name] ?? "",
+					kind: secretKind,
+				}),
+			),
+		);
+		const done = [
+			...saved,
+			...given
+				.filter((_, index) => answers[index]?.status === "fulfilled")
+				.map(({ name }) => name),
+		];
+		setSaved(done);
+		// One that is saved is not kept on screen or in memory.
+		setValues((before) =>
+			Object.fromEntries(
+				Object.entries(before).filter(([name]) => !done.includes(name)),
+			),
+		);
+		const refused = answers.find((result) => result.status === "rejected");
+		if (refused) setError(errorMessage(refused.reason));
+		else
+			await answer(
+				secretsAnsweredText(
+					done,
+					secrets
+						.map(({ name }) => name)
+						.filter((name) => !done.includes(name)),
+				),
+			);
+		setBusy(false);
 	};
 
 	return (
 		<Card testID="secrets-card">
 			<Txt size="body" tone="strong" weight="600">
-				{secrets.length === 1 ? "A secret is needed" : "Secrets are needed"}
+				{secretsCardTitle(secrets)}
 			</Txt>
-			{secrets.map(({ name, reason }) => {
-				const visible = shown.includes(name);
-				return (
-					<View key={name} style={styles.question}>
-						<Txt size="code">{name}</Txt>
-						{reason ? (
-							<Txt size="small" tone="secondary">
-								{reason}
-							</Txt>
+			{secrets.map(({ name, reason, replace }) => (
+				<View key={name} style={styles.question}>
+					<View style={styles.secretName}>
+						<Txt size="code" style={styles.shrink}>
+							{name}
+						</Txt>
+						{saved.includes(name) ? (
+							<View style={styles.saved}>
+								<Icon of={Check} size={15} tint={color.success} />
+								<Txt size="small" tone="success">
+									Saved
+								</Txt>
+							</View>
 						) : null}
-						<View style={styles.secret}>
-							<TextInput
-								accessibilityLabel={name}
-								autoCapitalize="none"
-								autoComplete="off"
-								autoCorrect={false}
-								editable={!busy}
-								keyboardAppearance="dark"
-								maxFontSizeMultiplier={1.6}
-								onChangeText={(value) =>
-									setValues((before) => ({ ...before, [name]: value }))
-								}
-								placeholder="Paste the value"
-								placeholderTextColor={color.muted}
-								secureTextEntry={!visible}
-								style={styles.secretInput}
-								value={values[name] ?? ""}
-							/>
-							<IconButton
-								icon={visible ? EyeOff : Eye}
-								label={visible ? "Hide value" : "Show value"}
-								onPress={() =>
-									setShown(
-										visible
-											? shown.filter((other) => other !== name)
-											: [...shown, name],
-									)
-								}
-								size={18}
-								tint={color.muted}
-							/>
-						</View>
 					</View>
-				);
-			})}
+					{reason ? (
+						<Txt size="small" tone="secondary">
+							{reason}
+						</Txt>
+					) : null}
+					{saved.includes(name) ? null : (
+						<SecretField
+							disabled={busy}
+							label={name}
+							onChange={(value) =>
+								setValues((before) => ({ ...before, [name]: value }))
+							}
+							placeholder={replace ? "Paste the new value" : "Paste the value"}
+							value={values[name] ?? ""}
+						/>
+					)}
+					{replace && !saved.includes(name) ? (
+						<Txt size="small" tone="muted">
+							Replaces the current value.
+						</Txt>
+					) : null}
+				</View>
+			))}
+			<Txt size="small" tone="muted">
+				{secretsCardNote(secrets)}
+			</Txt>
 			{error ? <ErrorNote message={error} /> : null}
 			<View style={styles.actions}>
 				<Button
@@ -240,10 +256,17 @@ export function SecretsCard({
 				/>
 				<Button
 					busy={busy}
-					disabled={!filled.length}
+					disabled={!filled.length && !saved.length}
 					onPress={() => submit(filled)}
 					style={styles.action}
-					title="Save"
+					title={
+						// Saved, but the agent was not told: a refused answer goes again.
+						!filled.length && saved.length
+							? "Continue"
+							: secrets.every(({ replace }) => replace)
+								? "Replace"
+								: "Save"
+					}
 				/>
 			</View>
 		</Card>
@@ -364,22 +387,14 @@ const styles = StyleSheet.create({
 		paddingHorizontal: space.md,
 		paddingVertical: space.md,
 	},
-	secret: {
+	secretName: {
 		alignItems: "center",
-		backgroundColor: color.code,
-		borderColor: color.line,
-		borderRadius: radius.md,
-		borderWidth: 1,
 		flexDirection: "row",
-		paddingRight: space.xs,
+		gap: space.sm,
+		justifyContent: "space-between",
 	},
-	secretInput: {
-		...type.code,
-		color: color.text,
-		flex: 1,
-		minHeight: 46,
-		paddingHorizontal: space.md,
-	},
+	shrink: { flexShrink: 1 },
+	saved: { alignItems: "center", flexDirection: "row", gap: space.xs },
 	actions: { flexDirection: "row", gap: space.sm },
 	action: { flex: 1 },
 });

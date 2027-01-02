@@ -25,6 +25,7 @@ const PAGES = [
 ] as const;
 
 const SCREENS = [
+	{ title: "Project settings", path: "/project" },
 	{ title: "AI plans", path: "/plans" },
 	{ title: "Archived", path: "/archived" },
 ] as const;

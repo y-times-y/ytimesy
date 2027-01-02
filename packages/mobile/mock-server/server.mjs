@@ -55,7 +55,16 @@ const functions = new Map(
 		[PUSHES, "pushApprovalStatusFn", "POST"],
 		[PUSHES, "pushApprovedChangeFn", "POST"],
 		[PUSHES, "cancelPushApprovalFn", "POST"],
+		["src/features/workspace/project-secrets.fn.ts", "listProjectSecretsFn", "GET"],
 		["src/features/workspace/project-secrets.fn.ts", "saveProjectSecretFn", "POST"],
+		["src/features/workspace/project-secrets.fn.ts", "deleteProjectSecretFn", "POST"],
+		["src/features/workspace/project-secrets.fn.ts", "listAccountSecretsFn", "GET"],
+		["src/features/workspace/project-secrets.fn.ts", "deleteAccountSecretFn", "POST"],
+		["src/features/workspace/network-access.fn.ts", "readNetworkAccessFn", "GET"],
+		["src/features/workspace/network-access.fn.ts", "saveNetworkAccessFn", "POST"],
+		["src/features/workspace/default-branch-push.fn.ts", "readDefaultBranchPushFn", "GET"],
+		["src/features/workspace/default-branch-push.fn.ts", "saveDefaultBranchPushFn", "POST"],
+		["src/features/workspace/machine-size.fn.ts", "saveMachineSizeFn", "POST"],
 		[SESSIONS, "getOlderSessionItems", "GET"],
 		[SESSIONS, "sendCodexSessionTask", "POST"],
 		[SESSIONS, "stopCodexSessionTurn", "POST"],
@@ -145,7 +154,14 @@ function seed() {
 		],
 		chats: new Map(),
 		archived: [],
-		secrets: [],
+		secrets: [
+			{ id: "s1", projectId: web, name: "STRIPE_SECRET_KEY", kind: "runtime", hint: "••••9fTz", updatedAt: minutesAgo(9000) },
+			{ id: "s2", projectId: web, name: "MAIL_FROM", kind: "environment", hint: "••••.com", updatedAt: minutesAgo(9000) },
+		],
+		sharedSecrets: [{ id: "a1", name: "NPM_TOKEN", kind: "build", hint: "••••k2Lw", updatedAt: minutesAgo(90000) }],
+		network: { mode: "full", domains: [] },
+		directPush: false,
+		setupFailed: false,
 		merged: new Set(),
 		pulls: PULLS(),
 		issues: ISSUES(),
@@ -923,8 +939,33 @@ function callFunction(name, data) {
 			return answerPush(chatFor(), data.itemId, { answer: "cancelled", detail: "" });
 		case "saveProjectSecretFn":
 			if (!data.name || !data.value) throw new Error("Enter a value.");
-			state.secrets.push({ projectId: data.projectId, name: data.name, kind: data.kind });
-			return null;
+			if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(data.name)) throw new Error("Secret names must be uppercase letters, digits, and underscores.");
+			state.secrets = state.secrets.filter(({ name, projectId }) => name !== data.name || projectId !== data.projectId);
+			state.secrets.push({ id: `s-${data.name}`, projectId: data.projectId, name: data.name, kind: data.kind, hint: `••••${data.value.slice(-4)}`, updatedAt: new Date().toISOString() });
+			return state.secrets.filter(({ projectId }) => projectId === data.projectId);
+		case "listProjectSecretsFn":
+			return state.secrets.filter(({ projectId }) => projectId === data.projectId);
+		case "deleteProjectSecretFn":
+			state.secrets = state.secrets.filter(({ id }) => id !== data.secretId);
+			return state.secrets.filter(({ projectId }) => projectId === data.projectId);
+		case "listAccountSecretsFn":
+			return state.sharedSecrets;
+		case "deleteAccountSecretFn":
+			state.sharedSecrets = state.sharedSecrets.filter(({ id }) => id !== data.secretId);
+			return state.sharedSecrets;
+		case "readNetworkAccessFn":
+			return state.network;
+		case "saveNetworkAccessFn":
+			state.network = data.policy;
+			return state.network;
+		case "readDefaultBranchPushFn":
+			return { allowed: state.directPush };
+		case "saveDefaultBranchPushFn":
+			state.directPush = data.allowed;
+			return { allowed: data.allowed };
+		case "saveMachineSizeFn":
+			state.projects.find(({ id }) => id === data.projectId).machineSize = data.size;
+			return data.size;
 		case "sendCodexSessionTask": {
 			if (typeof data.text !== "string" || typeof data.modelId !== "string") throw new Error("Write a message first.");
 			if (/fail/i.test(data.text)) throw new Error("The model is not available right now.");
@@ -1074,6 +1115,7 @@ const server = createServer(async (request, response) => {
 		if (url.searchParams.has("cards")) seedCards();
 		state.asleep = url.searchParams.get("machine") === "asleep";
 		state.newer = url.searchParams.has("newer");
+		state.setupFailed = url.searchParams.get("setup") === "failed";
 		state.crash = url.searchParams.get("crash");
 		state.appUpdate = pickUpdate(url.searchParams.get("update"));
 		state.strict = url.searchParams.get("region") === "strict";
@@ -1086,6 +1128,11 @@ const server = createServer(async (request, response) => {
 		return send(response, 200, {
 			requests: state.requests,
 			secrets: state.secrets,
+			sharedSecrets: state.sharedSecrets,
+			network: state.network,
+			directPush: state.directPush,
+			setupFailed: state.setupFailed,
+			sizes: state.projects.map(({ machineSize }) => machineSize ?? null),
 			merged: [...state.merged],
 			pulls: state.pulls.map(({ number, state: how, reviews, conversation }) => ({ number, state: how, reviews, said: conversation.map((entry) => entry.body) })),
 			issues: state.issues,
@@ -1274,6 +1321,16 @@ const server = createServer(async (request, response) => {
 		const repository = [...REPOSITORIES, ...state.made].find(({ repositoryId }) => repositoryId === asked.repositoryId);
 		if (!repository || repository.defaultBranch !== asked.branch) return send(response, 400, { error: "Invalid request." });
 		return send(response, 200, addProject(repository));
+	}
+	if (url.pathname === "/api/workspaces" || url.pathname === "/api/workspaces/retry") {
+		if (request.method === "POST") state.setupFailed = false;
+		const at = new Date(Date.now() - 7_200_000).toISOString();
+		const failure = { step: "Installing dependencies", command: "pnpm install", exitCode: 1, output: "ERR_PNPM_FETCH_401  GET https://npm.acme.dev/ui: Unauthorized" };
+		return send(response, 200, {
+			id: "workspace-web", projectId: state.projects[0]?.id, status: state.setupFailed ? "failed" : "ready", errorMessage: null, updatedAt: at,
+			build: { id: "build", status: state.setupFailed ? "failed" : "ready", rebuild: false, startedAt: at, completedAt: at, errorMessage: null, failure: state.setupFailed ? failure : null },
+			setup: null,
+		});
 	}
 	// What the box on an iPhone's Lock Screen shows.
 	if (url.pathname === "/api/phone/agents")

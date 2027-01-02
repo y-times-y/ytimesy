@@ -305,6 +305,22 @@ export function Sidebar({
 										<Press
 											accessibilityState={{ selected }}
 											key={entry?.id ?? "all"}
+											accessibilityHint={
+												entry && !entry.computer
+													? "Long press for project settings"
+													: undefined
+											}
+											onLongPress={
+												entry && !entry.computer
+													? () => {
+															haptic("select");
+															router.push({
+																pathname: "/project",
+																params: { projectId: entry.id },
+															});
+														}
+													: undefined
+											}
 											onPress={() => {
 												haptic("select");
 												setOnly(entry?.id ?? null);

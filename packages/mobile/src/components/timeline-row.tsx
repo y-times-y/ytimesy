@@ -23,6 +23,10 @@ import { memo, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { pendingPlanId } from "#/domain/agent-plan";
 import { chatEvent } from "#/domain/chat-event";
+import {
+	isSetupRequestMessage,
+	PROJECT_SETUP_NAME,
+} from "#/domain/environment-setup";
 import { pushApprovalOutcome } from "#/domain/push-approval";
 import {
 	requestedSecrets,
@@ -90,6 +94,8 @@ function Item({
 			// Nobody typed it: a command ended, a wake fired.
 			const event = chatEvent(item);
 			if (event) return <Line text={event.title} />;
+			if (isSetupRequestMessage(item.text))
+				return <Line text={PROJECT_SETUP_NAME} />;
 			return <UserMessage chat={chat} item={item} />;
 		}
 		case "agentMessage":

@@ -238,8 +238,7 @@ def secret():
     shot("secret")
     back()
     tap("Save")
-    until(lambda: server()["secrets"], "secret saved")
-    assert [s["name"] for s in server()["secrets"]] == ["RESEND_API_KEY"], server()["secrets"]
+    until(lambda: any(s["name"] == "RESEND_API_KEY" for s in server()["secrets"]), "secret saved")
 
 
 def push():
@@ -582,6 +581,105 @@ def machine():
     until(lambda: any(chat.get("machineSize") == "extra-large" for chat in server()["chats"]), "made larger")
     see("Machine size: Ultra, 8 CPUs · 16 GB")
     shot("machine-thread")
+
+
+def project_settings():
+    """A project's secrets, machines, network and pushes, all set from the phone."""
+    server("reset")
+    launch("What should we build?")
+    open_sidebar()
+    tap("Settings")
+    tap("Project settings")
+    see("acme/web")
+    see("Full internet")
+    see("Ready")
+    shot("project")
+    tap("Allow pushes to main without asking", last=True)
+    until(lambda: server()["directPush"] is True, "pushes allowed")
+
+    tap("Secrets")
+    see("STRIPE_SECRET_KEY")
+    see("Shared with all projects")
+    shot("secrets")
+    tap("Add secret")
+    see("Runtime secret")
+    write("resend-api key")
+    see("RESEND_API_KEY")
+    tap("Value")
+    write("re_12345678")
+    shot("secret-new")
+    back()  # Puts the keyboard away.
+    tap("Save secret")
+    until(lambda: any(s["name"] == "RESEND_API_KEY" and s["kind"] == "runtime" and s["hint"].endswith("5678") for s in server()["secrets"]), "added")
+    see("5678")
+    assert not any("re_12345678" in t for t in texts()), "the value is on screen"
+    tap("MAIL_FROM")
+    see("Replace value")
+    shot("secret-menu")
+    tap("Replace value")
+    see("Replaces the current value.")
+    tap("Value")
+    write("shop@acme.dev")
+    back()
+    tap("Replace", last=True)
+    until(lambda: any(s["name"] == "MAIL_FROM" and s["kind"] == "environment" and s["hint"].endswith(".dev") for s in server()["secrets"]), "replaced, still a setting")
+    see(".dev")
+    tap("STRIPE_SECRET_KEY")
+    tap("Remove")
+    see("Remove STRIPE_SECRET_KEY?")
+    tap("REMOVE")
+    gone("STRIPE_SECRET_KEY")
+    assert not any(s["name"] == "STRIPE_SECRET_KEY" for s in server()["secrets"])
+    tap("NPM_TOKEN")
+    tap("Remove")
+    see("No project will have it")
+    tap("REMOVE")
+    gone("Shared with all projects")
+    back()
+
+    tap("Machine size")
+    tap("Large, 4 CPUs · 16 GB")
+    until(lambda: server()["sizes"][0] == "large", "the project's size")
+    see("Large")
+
+    tap("Internet access")
+    tap("Allowlist only")
+    tap("Allowed domains", last=True)
+    write("not_a_domain")
+    back()
+    tap("Save")
+    see("is not a domain")
+    assert server()["network"]["mode"] == "full"
+    shot("network")
+    tap("not_a_domain")
+    adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *["KEYCODE_DEL"] * 14)
+    write("api.resend.com")
+    back()
+    tap("Save")
+    until(lambda: server()["network"] == {"mode": "allowlist", "domains": ["api.resend.com"]}, "the allowlist")
+    back()
+    see("Allowlist only")
+
+
+def machine_setup():
+    """A setup that failed says why, is tried again, and an agent can redo it."""
+    server("reset?setup=failed")
+    launch("What should we build?")
+    open_sidebar()
+    tap("Settings")
+    tap("Project settings")
+    see("Failed")
+    tap("Machine setup")
+    see("ERR_PNPM_FETCH_401")
+    shot("setup-failed")
+    tap("Retry")
+    see("Environment ready")
+    shot("setup")
+    tap("Rerun setup")
+    until(lambda: chat("Set up"), "the setup's thread")
+    see("Set up project")
+    assert not any("The machine already cloned it" in t for t in texts()), "the whole request is shown"
+    shot("setup-thread")
 
 
 def preview():
@@ -1075,7 +1173,7 @@ def crash():
     assert set(told[-1]) == {"kind", "message", "stack", "build", "platform"}, told
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, made_on_github, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, pulls, issues, memory, machine, preview, terminal, older, archive, notifications, update, app_update, crash, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, cards, changes, new_thread, setup, sidebar, add_project, approve_creation, made_on_github, files, queued, computer, computer_off, computer_denied, asleep_changes, refused_message, merge, pulls, issues, memory, machine, project_settings, machine_setup, preview, terminal, older, archive, notifications, update, app_update, crash, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]
