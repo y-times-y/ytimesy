@@ -44,6 +44,15 @@ final class LockScreen: XCTestCase {
 		sleep(2)
 	}
 
+	/// A tap on a sheet that still slides up lands where the button was.
+	private func still(_ element: XCUIElement) {
+		var before = CGRect.null
+		for _ in 0..<20 where element.frame != before {
+			before = element.frame
+			sleep(1)
+		}
+	}
+
 	func testBox() throws {
 		continueAfterFailure = false
 		let now = Date().timeIntervalSince1970 * 1000
@@ -69,11 +78,12 @@ final class LockScreen: XCTestCase {
 		usleep(700_000)
 		id("open-settings").tap()
 		let turnOn = id("allow-notifications")
-		for _ in 0..<5 where !turnOn.isHittable { app.swipeUp() }
-		XCTAssertTrue(turnOn.exists, "no way to turn notifications on")
+		XCTAssertTrue(turnOn.waitForExistence(timeout: 30), "no way to turn notifications on")
+		still(turnOn)
 		turnOn.tap()
 		let allow = springboard.buttons["Allow"]
-		if allow.waitForExistence(timeout: 30) { allow.tap() }
+		XCTAssertTrue(allow.waitForExistence(timeout: 30), "the system did not ask about notifications")
+		allow.tap()
 		XCTAssertTrue(id("notify-working").waitForExistence(timeout: 30), "no switch for the box")
 		picture("settings")
 		try box("3 working, 1 needs you", 3, 1, three)
