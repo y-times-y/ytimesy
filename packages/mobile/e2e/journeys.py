@@ -935,6 +935,8 @@ def notifications():
     tap("Your agent is done", last=True)
     until(lambda: server()["phone"]["finished"] is False, "the switch reached the server")
     assert server()["phone"]["needsYou"] is True, server()["phone"]
+    tap("Agents at work", last=True)
+    until(lambda: server()["phone"]["working"] is False, "the agents switch reached the server")
 
 
 def delete_account():

@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 const phone = vi.hoisted(() => ({
 	answer: { status: "denied", granted: false, canAskAgain: true },
 	asked: 0,
+	dismissed: [] as string[],
 	next: { status: "granted", granted: true, canAskAgain: true },
 	stored: new Map<string, unknown>(),
 }));
@@ -17,6 +18,7 @@ vi.mock("expo-notifications", () => ({
 		phone.answer = phone.next;
 		return phone.answer;
 	},
+	dismissNotificationAsync: async (id: string) => phone.dismissed.push(id),
 	getExpoPushTokenAsync: async () => ({ data: "ExponentPushToken[x]" }),
 }));
 vi.mock("expo-router", () => ({ router: {} }));
@@ -95,4 +97,20 @@ test("a phone that allows them is not asked", async () => {
 	await settle();
 	expect(phone.asked).toBe(0);
 	expect(useNotifications.getState().allowed).toBe(true);
+});
+
+test("an Android phone is shown the agents at work, until that is turned off", async () => {
+	phone.answer = phone.next;
+	const { allowNotifications, putJson, setNotifications } = await start();
+	await allowNotifications();
+	expect(putJson).toHaveBeenLastCalledWith(
+		expect.any(String),
+		expect.objectContaining({ working: true }),
+	);
+	await setNotifications({ working: false });
+	expect(putJson).toHaveBeenLastCalledWith(
+		expect.any(String),
+		expect.objectContaining({ needsYou: true, working: false }),
+	);
+	expect(phone.dismissed).toEqual(["agents"]);
 });

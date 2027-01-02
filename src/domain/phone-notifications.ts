@@ -17,6 +17,8 @@ export const PHONE_NOTIFICATION_CHANNEL = "threads";
 export const phoneNotificationSettings = z.object({
 	needsYou: z.boolean(),
 	finished: z.boolean(),
+	/** The one quiet notification of every agent (phone-agents.ts). */
+	working: z.boolean().default(false),
 });
 export type PhoneNotificationSettings = z.infer<
 	typeof phoneNotificationSettings
@@ -51,7 +53,7 @@ export type EndedThread = NotificationThread & {
 };
 
 export type PhoneNotice = {
-	readonly setting: keyof PhoneNotificationSettings;
+	readonly setting: "needsYou" | "finished";
 	readonly title: string;
 	readonly body: string;
 	readonly thread: NotificationThread;

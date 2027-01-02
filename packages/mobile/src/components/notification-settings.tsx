@@ -6,9 +6,23 @@ import { errorMessage } from "@/lib/api";
 import { space } from "@/lib/theme";
 import {
 	allowNotifications,
+	SHOWS_AGENTS,
 	setNotifications,
 	useNotifications,
 } from "@/stores/notifications";
+
+const SWITCHES = [
+	...NOTICE_SWITCHES,
+	...(SHOWS_AGENTS
+		? [
+				{
+					setting: "working",
+					title: "Agents at work",
+					hint: "One silent list on your Lock Screen",
+				} as const,
+			]
+		: []),
+];
 
 /** Which threads the phone tells about, or the way to let it. */
 export function NotificationSettings() {
@@ -24,7 +38,7 @@ export function NotificationSettings() {
 				Notifications
 			</Txt>
 			{state.allowed ? (
-				NOTICE_SWITCHES.map(({ setting, title, hint }) => (
+				SWITCHES.map(({ setting, title, hint }) => (
 					<View key={setting} style={styles.row}>
 						<View style={styles.grow}>
 							<Txt size="row">{title}</Txt>

@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import { useEffect } from "react";
 import { AppState, Linking, Platform } from "react-native";
 import { create } from "zustand";
+import { PHONE_AGENTS_CHANNEL, PHONE_AGENTS_TAG } from "#/domain/phone-agents";
 import {
 	type NotificationThread,
 	notificationThread,
@@ -21,7 +22,13 @@ import { openChat, useHere } from "./here";
 const SETTINGS_KEY = "notifications";
 /** Whether this app asked by itself: it does so once. */
 const ASKED_KEY = "notifications-asked";
-const DEFAULTS: PhoneNotificationSettings = { needsYou: true, finished: true };
+/** Android replaces a notification in place; an iPhone would stack them. */
+export const SHOWS_AGENTS = Platform.OS === "android";
+const DEFAULTS: PhoneNotificationSettings = {
+	needsYou: true,
+	finished: true,
+	working: SHOWS_AGENTS,
+};
 
 /** The Expo project whose push service reaches this build; none, no notifications. */
 const projectId: unknown = Constants.expoConfig?.extra?.eas?.projectId;
@@ -56,11 +63,12 @@ async function register() {
 	if (!useNotifications.getState().allowed || !useApp.getState().signedIn)
 		return;
 	const token = await pushToken();
-	const { needsYou, finished } = useNotifications.getState();
+	const { needsYou, finished, working } = useNotifications.getState();
 	await putJson(PHONE_NOTIFICATIONS_PATH, {
 		token,
 		needsYou,
 		finished,
+		working,
 	} satisfies PhoneRegistration);
 }
 
@@ -88,8 +96,8 @@ export function offerNotifications() {
 export async function setNotifications(
 	change: Partial<PhoneNotificationSettings>,
 ) {
-	const { needsYou, finished } = useNotifications.getState();
-	const before = { needsYou, finished };
+	const { needsYou, finished, working } = useNotifications.getState();
+	const before = { needsYou, finished, working };
 	const next = { ...before, ...change };
 	useNotifications.setState(next);
 	try {
@@ -99,6 +107,8 @@ export async function setNotifications(
 		useNotifications.setState(before);
 		throw error;
 	}
+	if (change.working === false)
+		await Notifications.dismissNotificationAsync(PHONE_AGENTS_TAG);
 }
 
 /** The system asks once; after a no, its own settings have the switch. */
@@ -136,10 +146,11 @@ export function useThreadNotifications(signedIn: boolean) {
 		Notifications.setNotificationHandler({
 			handleNotification: async (notification) => {
 				const show = !onScreen(threadOf(notification));
+				const agents = notification.request.identifier === PHONE_AGENTS_TAG;
 				return {
-					shouldShowBanner: show,
+					shouldShowBanner: show && !agents,
 					shouldShowList: show,
-					shouldPlaySound: show,
+					shouldPlaySound: show && !agents,
 					shouldSetBadge: false,
 				};
 			},
@@ -149,13 +160,23 @@ export function useThreadNotifications(signedIn: boolean) {
 			const { chatId } = useHere.getState();
 			if (chatId) quietly(clearNotificationsOf(chatId));
 		};
-		if (Platform.OS === "android")
+		if (Platform.OS === "android") {
+			quietly(
+				Notifications.setNotificationChannelAsync(PHONE_AGENTS_CHANNEL, {
+					name: "Agents at work",
+					importance: Notifications.AndroidImportance.LOW,
+					lockscreenVisibility:
+						Notifications.AndroidNotificationVisibility.PUBLIC,
+					showBadge: false,
+				}),
+			);
 			quietly(
 				Notifications.setNotificationChannelAsync(PHONE_NOTIFICATION_CHANNEL, {
 					name: "Threads",
 					importance: Notifications.AndroidImportance.HIGH,
 				}),
 			);
+		}
 		arrive();
 		openFrom(Notifications.getLastNotificationResponse());
 		const listeners = [
