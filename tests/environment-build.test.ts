@@ -63,6 +63,7 @@ beforeAll(async () => {
 		"20261004020000_project_machine_size.sql",
 		"20261205000000_local_folder_project.sql",
 		"20261224230000_workspace_template_resources.sql",
+		"20270102090000_repository_folder.sql",
 	])
 		await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
 	await db.exec(

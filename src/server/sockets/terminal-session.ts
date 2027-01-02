@@ -1,4 +1,5 @@
 import { publicFailureMessage } from "#/domain/project-workspace";
+import { primaryRepository } from "#/domain/projects";
 import {
 	clampPtySize,
 	parseTerminalClientMessage,
@@ -41,7 +42,7 @@ export async function runTerminalSession(
 			userId: user.id,
 			projectId,
 			sessionId: url.searchParams.get("sessionId")?.trim() || undefined,
-			fullName: project.fullName,
+			repository: primaryRepository(project),
 			cols: size.cols,
 			rows: size.rows,
 			onData: (data) => {

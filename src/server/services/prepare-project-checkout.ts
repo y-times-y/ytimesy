@@ -31,6 +31,8 @@ export async function prepareProjectCheckout(input: {
 	readonly host: ProjectCheckoutHost;
 	readonly owner: string;
 	readonly name: string;
+	/** Its folder under `home` (checkoutFolder). */
+	readonly folder: string;
 	readonly branch: string;
 	readonly workingBranch: string;
 	readonly installationId: number | string;
@@ -40,7 +42,7 @@ export async function prepareProjectCheckout(input: {
 	readonly install?: boolean;
 	readonly commit?: string;
 }) {
-	const directory = projectCheckoutPath(input.home, input.name);
+	const directory = projectCheckoutPath(input.home, input.folder);
 	if (input.commit && !/^[a-f0-9]{40}$/i.test(input.commit))
 		throw new Error("Invalid repository revision.");
 	const exists = await input.host.exec(

@@ -7,7 +7,8 @@ import {
 } from "freestyle";
 import type { PoolClient } from "pg";
 import { agentSessionMachineSlug } from "#/domain/agent-session";
-import { repositoriesForProject } from "#/domain/projects";
+import { projectCheckoutPath } from "#/domain/project-checkout";
+import { checkoutFolder, repositoriesForProject } from "#/domain/projects";
 import {
 	snapshotSupportsRetention,
 	WORKSPACE_RECYCLE_IDLE_SECONDS,
@@ -15,7 +16,6 @@ import {
 } from "#/domain/workspace-retention";
 import { database } from "../database";
 import { projectForOwner } from "../projects";
-import { repositoryDirectory } from "../repository-setup";
 import { productCreateVmFields } from "./product-vm";
 import { scrubAgentSecrets } from "./scrub-agent-secrets";
 import { sessionSlugMatch } from "./slug-sql";
@@ -458,7 +458,7 @@ export async function recycleWorkspace(client: Freestyle, sessionId: string) {
 			);
 			if (!project) throw new Error("Recovery project is unavailable.");
 			const roots = repositoriesForProject(project).map((repo) =>
-				repositoryDirectory(repo.fullName),
+				projectCheckoutPath("/home/ubuntu", checkoutFolder(repo)),
 			);
 			const digest = await captureSourceTree(
 				connection,

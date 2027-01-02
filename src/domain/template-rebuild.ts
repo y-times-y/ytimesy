@@ -16,7 +16,13 @@ export const TEMPLATE_REBUILDING_MESSAGE =
 /** A build this recent already answers the need; a second request would only add noise. */
 export const TEMPLATE_REBUILD_COOLDOWN_MS = 5 * 60_000;
 
+/** After this many failed builds in a row, chats ask for another only once a day (Retry and a new commit still build). */
+export const TEMPLATE_REBUILD_FAILURES = 3;
+const TEMPLATE_REBUILD_FAILING_COOLDOWN_MS = 24 * 60 * 60_000;
+
 export function shouldRequestTemplateRebuild(input: {
+	/** Builds that failed since the last one that worked. */
+	readonly failedInARow?: number;
 	readonly runningBuild: boolean;
 	readonly lastBuildStartedAt: Date | null;
 	readonly now: Date;
@@ -25,7 +31,9 @@ export function shouldRequestTemplateRebuild(input: {
 	return (
 		!input.lastBuildStartedAt ||
 		input.now.getTime() - input.lastBuildStartedAt.getTime() >=
-			TEMPLATE_REBUILD_COOLDOWN_MS
+			((input.failedInARow ?? 0) >= TEMPLATE_REBUILD_FAILURES
+				? TEMPLATE_REBUILD_FAILING_COOLDOWN_MS
+				: TEMPLATE_REBUILD_COOLDOWN_MS)
 	);
 }
 

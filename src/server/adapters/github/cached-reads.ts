@@ -1,6 +1,6 @@
 import type { RepositoryChoice } from "../../../domain/projects";
 import { isLoadUserId } from "../../../domain/test-account";
-import { authorizedRepository, repositoryBranchSha } from "../github";
+import { locateRepository, repositoryBranchSha } from "../github";
 import {
 	BRANCH_TIP_TTL_SECONDS,
 	DEFAULT_BRANCH_TTL_SECONDS,
@@ -18,7 +18,7 @@ type Reads = ReturnType<
 	typeof import("./shared-read-cache").createSharedGithubReads
 >;
 
-/** `authorizedRepository`, kept 60 s per user, installation and repository. */
+/** `locateRepository`, kept 60 s per user, installation and repository. */
 export function cachedAuthorizedRepository(
 	input: {
 		readonly userId: string;
@@ -40,20 +40,12 @@ export function cachedAuthorizedRepository(
 			ttlSeconds: DEFAULT_BRANCH_TTL_SECONDS,
 		},
 		async () =>
-			authorizedRepository(
+			locateRepository(
 				await input.token(),
 				input.installationId,
 				input.repositoryId,
 			),
 	) as Promise<RepositoryChoice>;
-}
-
-/** The repository's default branch name, from the same kept read. */
-export async function cachedDefaultBranch(
-	input: Parameters<typeof cachedAuthorizedRepository>[0],
-	reads: Reads = githubReads,
-) {
-	return (await cachedAuthorizedRepository(input, reads)).defaultBranch;
 }
 
 /**

@@ -56,6 +56,7 @@ vi.mock("../src/server/adapters/projects", () => ({
 }));
 vi.mock("../src/server/adapters/github", () => ({
 	authorizedRepository: adapters.repository,
+	locateRepository: adapters.repository,
 	repositoryBranchSha: adapters.remote,
 	githubClient: () => ({ repos: { getBranch: adapters.branch } }),
 }));

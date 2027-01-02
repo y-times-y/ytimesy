@@ -17,7 +17,7 @@ import {
 	type ProjectFileRoot,
 	resolveProjectFile,
 } from "#/domain/project-files";
-import { projectFolderName, repositoriesForProject } from "#/domain/projects";
+import { checkoutFolder, repositoriesForProject } from "#/domain/projects";
 import type { FileChangeEntry } from "#/domain/session-item";
 import {
 	projectCommandFromFile,
@@ -587,9 +587,7 @@ function findCheckout(
 			options.askRunning === false ? false : machines.isRunning(workspaceId),
 			checkoutRoot(machines, workspaceId, project, chat.value.provider),
 		]);
-		const names = repositoriesForProject(project).map((repo) =>
-			projectFolderName(repo.fullName),
-		);
+		const names = repositoriesForProject(project).map(checkoutFolder);
 		const directories = root
 			? [root, ...(await otherCheckoutDirectories(null, root, names.slice(1)))]
 			: [];
@@ -622,7 +620,7 @@ async function checkoutRoot(
 	let root = cwd?.trim() || null;
 	const first = repositoriesForProject(project)[0];
 	if (!root && first) {
-		const fallback = firstCheckoutDirectory(null, first.fullName, provider);
+		const fallback = firstCheckoutDirectory(null, first, provider);
 		const head = await machines
 			.readTextFile(workspaceId, `${fallback}/.git/HEAD`)
 			.catch(() => null);

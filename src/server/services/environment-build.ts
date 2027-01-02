@@ -38,7 +38,9 @@ import {
 	parseEnvironmentRecipe,
 } from "#/domain/project-environment";
 import {
+	checkoutFolder,
 	type ProjectRepository,
+	projectFolderName,
 	repositoriesForProject,
 } from "#/domain/projects";
 import { sessionCloneBranch } from "#/domain/session-branch";
@@ -59,11 +61,12 @@ import { DETACHED_COMMAND_ROOT } from "../adapters/freestyle/detached-command";
 import { resumableMachineStart } from "../adapters/freestyle/machine-failure";
 import { saveTemplateResources } from "../adapters/freestyle/template-resources";
 import { workspaceRuntimeFromEnv } from "../adapters/freestyle/workspace-runtime";
-import { authorizedRepository, repositoryBranchSha } from "../adapters/github";
+import { locateRepository, repositoryBranchSha } from "../adapters/github";
 import { receiveBrokeredRepository } from "../adapters/github/git-broker";
+import { TRANSFER_FAILED } from "../adapters/github/git-proxy-transfer";
 import { projectMachineSize } from "../adapters/project-machine-size";
 import { loadProjectSecretsForOwner } from "../adapters/project-secrets";
-import { projectForOwner } from "../adapters/projects";
+import { followRepository, projectForOwner } from "../adapters/projects";
 import { guestNodePath } from "../adapters/repository-setup";
 import { ResumeLater } from "../adapters/resumable-commands";
 import { noteUserHub } from "../adapters/user-hub-notes";
@@ -167,15 +170,18 @@ export async function resolveEnvironmentBuildInput(
 	);
 	const repositories = [];
 	for (const repo of repositoriesForProject(project)) {
-		const authorized = await authorizedRepository(
+		const authorized = await locateRepository(
 			token,
 			repo.installationId,
 			repo.repositoryId,
 		);
+		// Renamed or moved on GitHub since it was added: the Git proxy checks the
+		// saved name, so the project follows before anything is fetched.
+		await followRepository(workspace.userId, project.id, repo, authorized);
 		const branch = sessionCloneBranch({
 			selectedBranch: repo.branch,
 			defaultBranch: authorized.defaultBranch,
-			title: authorized.fullName.split("/").at(-1) || "project",
+			title: checkoutFolder(repo),
 			id: String(repo.repositoryId),
 		});
 		const commit = await repositoryBranchSha(
@@ -191,6 +197,10 @@ export async function resolveEnvironmentBuildInput(
 		repositories.push({
 			...repo,
 			fullName: authorized.fullName,
+			installationId: authorized.installationId,
+			...(checkoutFolder(repo) === projectFolderName(authorized.fullName)
+				? {}
+				: { folder: checkoutFolder(repo) }),
 			branch,
 			commit,
 			// Part of the input hash: a new saved setup rebuilds the image.
@@ -240,6 +250,14 @@ export async function resolveEnvironmentBuildInput(
 	// retry them every hour (Retry in Settings forces one).
 	if (templateUsable && (await lastBuildFailedFor(workspaceId, inputHash)))
 		return null;
+	// With no template to start from it is worth trying again, but the same
+	// inputs fail the same way: once a day, not at every refresh.
+	if (
+		!force &&
+		!templateUsable &&
+		(await lastBuildFailedFor(workspaceId, inputHash, 24))
+	)
+		return null;
 	const incremental =
 		templateUsable && prior && reusableSnapshotId
 			? incrementalBase(
@@ -272,16 +290,27 @@ async function plainSetupRequested(workspaceId: string) {
 	return result.rows[0]?.plain_setup_requested === true;
 }
 
-async function lastBuildFailedFor(workspaceId: string, inputHash: string) {
+async function lastBuildFailedFor(
+	workspaceId: string,
+	inputHash: string,
+	/** Only a failure this recent counts; any, when left out. */
+	withinHours?: number,
+) {
 	const result = await database().query<{
 		status?: string;
 		input_hash?: string;
+		created_at?: Date | string;
 	}>(
-		"select status, input_hash from environment_build where workspace_id=$1 order by created_at desc limit 1",
+		"select status, input_hash, created_at from environment_build where workspace_id=$1 order by created_at desc limit 1",
 		[workspaceId],
 	);
 	const last = result.rows[0];
-	return last?.status === "failed" && last.input_hash === inputHash;
+	if (last?.status !== "failed" || last.input_hash !== inputHash) return false;
+	return (
+		withinHours === undefined ||
+		Date.now() - new Date(last.created_at ?? 0).getTime() <
+			withinHours * 3_600_000
+	);
 }
 
 function withoutUnverified(recipe: EnvironmentRecipe | undefined) {
@@ -560,7 +589,7 @@ export async function prepareEnvironmentRepositories(
 							name,
 							branch: repo.branch,
 							installationId: repo.installationId,
-							directory: projectCheckoutPath(home, name),
+							directory: projectCheckoutPath(home, checkoutFolder(repo)),
 							from: previousCommit,
 							to: repo.commit,
 						})
@@ -575,6 +604,7 @@ export async function prepareEnvironmentRepositories(
 					host,
 					owner,
 					name,
+					folder: checkoutFolder(repo),
 					branch: repo.branch,
 					workingBranch: repo.branch,
 					installationId: repo.installationId,
@@ -1196,6 +1226,9 @@ function environmentSetupOf(
 	);
 }
 
+const REPOSITORY_DOWNLOAD_FAILED =
+	"Couldn't download the repository from GitHub. Check that ytimesy can still reach it, then retry.";
+
 /**
  * Ends a build that did not activate. A failed setup command is recorded as
  * it happened (command, exit code, output tail); anything else gets the
@@ -1226,7 +1259,9 @@ export async function finishEnvironmentBuild(
 			? environmentFailureSummary(failure)
 			: cause instanceof EnvironmentMachineFailure
 				? cause.message
-				: "Environment build did not complete. Check the repository setup commands and retry.";
+				: cause instanceof Error && cause.message === TRANSFER_FAILED
+					? REPOSITORY_DOWNLOAD_FAILED
+					: "Environment build did not complete. Check the repository setup commands and retry.";
 		const failed = await database().query(
 			"update environment_build set status='failed',error_message=$2,failure=$3::jsonb,completed_at=now() where id=$1 and status='running' returning id",
 			[id, message, failure ? JSON.stringify(failure) : null],

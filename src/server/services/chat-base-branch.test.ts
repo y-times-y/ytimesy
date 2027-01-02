@@ -60,7 +60,7 @@ vi.mock("#/server/auth/github-connection", () => ({
 	githubAccessToken: async () => "user-token",
 }));
 vi.mock("#/server/adapters/github", () => ({
-	authorizedRepository: async () => ({
+	locateRepository: async () => ({
 		installationId: 1,
 		repositoryId: 2,
 		fullName: "acme/app",

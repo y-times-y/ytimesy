@@ -124,21 +124,32 @@ export async function authorizeGitProxy(grant: GitProxyGrant) {
 	).rows[0];
 	if (!repository) return null;
 	const userToken = await userTokenRead;
-	await timed("git:authorizedRepository", () =>
-		gitRepositoryAccess(
-			{
-				access: grant.access,
-				userId: grant.userId,
-				installationId: grant.installationId,
-				repositoryId: repository.repositoryId,
-			},
-			() =>
-				authorizedRepository(
-					userToken,
-					grant.installationId,
-					repository.repositoryId,
+	const check = () =>
+		authorizedRepository(
+			userToken,
+			grant.installationId,
+			repository.repositoryId,
+		);
+	// The name must still be this repository's: after a rename another one can
+	// take it, and the installation's token would read that one instead. A kept
+	// answer may be from just before the rename, so a mismatch asks again.
+	const named = (found: { fullName: string }) =>
+		found.fullName.toLowerCase() ===
+		`${grant.owner}/${grant.name}`.toLowerCase();
+	const ours = await timed(
+		"git:authorizedRepository",
+		async () =>
+			named(
+				await gitRepositoryAccess(
+					{
+						access: grant.access,
+						userId: grant.userId,
+						installationId: grant.installationId,
+						repositoryId: repository.repositoryId,
+					},
+					check,
 				),
-		),
+			) || named(await check()),
 	).catch((cause: unknown) => {
 		const detail = githubFailureDetail(cause);
 		logGithubFailure(
@@ -151,6 +162,7 @@ export async function authorizeGitProxy(grant: GitProxyGrant) {
 			detail.rateLimited ? gitRetryAfterSeconds(detail) : null,
 		);
 	});
+	if (!ours) return null;
 	if (!(await pushAllowedRead)) return null;
 	return installationTokenRead;
 }

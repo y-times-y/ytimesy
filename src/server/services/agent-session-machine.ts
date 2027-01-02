@@ -21,7 +21,7 @@ import {
 } from "#/domain/machine-replacement";
 import type { MachineSizeId } from "#/domain/machine-size";
 import { projectCheckoutPath } from "#/domain/project-checkout";
-import { projectFolderName } from "#/domain/projects";
+import { checkoutFolder } from "#/domain/projects";
 import { sessionTitleFromText } from "#/domain/session-item";
 import { sharesParentMachine } from "#/domain/subagent";
 import {
@@ -607,11 +607,8 @@ export async function bindAgentSessionMachine(
 								exec: (command, timeoutMs) =>
 									machines.exec(WorkspaceId(newId), command, timeoutMs),
 							},
-							(fullName) =>
-								projectCheckoutPath(
-									"/home/ubuntu",
-									projectFolderName(fullName),
-								),
+							(repository) =>
+								projectCheckoutPath("/home/ubuntu", checkoutFolder(repository)),
 							deps,
 						);
 					},

@@ -6,6 +6,8 @@ export type ProjectCheckout = {
 	readonly owner: string;
 	readonly name: string;
 	readonly fullName: string;
+	/** Its folder under the machine's home (checkoutFolder): a renamed repository keeps its first one. */
+	readonly folder: string;
 	readonly branch: string;
 	readonly workingBranch: string;
 	readonly installationId: string;
@@ -42,6 +44,7 @@ export function projectCheckoutFromFullName(input: {
 	readonly userId?: string;
 	readonly projectId?: string;
 	readonly fullName: string;
+	readonly folder?: string | null;
 	readonly branch: string;
 	readonly workingBranch?: string;
 	readonly installationId: string | number;
@@ -57,6 +60,7 @@ export function projectCheckoutFromFullName(input: {
 		owner,
 		name,
 		fullName: input.fullName,
+		folder: input.folder || name,
 		branch: input.branch,
 		workingBranch: input.workingBranch?.trim() || input.branch,
 		installationId: String(input.installationId),

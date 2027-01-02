@@ -23,6 +23,7 @@ describe("projectCheckoutFromFullName", () => {
 		).toEqual({
 			owner: "y-times-y",
 			name: "ytimesy",
+			folder: "ytimesy",
 			fullName: "y-times-y/ytimesy",
 			branch: "master",
 			workingBranch: "master",

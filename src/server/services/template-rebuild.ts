@@ -14,6 +14,7 @@ type RebuildDeps = {
 	readonly builds?: (workspaceId: string) => Promise<{
 		running: boolean;
 		lastStartedAt: Date | null;
+		failedInARow?: number;
 	}>;
 	readonly enqueue?: (workspaceId: string) => Promise<unknown>;
 	readonly report?: typeof reportInterruption;
@@ -24,14 +25,18 @@ async function recentBuilds(workspaceId: string) {
 	const { rows } = await database().query<{
 		running: boolean;
 		last_started_at: Date | null;
+		failed_in_a_row: number;
 	}>(
-		`select bool_or(status='running') as running, max(created_at) as last_started_at
+		`select bool_or(status='running') as running, max(created_at) as last_started_at,
+		 (count(*) filter (where status='failed' and created_at > coalesce((select max(r.created_at) from environment_build r
+		   where r.workspace_id=$1 and r.status='ready'),'-infinity')))::int as failed_in_a_row
 		 from environment_build where workspace_id=$1`,
 		[workspaceId],
 	);
 	return {
 		running: rows[0]?.running === true,
 		lastStartedAt: rows[0]?.last_started_at ?? null,
+		failedInARow: rows[0]?.failed_in_a_row ?? 0,
 	};
 }
 
@@ -53,6 +58,7 @@ export async function requestTemplateRebuild(
 		!shouldRequestTemplateRebuild({
 			runningBuild: builds.running,
 			lastBuildStartedAt: builds.lastStartedAt,
+			failedInARow: builds.failedInARow,
 			now,
 		})
 	)
@@ -73,7 +79,8 @@ export async function requestTemplateRebuild(
 		kind: TEMPLATE_REBUILD_KIND,
 		sessionId: input.sessionId,
 		cause: "snapshot-or-build-vm-not-found",
-		recovered: true,
+		// A rebuild after a failed one has not helped: the digest must not call it recovered.
+		recovered: !builds.failedInARow,
 		userVisible: false,
 	}).catch(() => undefined);
 	await (deps.alert ?? alertOwner)({

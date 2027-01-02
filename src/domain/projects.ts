@@ -29,6 +29,11 @@ export interface ProjectRepository {
 	installationId: number;
 	fullName: string;
 	branch: string;
+	/**
+	 * Its folder on the project's machines, when that is not its current name:
+	 * a repository renamed on GitHub keeps the folder it was added with.
+	 */
+	folder?: string | null;
 }
 export interface RepositoryChoice {
 	installationId: number;
@@ -111,6 +116,22 @@ export function repositoriesForProject(project: Project): ProjectRepository[] {
 export function projectFolderName(fullName: string) {
 	const slash = fullName.lastIndexOf("/");
 	return slash === -1 ? fullName : fullName.slice(slash + 1);
+}
+
+/** The repository's folder on the project's machines: the one place that decides it. */
+export function checkoutFolder(
+	repository: Pick<ProjectRepository, "fullName" | "folder">,
+) {
+	return repository.folder || projectFolderName(repository.fullName);
+}
+
+/** The project's first repository as saved, with its folder. */
+export function primaryRepository(project: Project) {
+	return (
+		repositoriesForProject(project).find(
+			(repository) => repository.fullName === project.fullName,
+		) ?? { fullName: project.fullName, folder: null }
+	);
 }
 
 export function projectDisplayName(

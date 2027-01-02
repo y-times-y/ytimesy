@@ -7,12 +7,13 @@ import {
 	providerClonedCheckoutPath,
 } from "#/domain/project-checkout";
 import {
+	checkoutFolder,
 	type Project,
-	projectFolderName,
+	type ProjectRepository,
+	primaryRepository,
 	repositoriesForProject,
 } from "#/domain/projects";
 import { PROJECT_CWD_PATH } from "../adapters/freestyle/clone-project";
-import { repositoryDirectory } from "../adapters/repository-setup";
 
 /** Runs a shell command on the chat's machine. */
 type MachineShell = (
@@ -43,14 +44,17 @@ export async function machineHome(
  */
 export function firstCheckoutDirectory(
 	recorded: string | null | undefined,
-	fullName: string,
+	repository: Pick<ProjectRepository, "fullName" | "folder">,
 	provider?: MachineProviderKind | null,
 ) {
 	const directory = recorded?.trim();
 	return directory?.startsWith("/")
 		? directory
 		: ((provider && providerClonedCheckoutPath(provider)) ??
-				repositoryDirectory(fullName));
+				projectCheckoutPath(
+					providerHome("freestyle"),
+					checkoutFolder(repository),
+				));
 }
 
 /**
@@ -96,7 +100,7 @@ export async function chatCheckouts(
 ) {
 	const first = firstCheckoutDirectory(
 		await host.readTextFile?.(providerRef, PROJECT_CWD_PATH),
-		project.fullName,
+		primaryRepository(project),
 		provider,
 	);
 	const repositories = repositoriesForProject(project);
@@ -107,7 +111,7 @@ export async function chatCheckouts(
 		(command, timeoutMs) =>
 			host.exec(providerRef, ["bash", "-lc", command], {}, timeoutMs),
 		first,
-		others.map((repo) => projectFolderName(repo.fullName)),
+		others.map(checkoutFolder),
 	);
 	return repositories.map((repo) => ({
 		repo,

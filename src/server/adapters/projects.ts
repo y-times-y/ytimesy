@@ -8,7 +8,7 @@ import { database } from "./database";
 import { noteProjectsChanged } from "./list-change-notes";
 
 const projectColumns = `p.id,p.name,coalesce(p.repository_id,0)::float8 as "repositoryId",coalesce(p.installation_id,0)::float8 as "installationId",p.full_name as "fullName",p.branch,p.machine_size as "machineSize",p.y_enabled as "yEnabled",case when p.kind='folder' then p.local_folder_id end as "localFolderId",
-  (select json_agg(json_build_object('repositoryId',r.repository_id::float8,'installationId',r.installation_id::float8,'fullName',r.full_name,'branch',r.branch) order by r.position)
+  (select json_agg(json_strip_nulls(json_build_object('repositoryId',r.repository_id::float8,'installationId',r.installation_id::float8,'fullName',r.full_name,'branch',r.branch,'folder',r.folder)) order by r.position)
    from project_repository r where r.project_id=p.id) as repositories`;
 export async function listProjects(userId: string): Promise<Project[]> {
 	const result = await database().query(
@@ -53,8 +53,11 @@ function projectFromRow(row: Project): Project {
 	const { localFolderId, ...rest } = row;
 	const shaped = localFolderId ? row : (rest as Project);
 	if (shaped.name) return shaped;
-	const { name: _name, repositories: _repositories, ...legacy } = shaped;
-	return legacy;
+	const { name: _name, repositories, ...legacy } = shaped;
+	// A renamed repository's folder is known only here.
+	return repositories?.some((repository) => repository.folder)
+		? { ...legacy, repositories }
+		: legacy;
 }
 
 /**
@@ -96,6 +99,53 @@ export async function saveProjectGroup(
 	if (!project) throw new Error("Project could not be saved.");
 	noteProjectsChanged(userId);
 	return project;
+}
+/**
+ * A repository is its GitHub id; its name and installation change when it is
+ * renamed or moved to another owner. Saves what GitHub says now; true when
+ * something changed. The folder on the machines stays (the database keeps it,
+ * 20270102090000_repository_folder.sql).
+ */
+export async function followRepository(
+	userId: string,
+	projectId: string,
+	saved: Pick<
+		ProjectRepository,
+		"repositoryId" | "installationId" | "fullName"
+	>,
+	current: Pick<ProjectRepository, "installationId" | "fullName">,
+): Promise<boolean> {
+	if (
+		saved.fullName === current.fullName &&
+		saved.installationId === current.installationId
+	)
+		return false;
+	const values = [
+		projectId,
+		saved.repositoryId,
+		current.installationId,
+		current.fullName,
+		userId,
+	];
+	await database().query(
+		`update project_repository r set installation_id=$3,full_name=$4
+		 from project p where p.id=r.project_id and p.id=$1 and p.user_id=$5 and r.repository_id=$2`,
+		values,
+	);
+	await database().query(
+		"update project set installation_id=$3,full_name=$4 where id=$1 and repository_id=$2 and user_id=$5",
+		values,
+	);
+	console.info(
+		JSON.stringify({
+			event: "project.repository_followed",
+			projectId,
+			repositoryId: saved.repositoryId,
+			moved: saved.installationId !== current.installationId,
+		}),
+	);
+	noteProjectsChanged(userId);
+	return true;
 }
 /**
  * Refreshes the GitHub access of a project's repository (installation, name,
