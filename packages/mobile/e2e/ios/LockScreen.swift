@@ -131,6 +131,8 @@ final class LockScreen: XCTestCase {
 		XCUIDevice.shared.press(.home)
 		lock()
 
+		// A GitHub Mac (the one that is given a wait) gets no address from Apple.
+		if ProcessInfo.processInfo.environment["BOX_WAIT"] != nil { return }
 		let phone = try read("/__test/state")["phone"] as? [String: Any]
 		let token = phone?["liveToken"] as? String
 		try (token ?? "none").write(toFile: "/tmp/live-token.txt", atomically: true, encoding: .utf8)

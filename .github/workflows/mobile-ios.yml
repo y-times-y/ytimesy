@@ -4,8 +4,9 @@ name: Mobile (iPhone box)
 # Island. Expo Go, which the other iOS journeys use, has no such box. No
 # secrets. The pictures are in the `iphone-box` artifact.
 #
-# While the test waits at its end, a push to the address in the
-# `iphone-box-token` artifact (Apple's sandbox) shows whether pushes arrive.
+# GitHub's Macs get no push address from Apple, so that a push reaches the box
+# is checked on a Mac of one's own: run LockScreen there and, while it waits at
+# its end, push to the address it leaves in /tmp/live-token.txt (sandbox).
 on:
   workflow_dispatch:
   pull_request:
@@ -131,7 +132,6 @@ jobs:
           (cd e2e/ios && xcodegen generate --quiet)
       - name: Look at the box
         run: |
-          rm -f /tmp/live-token.txt
           mkdir -p "$RUNNER_TEMP/seen"
           # A simulator that has just started is busy with itself for minutes.
           for _ in $(seq 1 30); do
@@ -143,34 +143,19 @@ jobs:
           (while sleep 10; do xcrun simctl io "$UDID" screenshot --type=jpeg "$RUNNER_TEMP/seen/$(date +%H%M%S).jpg"; uptime >> "$RUNNER_TEMP/load.log"; done) > /dev/null 2>&1 &
           echo $! > "$RUNNER_TEMP/seen.pid"
           export TEST_RUNNER_BOX_WAIT=150
-          nohup xcodebuild test -project e2e/ios/Journeys.xcodeproj -scheme Journeys \
+          xcodebuild test -project e2e/ios/Journeys.xcodeproj -scheme Journeys \
             -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/tests" \
             -resultBundlePath "$RUNNER_TEMP/result.xcresult" \
-            -only-testing:Journeys/LockScreen > "$RUNNER_TEMP/test.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/test.pid"
-          for _ in $(seq 1 120); do
-            [ -f /tmp/live-token.txt ] && break
-            kill -0 "$(cat "$RUNNER_TEMP/test.pid")" 2>/dev/null || break
-            sleep 5
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: iphone-box-token
-          path: /tmp/live-token.txt
-          if-no-files-found: ignore
-          retention-days: 1
+            -only-testing:Journeys/LockScreen > "$RUNNER_TEMP/test.log" 2>&1
       - name: How it went
+        if: always()
         run: |
-          while kill -0 "$(cat "$RUNNER_TEMP/test.pid")" 2>/dev/null; do sleep 5; done
-          # Once more with the test gone.
-          sleep 45
           kill "$(cat "$RUNNER_TEMP/seen.pid")" || true
           mkdir -p "$RUNNER_TEMP/pictures"
           cp -R "$RUNNER_TEMP/seen" "$RUNNER_TEMP/pictures/seen"
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/result.xcresult" --output-path "$RUNNER_TEMP/pictures" || true
           xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'process == "ytimesy" OR process == "ExpoWidgetsTarget" OR process == "liveactivitiesd" OR (process == "chronod" AND eventMessage CONTAINS "ytimesy") OR (process == "SpringBoard" AND eventMessage CONTAINS "ytimesy") OR (process == "ReportCrash")' > "$RUNNER_TEMP/system.log" || true
           cp "$RUNNER_TEMP"/*.log "$RUNNER_TEMP/pictures/" || true
-          echo "Pushed through Apple: $(cat /tmp/live-pushed.txt 2>/dev/null)" | tee -a "$GITHUB_STEP_SUMMARY"
           grep -E "error:|passed|failed" "$RUNNER_TEMP/test.log" | tail -20
           grep -q "TEST SUCCEEDED" "$RUNNER_TEMP/test.log"
       - uses: actions/upload-artifact@v4
