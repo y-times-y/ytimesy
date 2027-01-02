@@ -1,0 +1,166 @@
+name: Mobile (iPhone box)
+# The iPhone app itself, built for the simulator: that its native part builds,
+# and that the box of every agent shows on the Lock Screen and in the Dynamic
+# Island. Expo Go, which the other iOS journeys use, has no such box. No
+# secrets. The pictures are in the `iphone-box` artifact.
+#
+# GitHub's Macs get no push address from Apple, so that a push reaches the box
+# is checked on a Mac of one's own: run LockScreen there and, while it waits at
+# its end, push to the address it leaves in /tmp/live-token.txt (sandbox).
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "packages/mobile/src/widgets/**"
+      - "packages/mobile/src/stores/live-box.ts"
+      - "packages/mobile/app.config.js"
+      - "packages/mobile/app.json"
+      - "packages/mobile/package.json"
+      - "packages/mobile/e2e/ios/LockScreen.swift"
+      - ".github/workflows/mobile-ios.yml"
+concurrency:
+  group: mobile-ios-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  # The newest phones' simulator.
+  PHONE: iPhone 18 Pro
+jobs:
+  app:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: packages/mobile
+    env:
+      YTIMESY_PLATFORM: ios
+      EXPO_PUBLIC_YTIMESY_URL: http://127.0.0.1:8797
+      EXPO_PUBLIC_YTIMESY_PUSH_TOKEN: ExponentPushToken[journeys-phone]
+      EXPO_NO_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            packages/mobile/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm install --frozen-lockfile
+      # Only what the app is made of: a change to its test needs no new app.
+      # Git's own list, so that a renamed file counts too.
+      - id: parts
+        working-directory: .
+        run: |
+          of="$(git ls-tree -r HEAD packages/mobile/src packages/mobile/assets packages/mobile/patches packages/mobile/app.json packages/mobile/app.config.js packages/mobile/package.json packages/mobile/babel.config.js packages/mobile/metro.config.js packages/mobile/pnpm-lock.yaml src/domain)"
+          echo "hash=$(git hash-object --stdin <<< "$of")" >> "$GITHUB_OUTPUT"
+      - id: built
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/app.tgz
+          key: iphone-simulator-app-2-${{ steps.parts.outputs.hash }}
+      - name: Make the Xcode project
+        if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          pnpm exec expo prebuild --platform ios --no-install
+          cd ios && pod install
+      - name: Build the app for the simulator
+        if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/*.xcworkspace -scheme ytimesy -configuration Release \
+            -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$RUNNER_TEMP/app" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:|failed" "$RUNNER_TEMP/build.log" | head -40; tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
+      # A tar keeps the app's links and the right to run.
+      - if: steps.built.outputs.cache-hit != 'true'
+        run: tar -czf "$RUNNER_TEMP/app.tgz" -C "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator" ytimesy.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-simulator-app
+          path: ${{ runner.temp }}/app.tgz
+          retention-days: 7
+  # On a Mac of its own: one that has just built the app is too worn out to
+  # start a simulator, and this part can be run again without a new build.
+  box:
+    needs: app
+    runs-on: xcode-27
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: packages/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            packages/mobile/pnpm-lock.yaml
+      # The mock server answers with the root's own packages.
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: iphone-simulator-app
+          path: ${{ runner.temp }}
+      - name: Start the simulator
+        timeout-minutes: 15
+        run: |
+          xcrun simctl list devices available | grep -E "^--|$PHONE"
+          udid="$(xcrun simctl list devices available | grep -F "$PHONE (" | tail -1 | grep -oE '[0-9A-F-]{36}')"
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$udid" -b
+          tar -xzf "$RUNNER_TEMP/app.tgz" -C "$RUNNER_TEMP"
+          xcrun simctl install "$udid" "$RUNNER_TEMP/ytimesy.app"
+      - name: Start the mock server and make the test project
+        run: |
+          nohup node mock-server/server.mjs --port 8797 > "$RUNNER_TEMP/mock.log" 2>&1 &
+          until curl -sf http://127.0.0.1:8797/__test/state >/dev/null; do sleep 1; [ "$((n=${n:-0}+1))" -lt 30 ] || { cat "$RUNNER_TEMP/mock.log"; exit 1; }; done
+          command -v xcodegen >/dev/null || brew install --quiet xcodegen
+          (cd e2e/ios && xcodegen generate --quiet)
+      - name: Look at the box
+        run: |
+          mkdir -p "$RUNNER_TEMP/seen"
+          # A simulator that has just started is busy with itself for minutes.
+          for _ in $(seq 1 30); do
+            uptime | tee -a "$RUNNER_TEMP/load.log"
+            [ "$(uptime | sed -E 's/.*averages?: ([0-9]+).*/\1/')" -lt 5 ] && break
+            sleep 10
+          done
+          # What it shows, seen from outside: that disturbs nothing.
+          (while sleep 10; do xcrun simctl io "$UDID" screenshot --type=jpeg "$RUNNER_TEMP/seen/$(date +%H%M%S).jpg"; uptime >> "$RUNNER_TEMP/load.log"; done) > /dev/null 2>&1 &
+          echo $! > "$RUNNER_TEMP/seen.pid"
+          export TEST_RUNNER_BOX_WAIT=150
+          xcodebuild test -project e2e/ios/Journeys.xcodeproj -scheme Journeys \
+            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/tests" \
+            -resultBundlePath "$RUNNER_TEMP/result.xcresult" \
+            -only-testing:Journeys/LockScreen > "$RUNNER_TEMP/test.log" 2>&1
+      - name: How it went
+        if: always()
+        run: |
+          kill "$(cat "$RUNNER_TEMP/seen.pid")" || true
+          mkdir -p "$RUNNER_TEMP/pictures"
+          cp -R "$RUNNER_TEMP/seen" "$RUNNER_TEMP/pictures/seen"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/result.xcresult" --output-path "$RUNNER_TEMP/pictures" || true
+          xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'process == "ytimesy" OR process == "ExpoWidgetsTarget" OR process == "liveactivitiesd" OR (process == "chronod" AND eventMessage CONTAINS "ytimesy") OR (process == "SpringBoard" AND eventMessage CONTAINS "ytimesy") OR (process == "ReportCrash")' > "$RUNNER_TEMP/system.log" || true
+          cp "$RUNNER_TEMP"/*.log "$RUNNER_TEMP/pictures/" || true
+          grep -E "error:|passed|failed" "$RUNNER_TEMP/test.log" | tail -20
+          grep -q "TEST SUCCEEDED" "$RUNNER_TEMP/test.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone-box
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore

@@ -17,7 +17,8 @@ trap 'kill $MOCK $METRO 2>/dev/null' EXIT
 until curl -sf http://127.0.0.1:8091/status >/dev/null; do sleep 1; done
 # Built once before the first journey, so none waits on the bundler.
 curl -sf -o /dev/null "http://127.0.0.1:8091/node_modules/expo-router/entry.bundle?platform=ios&dev=true&hot=false&transform.engine=hermes&transform.routerRoot=src%2Fapp"
-ONLY=""
+# Expo Go has no Lock Screen box: mobile-ios.yml looks at that one.
+ONLY="-skip-testing:Journeys/LockScreen"
 for name in "$@"; do ONLY="$ONLY -only-testing:Journeys/Journeys/$name"; done
 rm -rf "$OUT/result.xcresult"
 UDID=$(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | head -1)

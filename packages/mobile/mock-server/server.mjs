@@ -1060,6 +1060,10 @@ const server = createServer(async (request, response) => {
 	// Test controls.
 	if (url.pathname === "/__test/setcookie")
 		return send(response, 200, { ok: true }, { "set-cookie": `${COOKIE_NAME}=renewed; Path=/; HttpOnly; Max-Age=60` });
+	if (url.pathname === "/__test/box") {
+		state.box = JSON.parse(url.searchParams.get("is"));
+		return send(response, 200, { ok: true });
+	}
 	if (url.pathname === "/__test/reset") {
 		for (const chat of state?.chats.values() ?? []) cancelTurn(chat);
 		// An app that signed in stays signed in.
@@ -1270,6 +1274,9 @@ const server = createServer(async (request, response) => {
 		if (!repository || repository.defaultBranch !== asked.branch) return send(response, 400, { error: "Invalid request." });
 		return send(response, 200, addProject(repository));
 	}
+	// What the box on an iPhone's Lock Screen shows.
+	if (url.pathname === "/api/phone/agents")
+		return send(response, 200, { box: state.box ?? null });
 	if (url.pathname === "/api/phone/notifications" && request.method === "PUT") {
 		state.phone = JSON.parse(await readBody(request));
 		return send(response, 200, { registered: true });

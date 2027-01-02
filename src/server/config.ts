@@ -41,6 +41,8 @@ const configuration = z.object({
 	APPLE_TEAM_ID: optionalSecret,
 	APPLE_SIGN_IN_KEY_ID: optionalSecret,
 	APPLE_SIGN_IN_PRIVATE_KEY: optionalSecret,
+	APPLE_PUSH_KEY_ID: optionalSecret,
+	APPLE_PUSH_PRIVATE_KEY: optionalSecret,
 });
 function parse<T extends z.ZodType>(schema: T): z.infer<T> {
 	const parsed = schema.safeParse(process.env);

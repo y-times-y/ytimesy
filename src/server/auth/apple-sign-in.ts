@@ -38,15 +38,19 @@ export function appleSettings(config: {
 	return teamId && keyId && privateKey ? { teamId, keyId, privateKey } : null;
 }
 
+/** A key of ours that Apple made: the sign-in one, or the push one. */
+export type AppleKey = Pick<AppleSettings, "teamId" | "keyId" | "privateKey">;
+
 const base64url = (value: string | ArrayBuffer) =>
 	(typeof value === "string"
 		? Buffer.from(value)
 		: Buffer.from(new Uint8Array(value))
 	).toString("base64url");
 
-/** What Apple takes as the client's secret: a short-lived ES256 token signed with our key. */
-export async function appleClientSecret(
-	{ teamId, keyId, privateKey }: AppleSettings,
+/** An ES256 token signed with one of our keys, which is how Apple knows us. */
+export async function appleToken(
+	{ teamId, keyId, privateKey }: AppleKey,
+	claims: Readonly<Record<string, unknown>>,
 	now = Date.now(),
 ) {
 	const der = Buffer.from(
@@ -57,16 +61,13 @@ export async function appleClientSecret(
 	const key = await crypto.subtle.importKey("pkcs8", der, algorithm, false, [
 		"sign",
 	]);
-	const issued = Math.floor(now / 1000);
 	const unsigned = `${base64url(
 		JSON.stringify({ alg: "ES256", kid: keyId, typ: "JWT" }),
 	)}.${base64url(
 		JSON.stringify({
 			iss: teamId,
-			iat: issued,
-			exp: issued + CLIENT_SECRET_TTL_S,
-			aud: APPLE,
-			sub: APPLE_APP_BUNDLE_ID,
+			iat: Math.floor(now / 1000),
+			...claims,
 		}),
 	)}`;
 	const signature = await crypto.subtle.sign(
@@ -76,6 +77,18 @@ export async function appleClientSecret(
 	);
 	return `${unsigned}.${base64url(signature)}`;
 }
+
+/** What Apple takes as the client's secret: short-lived. */
+export const appleClientSecret = (settings: AppleSettings, now = Date.now()) =>
+	appleToken(
+		settings,
+		{
+			exp: Math.floor(now / 1000) + CLIENT_SECRET_TTL_S,
+			aud: APPLE,
+			sub: APPLE_APP_BUNDLE_ID,
+		},
+		now,
+	);
 
 async function askApple(
 	path: "/auth/token" | "/auth/revoke",

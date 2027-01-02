@@ -97,6 +97,8 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_SIGN_IN_KEY_ID: ${{ secrets.APPLE_SIGN_IN_KEY_ID }}
           APPLE_SIGN_IN_PRIVATE_KEY: ${{ secrets.APPLE_SIGN_IN_PRIVATE_KEY }}
+          APPLE_PUSH_KEY_ID: ${{ secrets.APPLE_PUSH_KEY_ID }}
+          APPLE_PUSH_PRIVATE_KEY: ${{ secrets.APPLE_PUSH_PRIVATE_KEY }}
           PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
         run: |
           # The settings the origin takes from outside the env file (scripts/origin-env.ts).

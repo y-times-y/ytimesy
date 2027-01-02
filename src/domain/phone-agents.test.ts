@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { agentsBox, type BoxThread } from "./phone-agents";
+import {
+	agentsBox,
+	type BoxThread,
+	liveBox,
+	liveBoxIsOver,
+} from "./phone-agents";
+import { threadColor } from "./thread-color";
 
 const thread = (title: string, change: Partial<BoxThread> = {}): BoxThread => ({
+	id: title,
+	threadNumber: null,
+	since: null,
 	title,
 	running: false,
 	stopped: false,
@@ -56,5 +65,63 @@ describe("the box of every agent", () => {
 
 	it("is nothing with no threads", () => {
 		expect(agentsBox([])).toBeNull();
+	});
+});
+
+describe("the box on an iPhone", () => {
+	const since = "2027-01-01T10:00:00.000Z";
+
+	it("has each thread's colour, and a clock only while it works", () => {
+		const box = liveBox([
+			thread("Retry", { ...working, since, threadNumber: 2 }),
+			thread("Cancel", { waitingOn: "push", threadNumber: 1 }),
+			thread("Side chat", { pullNumber: 771 }),
+		]);
+		expect(box).toMatchObject({
+			title: "1 working, 1 needs you",
+			working: 1,
+			needs: 1,
+			more: 0,
+		});
+		expect(box?.rows).toEqual([
+			{
+				title: "Cancel",
+				state: "needs you",
+				color: threadColor({ id: "", threadNumber: 1 }),
+			},
+			{
+				title: "Retry",
+				state: "working",
+				color: threadColor({ id: "", threadNumber: 2 }),
+				since: Date.parse(since),
+			},
+			{
+				title: "Side chat",
+				state: "done",
+				color: threadColor({ id: "Side chat" }),
+				pull: 771,
+			},
+		]);
+	});
+
+	it("is over once nothing works or waits for the person", () => {
+		const over = (...threads: BoxThread[]) => {
+			const box = liveBox(threads);
+			return box && liveBoxIsOver(box);
+		};
+		expect(over(thread("A", working), thread("B"))).toBe(false);
+		expect(over(thread("A", { waitingOn: "push" }))).toBe(false);
+		expect(over(thread("A"))).toBe(true);
+		expect(liveBox([])).toBeNull();
+	});
+
+	it("fits what Apple carries, whatever the titles", () => {
+		const long = Array.from({ length: 9 }, (_, n) =>
+			thread(`${n}${"長".repeat(300)}`, { ...working, since }),
+		);
+		const box = liveBox(long);
+		expect(box?.rows).toHaveLength(3);
+		expect(box?.more).toBe(6);
+		expect(Buffer.byteLength(JSON.stringify(box))).toBeLessThan(2_000);
 	});
 });

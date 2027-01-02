@@ -18,12 +18,19 @@ import { PUSH_TOKEN } from "@/lib/config";
 import { readStored, writeStored } from "@/lib/storage";
 import { refresh, useApp } from "./app";
 import { openChat, useHere } from "./here";
+import {
+	endLiveBox,
+	HAS_LIVE_BOX,
+	keepLiveBox,
+	liveBoxToken,
+} from "./live-box";
 
 const SETTINGS_KEY = "notifications";
 /** Whether this app asked by itself: it does so once. */
 const ASKED_KEY = "notifications-asked";
-/** Android replaces a notification in place; an iPhone would stack them. */
-export const SHOWS_AGENTS = Platform.OS === "android";
+const ANDROID = Platform.OS === "android";
+/** Android's one notification, or the box on an iPhone's Lock Screen. */
+export const SHOWS_AGENTS = ANDROID || HAS_LIVE_BOX;
 const DEFAULTS: PhoneNotificationSettings = {
 	needsYou: true,
 	finished: true,
@@ -68,9 +75,14 @@ async function register() {
 		token,
 		needsYou,
 		finished,
-		working,
+		// An iPhone would stack the notification Android replaces in place.
+		working: ANDROID && working,
+		liveToken: working ? liveBoxToken() : null,
 	} satisfies PhoneRegistration);
 }
+
+/** Set while the app keeps an iPhone's box. */
+let box: ReturnType<typeof keepLiveBox> = null;
 
 const quietly = (work: Promise<unknown>) => void work.catch(() => undefined);
 
@@ -88,7 +100,10 @@ export function offerNotifications() {
 	writeStored(ASKED_KEY, true);
 	useNotifications.setState({ allowed: false });
 	quietly(
-		Notifications.requestPermissionsAsync().then(readPermission).then(register),
+		Notifications.requestPermissionsAsync()
+			.then(readPermission)
+			.then(register)
+			.then(() => box?.show()),
 	);
 }
 
@@ -107,16 +122,20 @@ export async function setNotifications(
 		useNotifications.setState(before);
 		throw error;
 	}
-	if (change.working === false)
+	if (change.working === false && ANDROID)
 		await Notifications.dismissNotificationAsync(PHONE_AGENTS_TAG);
+	if (change.working === false) await endLiveBox();
+	else if (change.working) box?.show();
 }
 
 /** The system asks once; after a no, its own settings have the switch. */
 export async function allowNotifications() {
 	const { canAskAgain } = await Notifications.requestPermissionsAsync();
 	await readPermission();
-	if (useNotifications.getState().allowed) await register();
-	else if (!canAskAgain) await Linking.openSettings();
+	if (useNotifications.getState().allowed) {
+		await register();
+		box?.show();
+	} else if (!canAskAgain) await Linking.openSettings();
 }
 
 /** A thread being read needs no notification about it. */
@@ -160,7 +179,7 @@ export function useThreadNotifications(signedIn: boolean) {
 			const { chatId } = useHere.getState();
 			if (chatId) quietly(clearNotificationsOf(chatId));
 		};
-		if (Platform.OS === "android") {
+		if (ANDROID) {
 			quietly(
 				Notifications.setNotificationChannelAsync(PHONE_AGENTS_CHANNEL, {
 					name: "Agents at work",
@@ -182,6 +201,14 @@ export function useThreadNotifications(signedIn: boolean) {
 			);
 		}
 		arrive();
+		// The server can only keep it up to date on a phone it may notify.
+		box = keepLiveBox(
+			() => {
+				const { allowed, working } = useNotifications.getState();
+				return allowed === true && working;
+			},
+			() => quietly(register()),
+		);
 		openFrom(Notifications.getLastNotificationResponse());
 		const listeners = [
 			Notifications.addNotificationResponseReceivedListener(openFrom),
@@ -194,6 +221,10 @@ export function useThreadNotifications(signedIn: boolean) {
 				quietly(clearNotificationsOf(chatId));
 		});
 		return () => {
+			box?.stop();
+			box = null;
+			// Signed out: nobody's work stays on the Lock Screen.
+			if (!useApp.getState().signedIn) quietly(endLiveBox());
 			opened();
 			for (const listener of listeners) listener.remove();
 		};

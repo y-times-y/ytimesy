@@ -37,6 +37,7 @@ secrets to that environment (not to the repository):
 | `SUPABASE_CA_CERT` | The database's CA certificate | `gh secret set SUPABASE_CA_CERT --env production < .secrets/supabase-ca.crt` |
 | `ORIGIN_SETTINGS` | One line, `YTIMESY_ORIGIN_SET_DATABASE_URL=<the value of the origin's DATABASE_URL>` | The production database URL the origin uses |
 | `APPLE_TEAM_ID`, `APPLE_SIGN_IN_KEY_ID`, `APPLE_SIGN_IN_PRIVATE_KEY` | Sign in with Apple in the phone app; all three or none | developer.apple.com > Keys: the key ID is in the `.p8` file's name, the private key is its text |
+| `APPLE_PUSH_KEY_ID`, `APPLE_PUSH_PRIVATE_KEY` | The box of every agent on an iPhone's Lock Screen | The same page: a key with Apple Push Notifications service |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | An IAM user made for this workflow, never root | Below |
 
 Never print these values. `gh secret set` reads them from standard input.

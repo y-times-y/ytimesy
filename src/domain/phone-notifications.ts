@@ -11,6 +11,8 @@ import { SUPER_AGENT_NAME } from "./y-squared";
  * because the app is not running.
  */
 export const PHONE_NOTIFICATIONS_PATH = "/api/phone/notifications";
+/** What the box of every agent shows now (phone-agents.ts). */
+export const PHONE_AGENTS_PATH = "/api/phone/agents";
 /** The Android channel the app makes and the server names. */
 export const PHONE_NOTIFICATION_CHANNEL = "threads";
 
@@ -30,6 +32,11 @@ export const phoneRegistration = phoneNotificationSettings.extend({
 		.string()
 		.max(200)
 		.regex(/^Expo(nent)?PushToken\[[\w-]{8,}\]$/),
+	/** Where the box on this iPhone's Lock Screen is reached; none without one. */
+	liveToken: z
+		.string()
+		.regex(/^[0-9a-f]{32,400}$/)
+		.nullish(),
 });
 export type PhoneRegistration = z.infer<typeof phoneRegistration>;
 
