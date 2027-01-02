@@ -498,7 +498,7 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 	const isY = !!context.y && !parent.parentSessionId && !isLead;
 	// The lead's choice of a child's model (harness variant subagentModel=on).
 	// Off: the tool's text and schema are exactly what they were.
-	const choosesModel = !!context.modelChoice && !isY;
+	const choosesModel = !!context.modelChoice;
 	// A writer may share this machine. Off: text and schema exactly as before.
 	const sharesMachine =
 		context.helperMachine === "worktree" &&

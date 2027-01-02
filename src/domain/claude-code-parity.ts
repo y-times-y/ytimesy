@@ -109,7 +109,7 @@ export const READ_ONLY_HELPER_LINE =
 const TOOL_LINES: Readonly<Record<string, string>> = {
 	agent:
 		'"agent" starts a helper agent (a writer gets its own machine; read-only helpers share this one) and its report comes back to you',
-	agent_models: `"agent_models" lists the models a helper can run on; agent's ${SUBAGENT_MODEL_GAIN}`,
+	agent_models: `"agent_models" lists the models a helper can run on and how much of each plan is left; agent's ${SUBAGENT_MODEL_GAIN}`,
 	change_model: `"change_model" ${OWN_MODEL_GAIN}`,
 	change_machine: `"change_machine" ${OWN_MACHINE_GAIN}`,
 	view_image:

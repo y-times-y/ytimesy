@@ -265,6 +265,8 @@ type Condition = {
 	openCommand: boolean;
 	/** The turn runs on the Claude Code route (Y² needs a Claude runner box). */
 	claude: boolean;
+	/** The chat is one of the Y project's threads, not its Y². */
+	thread: boolean;
 };
 
 const BASE: Condition = {
@@ -291,6 +293,7 @@ const BASE: Condition = {
 	real: false,
 	openCommand: false,
 	claude: false,
+	thread: false,
 };
 
 // biome-ignore lint/suspicious/noExplicitAny: the model loop's input is large and only probed here
@@ -543,7 +546,10 @@ async function runCase(overrides: Partial<Condition>) {
 		listedModelId: "claude-sonnet-5-5",
 		...(c.sideChat ? { agentBudget: { sideChat: true } } : {}),
 	});
-	mocks.yMode.mockResolvedValue({ enabled: true, ySquaredId: "session" });
+	mocks.yMode.mockResolvedValue({
+		enabled: true,
+		ySquaredId: c.thread ? "another" : "session",
+	});
 	mocks.projectSecrets.mockResolvedValue(
 		c.secrets === "none"
 			? { envFile: "", redact: [], names: [] }
@@ -1049,6 +1055,20 @@ describe("Y² on the Claude Code route", () => {
 		);
 		expect(outcome).toBe("completed");
 		expectNoWorkspace(outcome, { ...BASE, claude: true });
+	});
+
+	it("a thread of a Y project works itself on this route, so it may list and choose models", async () => {
+		withRunner();
+		mocks.variant.mockReturnValue(
+			(await import("#/domain/harness-variant")).PRODUCT_HARNESS_VARIANT,
+		);
+		await runCase({ claude: true, thread: true });
+		const step = mocks.claudeStep.mock.calls[0]?.[0] as {
+			tools: Record<string, unknown>;
+		};
+		expect(Object.keys(step.tools)).toEqual(
+			expect.arrayContaining(["agent", "agent_models", "change_model"]),
+		);
 	});
 
 	it("without a runner it never starts Claude and says what is missing", async () => {

@@ -2,6 +2,9 @@ import {
 	CLAUDE_CODE_LABEL,
 	claudeCodeTurnRevision,
 } from "#/domain/claude-code-route";
+import { claudePlanUsageBars } from "#/domain/claude-plan-usage";
+import type { CodexUsage } from "#/domain/codex-usage";
+import { grokPlanUsageBars } from "#/domain/grok-plan-usage";
 import {
 	type ListedModel,
 	listedModelSupportsFastMode,
@@ -14,12 +17,23 @@ import {
 	SUBSCRIPTION_LABEL,
 } from "#/domain/model-failover";
 import { harnessForModelId } from "#/domain/model-harness";
+import {
+	NEARLY_SPENT_PERCENT,
+	type PlanLimits,
+	planLimits,
+	planNearlySpent,
+	utcClock,
+} from "#/domain/plan-limits";
+import { planUsageBars } from "#/domain/plan-usage-bars";
 import { computerThreadChoices } from "#/domain/y-squared-local";
 import type {
 	ThreadModel,
 	ThreadModelChoices,
 } from "#/domain/y-squared-models";
-import { claudeSubscriptionStatus } from "../adapters/claude-subscription";
+import {
+	claudePlanUsageForPicker,
+	claudeSubscriptionStatus,
+} from "../adapters/claude-subscription";
 import {
 	codexSubscriptionCatalog,
 	readCodexSubscriptionUsage,
@@ -32,13 +46,11 @@ import {
 import { planSpentUntil } from "../adapters/plan-spent";
 import { ySquaredCrewFor } from "../adapters/y-squared-crew-client";
 import { hasManagedCodexAuth } from "../auth/codex-managed-auth";
+import { grokPlanUsageForPicker } from "../auth/xai-plan-usage";
 import { apiModelCatalog } from "./api-workspace-session";
 
-/** A plan window this full is "nearly used up". */
-const NEARLY_SPENT_PERCENT = 90;
-
-const clock = (at: number) =>
-	`${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+/** The longest an agent's list waits for a plan's reading; past it, the last one is shown with its age. */
+const PLAN_READ_TIMEOUT_MS = 3_000;
 
 type Window = { usedPercent?: unknown; resetsAt?: unknown } | null | undefined;
 
@@ -71,6 +83,18 @@ export function codexPlanState(
 		else if (window.usedPercent >= NEARLY_SPENT_PERCENT) nearly = true;
 	}
 	return { spentUntil, nearly };
+}
+
+/** The ChatGPT plan's own windows, never a feature's separate allowance. */
+function codexPlanLimits(
+	usage: CodexUsage | undefined,
+	now: number,
+): PlanLimits | undefined {
+	if (!usage?.limits?.rateLimitsByLimitId?.codex) return undefined;
+	return planLimits(
+		planUsageBars(usage),
+		usage.updatedAt ? usage.updatedAt * 1000 : now,
+	);
 }
 
 function speedsOf(model: ListedModel): string[] {
@@ -133,11 +157,30 @@ export async function ySquaredThreadModels(
 		? await Promise.race([
 				readCodexSubscriptionUsage(userId),
 				new Promise<undefined>((resolve) =>
-					setTimeout(() => resolve(undefined), 3_000),
+					setTimeout(() => resolve(undefined), PLAN_READ_TIMEOUT_MS),
 				),
 			]).catch(() => undefined)
 		: undefined;
 	const codexState = codexPlanState(codexUsage, now);
+	const codexLimits = codexPlanLimits(codexUsage, now);
+	const [claudeUsage, grokUsage] = await Promise.all([
+		apiModels.some((listed) => listed.id.startsWith("claude-code/"))
+			? claudePlanUsageForPicker(userId, {
+					timeoutMs: PLAN_READ_TIMEOUT_MS,
+				}).catch(() => null)
+			: null,
+		connections.some((row) => row.subscription?.provider === "xai")
+			? grokPlanUsageForPicker(userId, {
+					timeoutMs: PLAN_READ_TIMEOUT_MS,
+				}).catch(() => null)
+			: null,
+	]);
+	const claudeLimits =
+		claudeUsage &&
+		planLimits(claudePlanUsageBars(claudeUsage, now), claudeUsage.readAt);
+	const grokLimits =
+		grokUsage &&
+		planLimits(grokPlanUsageBars(grokUsage, now), grokUsage.readAt);
 	// One lookup per connection: whether its plan is used up.
 	const spent = new Map<string, number | null>();
 	const spentUntil = async (key: string, connectionId: string | null) => {
@@ -158,12 +201,17 @@ export async function ySquaredThreadModels(
 		route: string,
 		tier: ThreadModel["tier"],
 		billing: ThreadModel["billing"],
-		state: { until: number | null; nearly?: boolean; down?: string },
+		state: {
+			until: number | null;
+			nearly?: boolean;
+			down?: string;
+			limits?: PlanLimits | null;
+		},
 	) => {
 		const down =
 			state.down ??
 			(state.until && state.until > now
-				? `plan used up until ${clock(state.until)}`
+				? `plan used up until ${utcClock(state.until)}`
 				: undefined);
 		models.push({
 			id: listed.id,
@@ -180,6 +228,7 @@ export async function ySquaredThreadModels(
 			usable: !down,
 			...(down ? { unavailable: down } : {}),
 			...(!down && state.nearly ? { nearlySpent: true } : {}),
+			...(state.limits ? { limits: state.limits } : {}),
 		});
 	};
 	for (const listed of codexModels)
@@ -188,7 +237,11 @@ export async function ySquaredThreadModels(
 			`${SUBSCRIPTION_LABEL} (ChatGPT plan)`,
 			modelTier(canonicalModelId({ kind: "subscription" }, listed.id) ?? ""),
 			"plan",
-			{ until: codexState.spentUntil, nearly: codexState.nearly },
+			{
+				until: codexState.spentUntil,
+				nearly: codexState.nearly,
+				limits: codexLimits,
+			},
 		);
 	for (const listed of apiModels) {
 		if (listed.id.startsWith("claude-code/")) {
@@ -200,6 +253,8 @@ export async function ySquaredThreadModels(
 				"plan",
 				{
 					until: await spentUntil("claude-code", null),
+					nearly: planNearlySpent(claudeLimits ?? undefined),
+					limits: claudeLimits,
 					...(claude?.status === "refused"
 						? { down: "the Claude sign-in needs renewing" }
 						: {}),
@@ -232,6 +287,12 @@ export async function ySquaredThreadModels(
 				until: connection.subscription
 					? await spentUntil(connection.id, connection.id)
 					: null,
+				...(connection.subscription?.provider === "xai"
+					? {
+							nearly: planNearlySpent(grokLimits ?? undefined),
+							limits: grokLimits,
+						}
+					: {}),
 				...(connection.subscription &&
 				connection.subscription.status !== "ready"
 					? { down: "its sign-in needs renewing" }

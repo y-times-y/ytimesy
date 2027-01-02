@@ -86,6 +86,29 @@ describe("subagentModelListText", () => {
 			"your own model",
 		);
 	});
+	it("says what is left of each plan, a used-up one too, before the models", () => {
+		const now = Date.UTC(2026, 11, 31, 20, 0);
+		const limits = {
+			windows: [{ label: "Week", leftPercent: 0, resetsAt: now + 3_600_000 }],
+			readAt: now - 60_000,
+		};
+		const lines = subagentModelListText(
+			[
+				{ ...luna, route: "Work (API key)", billing: "key" },
+				{ ...used, route: "Claude plan", billing: "plan", limits },
+			],
+			false,
+			luna.id,
+			now,
+		).split("\n");
+		expect(lines.slice(1, 5)).toEqual([
+			"Left on each route (it is 2026-12-31 20:00 UTC):",
+			"- Work (API key): no balance known",
+			"- Claude plan: Week 0% left, resets 2026-12-31 21:00 UTC; read 1 min ago",
+			"Models:",
+		]);
+		expect(lines[5]).toContain("on Work (API key)");
+	});
 	it("says when nothing is usable", () => {
 		expect(subagentModelListText([used], false)).toBe(
 			"No other model is usable right now.",
