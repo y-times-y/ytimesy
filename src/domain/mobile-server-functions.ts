@@ -21,6 +21,10 @@ const FILES = "src/features/workspace/explorer.fn.ts";
 const USAGE = "src/features/workspace/subscription-usage.fn.ts";
 const TRAINING = "src/features/workspace/training-consent.fn.ts";
 const MEMORY = "src/features/workspace/memory.fn.ts";
+const SECRETS = "src/features/workspace/project-secrets.fn.ts";
+const NETWORK = "src/features/workspace/network-access.fn.ts";
+const DIRECT_PUSH = "src/features/workspace/default-branch-push.fn.ts";
+const MACHINES = "src/features/workspace/machine-size.fn.ts";
 const PUSHES = "src/features/sessions/push-approval.fn.ts";
 
 export const SERVER_FUNCTIONS = {
@@ -61,9 +65,38 @@ export const SERVER_FUNCTIONS = {
 	pushStatus: { file: PUSHES, name: "pushApprovalStatusFn", method: "POST" },
 	push: { file: PUSHES, name: "pushApprovedChangeFn", method: "POST" },
 	cancelPush: { file: PUSHES, name: "cancelPushApprovalFn", method: "POST" },
-	saveSecret: {
-		file: "src/features/workspace/project-secrets.fn.ts",
-		name: "saveProjectSecretFn",
+	secrets: { file: SECRETS, name: "listProjectSecretsFn", method: "GET" },
+	saveSecret: { file: SECRETS, name: "saveProjectSecretFn", method: "POST" },
+	removeSecret: {
+		file: SECRETS,
+		name: "deleteProjectSecretFn",
+		method: "POST",
+	},
+	sharedSecrets: {
+		file: SECRETS,
+		name: "listAccountSecretsFn",
+		method: "GET",
+	},
+	removeSharedSecret: {
+		file: SECRETS,
+		name: "deleteAccountSecretFn",
+		method: "POST",
+	},
+	network: { file: NETWORK, name: "readNetworkAccessFn", method: "GET" },
+	saveNetwork: { file: NETWORK, name: "saveNetworkAccessFn", method: "POST" },
+	directPush: {
+		file: DIRECT_PUSH,
+		name: "readDefaultBranchPushFn",
+		method: "GET",
+	},
+	saveDirectPush: {
+		file: DIRECT_PUSH,
+		name: "saveDefaultBranchPushFn",
+		method: "POST",
+	},
+	saveMachineSize: {
+		file: MACHINES,
+		name: "saveMachineSizeFn",
 		method: "POST",
 	},
 	modelCatalog: {
@@ -113,7 +146,7 @@ export const SERVER_FUNCTIONS = {
 	claudeUsage: { file: USAGE, name: "claudePlanUsageFn", method: "GET" },
 	grokUsage: { file: USAGE, name: "grokPlanUsageFn", method: "GET" },
 	resizeMachine: {
-		file: "src/features/workspace/machine-size.fn.ts",
+		file: MACHINES,
 		name: "resizeThreadMachineFn",
 		method: "POST",
 	},

@@ -74,6 +74,19 @@ export const PROJECT_SECRET_KINDS = [
 ] as const;
 export type ProjectSecretKind = (typeof PROJECT_SECRET_KINDS)[number];
 
+/** Each kind as settings name it, in the order they offer it. */
+export const SECRET_KIND_LABELS: Record<ProjectSecretKind, string> = {
+	runtime: "Runtime secret",
+	environment: "Environment variable",
+	build: "Build secret",
+};
+
+export const SECRET_KIND_HINTS: Record<ProjectSecretKind, string> = {
+	runtime: "API keys the code needs; hidden from the agent.",
+	environment: "Non-sensitive settings the agent can read.",
+	build: "Only during environment setup, e.g. registry tokens.",
+};
+
 /** Runtime secrets are matched by value; very short values would redact ordinary text. */
 const MIN_RUNTIME_SECRET_LENGTH = 6;
 

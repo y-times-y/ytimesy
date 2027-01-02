@@ -39,9 +39,11 @@ import type { CodexUsage } from "#/domain/codex-usage";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { isLocalProjectId } from "#/domain/local-chat-reads";
 import { useLocalOnlyActive } from "#/domain/local-first-active";
-import type {
-	ProjectSecretKind,
-	PublicProjectSecret,
+import {
+	type ProjectSecretKind,
+	type PublicProjectSecret,
+	SECRET_KIND_HINTS,
+	SECRET_KIND_LABELS,
 } from "#/domain/project-secret";
 import { type Project, projectDisplayName } from "#/domain/projects";
 import {
@@ -1027,18 +1029,6 @@ function GithubSection({
 		</>
 	);
 }
-
-const SECRET_KIND_LABELS: Record<ProjectSecretKind, string> = {
-	runtime: "Runtime secret",
-	environment: "Environment variable",
-	build: "Build secret",
-};
-
-const SECRET_KIND_HINTS: Record<ProjectSecretKind, string> = {
-	runtime: "API keys the code needs; hidden from the agent.",
-	environment: "Non-sensitive settings the agent can read.",
-	build: "Only during environment setup, e.g. registry tokens.",
-};
 
 function ProjectSecretsSection({ project }: { project?: Project }) {
 	const listSecrets = useServerFn(listProjectSecretsFn);

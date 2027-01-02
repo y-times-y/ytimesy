@@ -115,6 +115,27 @@ export default function RootLayout() {
 							<Stack.Screen name="issue/[number]" options={{ title: "" }} />
 							<Stack.Screen name="memory" options={{ title: "Memory" }} />
 							<Stack.Screen
+								name="project"
+								options={{ title: "Project settings" }}
+							/>
+							<Stack.Screen name="secrets" options={{ title: "Secrets" }} />
+							<Stack.Screen
+								name="network"
+								options={{ title: "Internet access" }}
+							/>
+							<Stack.Screen
+								name="secret"
+								options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }}
+							/>
+							<Stack.Screen
+								name="project-machine"
+								options={{ ...sheet, sheetAllowedDetents: [0.55, 1] }}
+							/>
+							<Stack.Screen
+								name="machine-setup"
+								options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
+							/>
+							<Stack.Screen
 								name="write-issue"
 								options={{ ...sheet, sheetAllowedDetents: [0.65, 1] }}
 							/>
