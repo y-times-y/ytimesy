@@ -53,11 +53,17 @@ jobs:
         working-directory: .
       - run: pnpm install --frozen-lockfile
       # Only what the app is made of: a change to its test needs no new app.
+      # Git's own list, so that a renamed file counts too.
+      - id: parts
+        working-directory: .
+        run: |
+          of="$(git ls-tree -r HEAD packages/mobile/src packages/mobile/assets packages/mobile/patches packages/mobile/app.json packages/mobile/app.config.js packages/mobile/package.json packages/mobile/babel.config.js packages/mobile/metro.config.js packages/mobile/pnpm-lock.yaml src/domain)"
+          echo "hash=$(git hash-object --stdin <<< "$of")" >> "$GITHUB_OUTPUT"
       - id: built
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/app.tgz
-          key: iphone-simulator-app-1-${{ hashFiles('packages/mobile/src/**', 'packages/mobile/assets/**', 'packages/mobile/patches/**', 'packages/mobile/app.json', 'packages/mobile/app.config.js', 'packages/mobile/pnpm-lock.yaml', 'src/domain/**') }}
+          key: iphone-simulator-app-2-${{ steps.parts.outputs.hash }}
       - name: Make the Xcode project
         if: steps.built.outputs.cache-hit != 'true'
         run: |
