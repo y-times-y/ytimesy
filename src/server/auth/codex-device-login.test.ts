@@ -133,6 +133,26 @@ it("reuses a pending sign-in instead of issuing a second code", async () => {
 	expect(fetch).toHaveBeenCalledOnce();
 });
 
+it("replaces a waiting code when a new one is asked for", async () => {
+	let codes = 0;
+	const fetch = issuer({
+		"/api/accounts/deviceauth/usercode": () =>
+			Response.json({
+				device_auth_id: `device-${++codes}`,
+				user_code: `CODE-${codes}`,
+				interval: "5",
+			}),
+	});
+	await startCodexDeviceLogin("user");
+	expect(await startCodexDeviceLogin("user", { fresh: true })).toMatchObject({
+		userCode: "CODE-2",
+	});
+	expect(await readCodexDeviceLogin("user")).toMatchObject({
+		userCode: "CODE-2",
+	});
+	expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 it("waits while unapproved and polls no faster than the issuer's interval", async () => {
 	vi.useFakeTimers({ now: 1_000_000, toFake: ["Date"] });
 	const fetch = issuer({

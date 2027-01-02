@@ -52,3 +52,13 @@
 	font-size: 13px;
 	font-weight: 500;
 }
+/* The ChatGPT steps need the whole row; they say what the line says. */
+.setup-option-control:has(.chatgpt-sign-in-steps) {
+	flex: 1 0 100%;
+}
+.setup-option-control .chatgpt-sign-in:has(.chatgpt-sign-in-steps) {
+	align-items: stretch;
+}
+.setup-option:has(.chatgpt-sign-in-steps) .setup-option-line {
+	display: none;
+}
