@@ -486,6 +486,11 @@ describe("a turn that left the checkout on the default branch", () => {
 });
 
 describe("commitSubject", () => {
+	it("never names a commit after a quiet wake's marker", () => {
+		expect(commitSubject("", "Add a docstring", "NOTHING_TO_REPORT")).toBe(
+			"Add a docstring",
+		);
+	});
 	it("keeps a request that describes the change", () => {
 		expect(
 			commitSubject("Add a --version flag to hello.py", "Add a docstring"),

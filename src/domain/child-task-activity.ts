@@ -1,9 +1,17 @@
 import type { AgentTask } from "./agent-task";
 import { WAKE_OPENING_CHAT, wakeEvent } from "./chat-event";
 import type { CodexUsage } from "./codex-usage";
-import type { SessionItem, SessionTurnStatus } from "./session-item";
+import type {
+	AgentMessageItem,
+	SessionItem,
+	SessionTurnStatus,
+} from "./session-item";
 import type { SubagentTaskView } from "./subagent-tree";
-import { isYSquaredQuietReply } from "./y-squared-proactive";
+import {
+	isCutYSquaredQuietReply,
+	isYSquaredQuietReply,
+	mayBecomeYSquaredQuietReply,
+} from "./y-squared-proactive";
 
 export type AgentTaskActivity = AgentTask & {
 	readonly items: readonly SessionItem[];
@@ -442,6 +450,24 @@ export function latestUserRequestText(items: readonly SessionItem[]) {
 	return "";
 }
 
+/** Who started the turn an item is in; unknown when the items read do not hold its start. */
+type TurnStarter = "wake" | "person" | "unknown";
+
+/**
+ * Whether an agent's message is Y²'s "nothing to report" marker, whole or in
+ * part. While it is written it is held back for as long as it can still become
+ * the marker. A finished part of it is hidden only in a known wake: read
+ * without its turn, it may be an answer to the person.
+ */
+function isQuietReply(item: AgentMessageItem, starter: TurnStarter) {
+	if (starter === "person") return false;
+	return (
+		isYSquaredQuietReply(item.text) ||
+		(item.streaming === true && mayBecomeYSquaredQuietReply(item.text)) ||
+		(starter === "wake" && isCutYSquaredQuietReply(item.text))
+	);
+}
+
 /**
  * The chat as the browser gets it. The hidden message that starts a wake-up
  * turn (a helper's report, a background command's exit) is not user-authored
@@ -451,18 +477,16 @@ export function latestUserRequestText(items: readonly SessionItem[]) {
 export function childTaskPublicItems(
 	items: readonly SessionItem[],
 ): SessionItem[] {
-	// Whether the turn being read is a wake: its quiet reply shows nothing. A
-	// person's message in the turn (one that started it, or reached it
-	// mid-turn) makes its reply an answer, never hidden. A page that starts
-	// mid-turn reads as a wake, as before.
-	let wakeTurn = true;
+	// A wake's quiet reply shows nothing. A person's message in the turn (one
+	// that started it, or reached it mid-turn) makes its reply an answer.
+	let starter: TurnStarter = "unknown";
 	return items.flatMap((item): SessionItem[] => {
 		// A helper's report the lead read in the middle of its turn
 		// (peer-inbox-injection.ts): its finish card shows it, and the turn goes on.
 		if (item.kind === "userMessage" && item.id.startsWith(HELPER_REPORT_ITEM))
 			return [];
-		if (item.kind === "userMessage")
-			wakeTurn = isInternalChildTaskMessage(item.text);
+		// Items that were read through here before hold a wake's start as its notice.
+		if (startsTurn(item)) starter = isWakeTurnStart(item) ? "wake" : "person";
 		if (item.kind === "userMessage" && isInternalChildTaskMessage(item.text)) {
 			// The chat's own wake says so in one line; the rest stay silent.
 			const event = wakeEvent(item.text);
@@ -479,13 +503,7 @@ export function childTaskPublicItems(
 		}
 		if (item.kind === "agentMessage" && isInternalChildTaskMessage(item.text))
 			return [];
-		// Y²'s "nothing to report" marker ends a proactive wake: no bubble.
-		if (
-			item.kind === "agentMessage" &&
-			wakeTurn &&
-			isYSquaredQuietReply(item.text)
-		)
-			return [];
+		if (item.kind === "agentMessage" && isQuietReply(item, starter)) return [];
 		return [item];
 	});
 }

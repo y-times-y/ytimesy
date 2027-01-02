@@ -54,6 +54,7 @@ import {
 } from "#/domain/chat-switch-view";
 import {
 	type AgentTaskActivity,
+	childTaskPublicItems,
 	HELPER_FULL_READ_MS,
 	knownHelperRevisions,
 	mergeAgentTaskActivity,
@@ -6099,7 +6100,7 @@ export function WorkspaceHome({
 	}
 
 	function copyLastReply() {
-		const text = lastAgentMessageText(session.items);
+		const text = lastAgentMessageText(childTaskPublicItems(session.items));
 		if (!text) return;
 		navigator.clipboard.writeText(text).then(
 			() => toast.success("Copied the last reply."),
@@ -6229,7 +6230,7 @@ export function WorkspaceHome({
 			group: "Actions",
 			label: "Copy last reply",
 			shortcut: "copyLastReply",
-			disabled: !lastAgentMessageText(session.items),
+			disabled: !lastAgentMessageText(childTaskPublicItems(session.items)),
 			run: copyLastReply,
 		},
 		{

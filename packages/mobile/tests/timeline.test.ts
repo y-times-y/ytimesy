@@ -20,6 +20,16 @@ describe("timeline", () => {
 	it("says nothing for an empty reply, and does not split steps around it", () => {
 		expect(timelineRows(items(command("c1"), { kind: "agentMessage", id: "a", text: " " }, command("c2")))).toHaveLength(1);
 	});
+	it("never shows a quiet wake's marker, whole or in part", () => {
+		const said = { kind: "userMessage", id: "u", text: "go" };
+		const wake = { kind: "notice", id: "w", message: "", wake: true };
+		const rowsWith = (text: string, streaming: boolean) =>
+			timelineRows(items(said, wake, { kind: "agentMessage", id: "a", text, streaming })).map((row) => row.id);
+		expect(rowsWith("NOTHING_TO", true)).toEqual(["u"]);
+		expect(rowsWith("NOTHING_TO", false)).toEqual(["u"]);
+		expect(rowsWith("NOTHING_TO_REPORT", false)).toEqual(["u"]);
+		expect(rowsWith("Nothing broke.", true)).toEqual(["u", "a"]);
+	});
 	it("counts a file edited twice once", () => {
 		expect(workSummary(items(edit("f1", "a.ts"), edit("f2", "a.ts"), command("c1"))).title).toBe("Edited 1 file, ran 1 command");
 	});

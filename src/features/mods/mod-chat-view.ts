@@ -1,3 +1,4 @@
+import { childTaskPublicItems } from "#/domain/child-task-activity";
 import type { SessionItem } from "#/domain/session-item";
 import type { ChatView, ModToolCall, TurnUsage } from "./mod-runtime";
 
@@ -83,7 +84,7 @@ export function modChatView(
 	title: string,
 	items: readonly SessionItem[],
 ): ChatView {
-	const messages = items
+	const messages = childTaskPublicItems(items)
 		.flatMap((item): ChatView["messages"][number][] => {
 			if (item.kind === "userMessage") {
 				const usage = usageOf(item);

@@ -11,6 +11,7 @@ import {
 	lastUserMessageText,
 	type SessionItem,
 } from "#/domain/session-item";
+import { isYSquaredQuietReply } from "#/domain/y-squared-proactive";
 import {
 	type AgentSessionRecord,
 	saveAgentWorkingBranch,
@@ -403,6 +404,7 @@ const NO_OUTCOME_OPENING =
  * change where the request often cannot ("do it", a long discussion).
  */
 export function answerSubject(answer: string | null | undefined) {
+	if (isYSquaredQuietReply(answer ?? "")) return null;
 	const line = (answer ?? "")
 		.replace(/```[\s\S]*?```/g, " ")
 		.split("\n")

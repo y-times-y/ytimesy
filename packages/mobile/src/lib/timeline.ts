@@ -1,3 +1,4 @@
+import { childTaskPublicItems } from "#/domain/child-task-activity";
 import {
 	CHANGE_MACHINE_TOOL,
 	changedMachine,
@@ -63,7 +64,7 @@ export function timelineRows(items: readonly SessionItem[]): TimelineRow[] {
 			rows.push({ kind: "work", id: `work-${run[0].id}`, items: run });
 		run = [];
 	};
-	for (const item of items) {
+	for (const item of childTaskPublicItems(items)) {
 		if (isSilent(item) || isWaiting(item)) continue;
 		if (changedMachine(item)) {
 			// Alone, so the line says it and not "used 1 tool".
