@@ -26,6 +26,7 @@ import {
 	wheelZoomFactor,
 	zoomAt,
 } from "#/domain/canvas-viewport";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import { useCanvasBridge } from "./canvas-bridge";
 import { CanvasFrame } from "./canvas-frame";
 import { CanvasZoomBar } from "./canvas-zoom-bar";
@@ -246,6 +247,7 @@ export function CanvasStage({
 				break;
 			case "escape":
 				if (annotating) onEscape?.();
+				else setExpanded(false);
 				break;
 			case "prompt":
 				onPrompt?.(message.text);
@@ -292,7 +294,10 @@ export function CanvasStage({
 	}, []);
 
 	// Expanded is the browser's full screen (the panel sits inside containers
-	// a fixed element cannot leave); without it the stage fills the window.
+	// a fixed element cannot leave); without it the stage fills the window. In
+	// the desktop app it always fills the window: macOS's own full screen moves
+	// the window to another desktop, and it could stay stuck on the way
+	// (2027-01-01: frozen until the Dock icon was clicked).
 	useEffect(() => {
 		const element = stage.current;
 		const onChange = () => setExpanded(document.fullscreenElement === element);
@@ -306,10 +311,23 @@ export function CanvasStage({
 			if (document.fullscreenElement === element)
 				void document.exitFullscreen();
 			else setExpanded(false);
-		} else if (element.requestFullscreen) {
+		} else if (element.requestFullscreen && !desktopBridge()) {
 			element.requestFullscreen().catch(() => setExpanded(true));
 		} else setExpanded(true);
 	};
+
+	// Filling the window: the browser's top layer, which no container traps and
+	// which leaves the frame where it is in the page (moving it would reload it).
+	useLayoutEffect(() => {
+		const element = stage.current;
+		if (!element?.showPopover || !expanded || document.fullscreenElement)
+			return;
+		element.popover = "manual";
+		element.showPopover();
+		return () => {
+			element.popover = null;
+		};
+	}, [expanded]);
 
 	// Shown once placed (no jump from the unplaced frame), or after a wait.
 	useEffect(() => {

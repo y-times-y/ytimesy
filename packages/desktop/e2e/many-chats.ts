@@ -201,3 +201,55 @@ export function seedChats(input: {
 	}
 	return ids;
 }
+
+/** A finished chat of a project whose reply is one canvas; its id. */
+export function seedCanvasChat(input: {
+	profile: string;
+	projectFolder: string;
+	title: string;
+	html: string;
+}) {
+	const store = openStore(input.profile);
+	try {
+		const projectId = store.addLocalProject(input.projectFolder).id;
+		const chatId = crypto.randomUUID();
+		const ask = {
+			kind: "userMessage",
+			id: "canvas-u",
+			text: "Show the design",
+		};
+		store.receiveTurn({
+			chatId,
+			turnId: `seed-${chatId}`,
+			epoch: "seed",
+			fromId: ask.id,
+			items: [ask] as never,
+			messages: [{ role: "user", content: ask.text }],
+			messagesFrom: 0,
+		});
+		store.finalizeTurn({
+			chatId,
+			turnId: `seed-${chatId}`,
+			state: "completed",
+			fromId: ask.id,
+			items: [
+				ask,
+				{
+					kind: "canvas",
+					id: "canvas-1",
+					title: input.title,
+					revision: 1,
+					html: input.html,
+				},
+			] as never,
+		});
+		store.setChatMeta(chatId, {
+			folder: input.projectFolder,
+			projectId,
+			localOnly: true,
+		} as never);
+		return chatId;
+	} finally {
+		store.close();
+	}
+}
