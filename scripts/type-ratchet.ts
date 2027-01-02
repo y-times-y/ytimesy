@@ -10,7 +10,7 @@
  * `--write` rewrites the list: only to remove fixed errors, never to pass.
  */
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const LIST = "tests/known-type-errors.txt";
@@ -66,6 +66,8 @@ export function newTypeErrors<T extends { readonly key: string }>(
 	return { fresh, fixed };
 }
 
+const remembered = (project: string) => `.ytimesy/${project}.tsbuildinfo`;
+
 function check(project: string) {
 	return new Promise<ReturnType<typeof typeErrors>>((resolve, reject) => {
 		const tsc = spawn(
@@ -81,7 +83,7 @@ function check(project: string) {
 				// same errors. 42 s from nothing, 13 s after an edit (2027-01-01).
 				"--incremental",
 				"--tsBuildInfoFile",
-				`.ytimesy/${project}.tsbuildinfo`,
+				remembered(project),
 			],
 			{ stdio: ["ignore", "pipe", "inherit"] },
 		);
@@ -101,15 +103,34 @@ function check(project: string) {
 }
 
 async function main() {
-	const errors = (await Promise.all(PROJECTS.map(check))).flat();
-	if (process.argv.includes("--write")) {
+	const write = process.argv.includes("--write");
+	const fromNothing = () => {
+		for (const project of PROJECTS)
+			rmSync(remembered(project), { force: true });
+	};
+	if (write) fromNothing();
+	const hadResults = PROJECTS.some((project) =>
+		existsSync(remembered(project)),
+	);
+	const checkAll = async () => (await Promise.all(PROJECTS.map(check))).flat();
+	let errors = await checkAll();
+	if (write) {
 		const lines = errors.map(({ key }) => key).sort();
 		writeFileSync(LIST, `${lines.join("\n")}\n`);
 		console.log(`${lines.length} type errors listed in ${LIST}.`);
 		return;
 	}
 	const known = readFileSync(LIST, "utf8").split("\n").filter(Boolean);
-	const { fresh, fixed } = newTypeErrors(errors, known);
+	let { fresh, fixed } = newTypeErrors(errors, known);
+	if (hadResults && (fresh.length || fixed.length)) {
+		// From remembered results tsc reads files in another order, and some
+		// errors then come out worded differently, or not at all in a full check
+		// (2027-01-01: 17 in a file nobody had touched). A full check decides.
+		console.log("Checking again from nothing to be sure.");
+		fromNothing();
+		errors = await checkAll();
+		({ fresh, fixed } = newTypeErrors(errors, known));
+	}
 	if (fixed.length)
 		console.log(
 			`${fixed.length} listed type errors are gone; delete them from ${LIST}:\n${fixed.join("\n")}`,
