@@ -153,6 +153,7 @@ jobs:
           while kill -0 "$(cat "$RUNNER_TEMP/test.pid")" 2>/dev/null; do sleep 5; done
           mkdir -p "$RUNNER_TEMP/pictures"
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/result.xcresult" --output-path "$RUNNER_TEMP/pictures" || true
+          xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'process == "ytimesy" OR process == "ExpoWidgetsTarget" OR process == "liveactivitiesd" OR (process == "chronod" AND eventMessage CONTAINS "ytimesy") OR (process == "SpringBoard" AND eventMessage CONTAINS "ytimesy") OR (process == "ReportCrash")' > "$RUNNER_TEMP/system.log" || true
           cp "$RUNNER_TEMP"/*.log "$RUNNER_TEMP/pictures/" || true
           echo "Pushed through Apple: $(cat /tmp/live-pushed.txt 2>/dev/null)" | tee -a "$GITHUB_STEP_SUMMARY"
           grep -E "error:|passed|failed" "$RUNNER_TEMP/test.log" | tail -20

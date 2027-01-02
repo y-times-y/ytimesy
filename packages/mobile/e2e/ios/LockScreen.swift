@@ -112,7 +112,10 @@ final class LockScreen: XCTestCase {
 		XCUIDevice.shared.press(.home)
 		lock()
 		picture("lock-first")
-		XCTAssertTrue(inSystem("3 working, 1 needs you").waitForExistence(timeout: 5), "no box on the Lock Screen")
+		// The first drawing of a box takes a slow Mac a while.
+		let shown = inSystem("3 working, 1 needs you").waitForExistence(timeout: 60)
+		picture("lock-waited")
+		XCTAssertTrue(shown, "no box on the Lock Screen")
 		XCTAssertTrue(inSystem("Cancel waiting").exists)
 		// The system asks once whether the app may keep showing it.
 		let keep = springboard.buttons["Allow"]
