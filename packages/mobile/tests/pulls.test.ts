@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PullRequestDetail } from "#/domain/pull-request-review";
-import { lineKey, nextStep, pullRows, pullStatus, sideOf, threadsForPull } from "@/lib/pulls";
+import { lineKey, mergesWithApproval, nextStep, pullRows, pullStatus, sideOf, threadsForPull } from "@/lib/pulls";
 import { diffLines } from "@/lib/timeline";
 
 const check = (name: string, state: "passed" | "failed" | "pending" | "skipped") => ({ name, state, url: null });
@@ -82,6 +82,28 @@ describe("the one button", () => {
 		expect(nextStep(pull({ mergeableState: "blocked" }))).toBe("blocked");
 		expect(nextStep(pull({ state: "merged", mergeable: false }))).toBeNull();
 		expect(nextStep(pull({ state: "closed" }))).toBeNull();
+	});
+});
+
+describe("approving and merging at once", () => {
+	it("is for someone else's pull request the person has not approved", () => {
+		expect(mergesWithApproval(pull())).toBe(true);
+		expect(mergesWithApproval(pull({ reviews: [review("ada", "APPROVED")] }))).toBe(true);
+		expect(mergesWithApproval(pull({ reviews: [review("Kim", "APPROVED")] }))).toBe(false);
+		expect(mergesWithApproval(pull({ reviews: [review("kim", "APPROVED"), review("kim", "DISMISSED")] }))).toBe(true);
+	});
+
+	it("may be just what the branch rules wait for", () => {
+		const blocked = pull({ mergeableState: "blocked" });
+		expect(mergesWithApproval(blocked)).toBe(true);
+		expect(mergesWithApproval({ ...blocked, checks: [check("a", "pending")] })).toBe(false);
+	});
+
+	it("is not for one's own, nor when it is unknown who is asking, nor when something is wrong", () => {
+		expect(mergesWithApproval(pull({ viewer: "Sam" }))).toBe(false);
+		expect(mergesWithApproval(pull({ viewer: null }))).toBe(false);
+		expect(mergesWithApproval(pull({ checks: [check("a", "failed")] }))).toBe(false);
+		expect(mergesWithApproval(pull({ state: "draft" }))).toBe(false);
 	});
 });
 

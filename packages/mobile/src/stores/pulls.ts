@@ -11,7 +11,7 @@ import {
 	pullRequestFixMessage,
 	type RepositoryPullRequest,
 } from "#/domain/pull-request-review";
-import { call, getJson, postJson } from "@/lib/api";
+import { call, errorMessage, getJson, postJson } from "@/lib/api";
 import type { Chat, Project } from "@/lib/chats";
 import { harnessOf } from "@/lib/models";
 import { readEach } from "@/lib/read-each";
@@ -103,6 +103,33 @@ export async function writePull(
 	keep(project, pull);
 	if (action.action === "review") dropDraft(pullKey(project.id, number));
 	void readOpenPulls().catch(() => undefined);
+}
+
+/** The person's approval, with the line comments they wrote, and then the merge. */
+export async function approveAndMerge(
+	project: Project,
+	pull: PullRequestDetail,
+) {
+	const draft = usePulls.getState().drafts[pullKey(project.id, pull.number)];
+	if (draft && draft.headSha !== pull.headSha)
+		throw new Error(
+			"New commits arrived since you commented. Open your review first.",
+		);
+	await writePull(project, pull.number, {
+		action: "review",
+		event: "APPROVE",
+		body: "",
+		headSha: pull.headSha,
+		comments: draft?.comments ?? [],
+	});
+	try {
+		await writePull(project, pull.number, {
+			action: "merge",
+			headSha: pull.headSha,
+		});
+	} catch (cause) {
+		throw new Error(`Approved, but not merged. ${errorMessage(cause)}`);
+	}
 }
 
 /** A line comment for the review being written. */

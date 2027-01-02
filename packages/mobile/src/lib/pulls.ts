@@ -132,6 +132,22 @@ export function nextStep(
 	return pull.mergeableState === "blocked" ? "blocked" : "merge";
 }
 
+/**
+ * Whether the merge carries the person's approval: someone else's pull
+ * request, which they have not approved. Under branch rules an approval can be
+ * what is missing, unless checks still run.
+ */
+export function mergesWithApproval(pull: PullRequestDetail) {
+	const viewer = pull.viewer?.toLowerCase();
+	if (!viewer || viewer === pull.author.toLowerCase()) return false;
+	const step = nextStep(pull);
+	if (step !== "merge" && step !== "blocked") return false;
+	if (step === "blocked" && checksLine(pull).state === "pending") return false;
+	return !verdicts(pull).some(
+		([login, state]) => login.toLowerCase() === viewer && state === "APPROVED",
+	);
+}
+
 /** Whether GitHub would take a merge now, whatever the checks say. */
 export const canMerge = (pull: PullRequestDetail) =>
 	pull.state === "open" &&

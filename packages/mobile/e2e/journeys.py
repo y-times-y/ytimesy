@@ -482,7 +482,18 @@ def pulls():
     tap("Close pull request")
     see("Close #133?")
     tap("CLOSE")
-    until(lambda: server()["pulls"][-1]["state"] == "closed", "closed")
+    until(lambda: next(p for p in server()["pulls"] if p["number"] == 133)["state"] == "closed", "closed")
+    back()
+    # Someone else's, and nothing wrong with it: approved and merged at once.
+    tap("Show stock on the product page")
+    see("No review yet")
+    shot("pull-approve")
+    tap("Approve and merge")
+    see("Approve and merge #135 into main?")
+    tap("APPROVE AND MERGE")
+    until(lambda: server()["merged"] == [135], "merged")
+    assert server()["pulls"][-1]["reviews"] == [["test-person", "APPROVED"]]
+    see("Merged")
     back()
     back()
 

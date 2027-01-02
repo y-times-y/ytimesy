@@ -50,6 +50,7 @@ import { haptic } from "@/lib/haptics";
 import {
 	canMerge,
 	lineKey,
+	mergesWithApproval,
 	nextStep,
 	pullStatus,
 	type StatusLine,
@@ -62,6 +63,7 @@ import { column } from "@/lib/wide";
 import { useApp } from "@/stores/app";
 import { openChat } from "@/stores/here";
 import {
+	approveAndMerge,
 	pullKey,
 	readPull,
 	startPullThread,
@@ -218,22 +220,25 @@ export default function PullScreen() {
 			);
 			if (started) open(started);
 		});
+	const approves = mergesWithApproval(pull);
 	const merge = () => {
 		const waits = pullStatus(pull).filter(
 			({ state }) => state === "failed" || state === "pending",
 		);
 		confirm({
-			title: `Merge #${number} into ${pull.base}?`,
+			title: `${approves ? "Approve and merge" : "Merge"} #${number} into ${pull.base}?`,
 			detail: waits.length
 				? `${waits.map(({ text }) => text).join(". ")}.`
 				: undefined,
-			action: "Merge",
+			action: approves ? "Approve and merge" : "Merge",
 			onConfirm: () =>
 				void act("merge", () =>
-					writePull(project, number, {
-						action: "merge",
-						headSha: pull.headSha,
-					}),
+					approves
+						? approveAndMerge(project, pull)
+						: writePull(project, number, {
+								action: "merge",
+								headSha: pull.headSha,
+							}),
 				),
 		});
 	};
@@ -518,12 +523,12 @@ export default function PullScreen() {
 						) : step ? (
 							<Button
 								busy={busy === "merge"}
-								disabled={busy !== null || step === "blocked"}
+								disabled={busy !== null || (step === "blocked" && !approves)}
 								icon={<Icon of={GitMerge} tint={color.onPrimary} />}
 								onPress={merge}
 								style={styles.grow}
 								testID="merge"
-								title="Merge"
+								title={approves ? "Approve and merge" : "Merge"}
 							/>
 						) : null}
 					</View>

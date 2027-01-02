@@ -574,6 +574,11 @@ const PULLS = () => [
 		checks: [["Lint", "passed"], ["Unit tests", "passed"]], body: "Totals were rounded twice.", reviews: [], conversation: [],
 		files: [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }],
 	},
+	{
+		number: 135, title: "Show stock on the product page", author: "acme-dev", head: "feat/stock", waiting: false, state: "open",
+		checks: [["Lint", "passed"], ["Unit tests", "passed"]], body: "Says how many are left.", reviews: [], conversation: [],
+		files: [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }],
+	},
 ].map((pull) => ({ ...pull, conversation: pull.conversation.map((entry, index) => ({ databaseId: pull.number * 100 + index, ...entry })) }));
 
 const countOf = (pull, wanted) => pull.checks.filter(([, how]) => how === wanted).length;
