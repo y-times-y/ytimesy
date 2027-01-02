@@ -30,16 +30,26 @@ export function IphoneInstallPage() {
 							>
 								App Store
 							</a>
+							<Picture of={1} shows="TestFlight in the App Store: tap Get" />
 						</li>
 						<li>
 							<span aria-hidden="true">2</span>
 							<div>
-								<strong>Get ytimesy</strong>
-								<p>Come back here once TestFlight is installed.</p>
+								<strong>Install ytimesy</strong>
+								<p>Come back here, then tap Accept and Install.</p>
 							</div>
 							<a className="landing-button" href={IOS_APP_URL}>
 								Install
 							</a>
+							<Picture of={2} shows="ytimesy in TestFlight: tap Accept" />
+						</li>
+						<li>
+							<span aria-hidden="true">3</span>
+							<div>
+								<strong>Sign in</strong>
+								<p>With Apple, GitHub, Google or email.</p>
+							</div>
+							<Picture of={3} shows="ytimesy's sign-in screen" />
 						</li>
 					</ol>
 					<p className="landing-download-meta landing-also-ios">
@@ -49,5 +59,16 @@ export function IphoneInstallPage() {
 			</main>
 			<SiteFooter />
 		</div>
+	);
+}
+
+function Picture({ of, shows }: { of: 1 | 2 | 3; shows: string }) {
+	return (
+		<img
+			alt={shows}
+			height={768}
+			src={`/landing/iphone-step-${of}.webp`}
+			width={707}
+		/>
 	);
 }
