@@ -1921,7 +1921,12 @@ it("a normal Claude Code chat's send makes no Y² query of its own", async () =>
 	});
 	expect(await turnCount()).toEqual({ n: 1 });
 	// chat_role is read only inside the gate statement; no separate Y² read.
-	expect(fault.sql.filter((sql) => /chat_role/.test(sql))).toHaveLength(1);
+	// The phones' list of agents is its own read, which the send never waits for.
+	expect(
+		fault.sql.filter(
+			(sql) => /chat_role/.test(sql) && !/phone_push_device/.test(sql),
+		),
+	).toHaveLength(1);
 	expect(
 		fault.sql.filter((sql) => sql.startsWith("with connection")),
 	).toHaveLength(1);

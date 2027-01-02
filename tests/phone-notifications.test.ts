@@ -12,6 +12,7 @@ import { type MessageSender, queuedUserItem } from "../src/domain/session-item";
 import {
 	notifyPhones,
 	registerPhone,
+	tellAgents,
 	tellPhones,
 } from "../src/server/adapters/phone-notifications";
 import { applyAllMigrations } from "./support/apply-migrations";
@@ -28,7 +29,7 @@ const workspace = "00000000-0000-4000-8000-000000000002";
 const chat = "00000000-0000-4000-8000-000000000003";
 const phoneA = "ExponentPushToken[phone-a-0001]";
 const phoneB = "ExponentPushToken[phone-b-0001]";
-const all = { needsYou: true, finished: true };
+const all = { needsYou: true, finished: true, working: false };
 
 let sent: { to: string; title: string; body: string; data: unknown }[][] = [];
 let answers: Response[] = [];
@@ -89,7 +90,7 @@ it("sends nothing with no phone, or with that switch off", async () => {
 	await tellPhones(chat);
 	await registerPhone(
 		{ id: "s1", userId: "alice" },
-		{ token: phoneA, needsYou: true, finished: false },
+		{ token: phoneA, needsYou: true, finished: false, working: false },
 	);
 	await tellPhones(chat);
 	expect(sent).toHaveLength(0);
@@ -195,4 +196,66 @@ it("a note about the machine is no work left: the thread's end still rings", asy
 	await note("message");
 	await tellPhones(chat);
 	expect(sent).toHaveLength(1);
+});
+
+const turn = (state: string, ago = "0 minutes") =>
+	db.exec(
+		`insert into api_turn(id,session_id,user_id,model_id,connection_revision,state,created_at,updated_at)
+		 values(gen_random_uuid(),'${chat}','alice','m','r','${state}',now()-interval '${ago}',now()-interval '${ago}')`,
+	);
+
+it("shows every agent in one quiet notification that replaces itself", async () => {
+	await registerPhone(
+		{ id: "s1", userId: "alice" },
+		{ token: phoneA, ...all, working: true },
+	);
+	await registerPhone({ id: "s2", userId: "alice" }, { token: phoneB, ...all });
+	await turn("running");
+	await db.exec(
+		`update agent_session set turn_status='running' where id='${chat}'`,
+	);
+	await tellAgents("alice");
+	expect(sent).toEqual([
+		[
+			{
+				to: phoneA,
+				title: "1 working",
+				body: "Fix checkout: working",
+				tag: "agents",
+				collapseId: "agents",
+				channelId: "agents",
+				priority: "high",
+			},
+		],
+	]);
+});
+
+it("shows nothing of old work, of a helper, or to another person", async () => {
+	for (const [id, userId, token] of [
+		["s1", "alice", phoneA],
+		["s3", "bob", phoneB],
+	] as const)
+		await registerPhone({ id, userId }, { token, ...all, working: true });
+	await turn("completed", "2 hours");
+	await tellAgents("alice");
+	await tellAgents("bob");
+	expect(sent).toHaveLength(0);
+	await db.exec(
+		`update agent_session set waiting_on='question' where id='${chat}'`,
+	);
+	await tellAgents("alice");
+	expect(sent[0]?.[0]?.title).toBe("1 needs you");
+});
+
+it("leaves a Super agent's own wakes out", async () => {
+	await registerPhone(
+		{ id: "s1", userId: "alice" },
+		{ token: phoneA, ...all, working: true },
+	);
+	await turn("running");
+	await db.exec(
+		`update agent_session set chat_role='y2',turn_status='running' where id='${chat}'`,
+	);
+	await tellAgents("alice");
+	expect(sent).toHaveLength(0);
 });

@@ -8,12 +8,12 @@ import {
 	claimApiTurn,
 	enqueueApiTurn,
 	forgetLeaseWrite,
-	LEASE_WRITE_EVERY_MS,
 	inheritedSubscriptionSettings,
+	LEASE_WRITE_EVERY_MS,
 	noteBudgetHeldTurn,
 	previousTurnMessages,
-	readRunningApiTurnIdentity,
 	publishApiTurnProgress,
+	readRunningApiTurnIdentity,
 	renewApiTurn,
 	turnKeepsOwnItems,
 } from "./api-turns";
@@ -272,9 +272,9 @@ describe("waking the durable executor for a queued turn", () => {
 			expect.objectContaining({ kind: "model-admission" }),
 		);
 		// Beside the wake, the committed message and running turn go to the
-		// chat's progress stream.
+		// chat's progress stream, and the person's phones are shown their agents.
 		expect(mocks.relay).toHaveBeenCalledWith("chat");
-		expect(deferred).toHaveLength(2);
+		expect(deferred).toHaveLength(3);
 		woken();
 		await Promise.all(deferred);
 	});

@@ -7,7 +7,7 @@ import { apiReasoningEffort } from "./api-reasoning-effort";
 import type { ApiTurn } from "./api-turns";
 import { database } from "./database";
 import { noteSessionsChanged } from "./list-change-notes";
-import { notifyPhones } from "./phone-notifications";
+import { notifyPhones, showAgents } from "./phone-notifications";
 import { recordTurnUsage } from "./usage-rollup";
 
 /**
@@ -227,6 +227,7 @@ export async function registerContentFreeTurn(input: {
 		client.release();
 	}
 	noteSessionsChanged(input.userId);
+	showAgents({ userId: input.userId, parentSessionId: null });
 	return { ok: true, turnId: input.turnId };
 }
 
@@ -281,6 +282,10 @@ export async function finalizeContentFreeTurn(
 		notifyPhones({
 			sessionId: row.session_id,
 			state: row.state,
+			parentSessionId: row.parent_session_id,
+		});
+		showAgents({
+			userId: row.user_id,
 			parentSessionId: row.parent_session_id,
 		});
 		await recordTurnUsage(turn.id, row.model_id, {

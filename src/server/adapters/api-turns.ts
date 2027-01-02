@@ -97,7 +97,7 @@ import { evaluationRunForTask } from "./harness-evaluation";
 import { assertUsageWindowsOpen } from "./infrastructure-usage";
 import { alertMachineCannotStart } from "./owner-alerts";
 import { observePeerInbox } from "./peer-inbox-observation";
-import { notifyPhones } from "./phone-notifications";
+import { notifyPhones, showAgents } from "./phone-notifications";
 import { inboxId } from "./queued-user-messages";
 import {
 	APPENDED_SET,
@@ -744,7 +744,13 @@ export async function enqueueApiTurn(input: {
 			);
 		}
 	}
-	if (turnId && started) void captureTurnStarted(started, turnId, new Date());
+	if (turnId && started) {
+		void captureTurnStarted(started, turnId, new Date());
+		showAgents({
+			userId: input.userId,
+			parentSessionId: started.parentSessionId,
+		});
+	}
 	// A turn queued for a computer: tell its standing connection to claim
 	// (device-hub-notify.ts). No database read; a missed push is covered by the
 	// computer's claim at its next connect and by its fallback poll.
@@ -1944,6 +1950,10 @@ function captureSettledTurns(rows: readonly SettledTurnRow[]) {
 		notifyPhones({
 			sessionId: row.session_id,
 			state: row.state,
+			parentSessionId: row.parent_session_id,
+		});
+		showAgents({
+			userId: row.user_id,
 			parentSessionId: row.parent_session_id,
 		});
 		void captureTurnFinished(
