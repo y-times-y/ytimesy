@@ -8,7 +8,7 @@ import { endedTurnOutcome } from "./turn-finish-alerts";
  * person still rings by itself (phone-notifications.ts).
  */
 export const PHONE_AGENTS_TAG = "agents";
-/** The quiet Android channel the app makes and the server names. */
+/** The Android channel without a sound that the app makes and the server names. */
 export const PHONE_AGENTS_CHANNEL = "agents";
 /** A Lock Screen has room for this many threads. */
 const MOST_ROWS = 4;

@@ -164,7 +164,11 @@ export function useThreadNotifications(signedIn: boolean) {
 			quietly(
 				Notifications.setNotificationChannelAsync(PHONE_AGENTS_CHANNEL, {
 					name: "Agents at work",
-					importance: Notifications.AndroidImportance.LOW,
+					// A Lock Screen hides what Android calls silent (LOW): this one is
+					// shown, and has nothing to ring with.
+					importance: Notifications.AndroidImportance.DEFAULT,
+					sound: null,
+					enableVibrate: false,
 					lockscreenVisibility:
 						Notifications.AndroidNotificationVisibility.PUBLIC,
 					showBadge: false,
