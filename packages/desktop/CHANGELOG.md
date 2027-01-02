@@ -31,6 +31,9 @@ The first stable version. From here on, versions are plain numbers.
 - Your other devices, signed in to the same account, can read, message and stop the chats on this computer without asking each time. To turn that off, or to be asked once for each new device, open Settings > This computer. Starting new chats from another device is still off until you turn it on.
 - Typing stays quick while agents write.
 
+### New
+- Dictate a message with the microphone in the message box. The sound stays on your computer; macOS asks once.
+
 ### Fixed
 - A stopped message no longer says it "lost its place" after a reload.
 - Importing sessions never leaves a chat without its history.

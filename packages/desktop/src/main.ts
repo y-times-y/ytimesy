@@ -1071,12 +1071,22 @@ const ALLOWED_PERMISSIONS = new Set([
 	"fullscreen",
 ]);
 
-function allowPermission(permission: string, origin: string | undefined) {
+function allowPermission(
+	permission: string,
+	origin: string | undefined,
+	media: readonly (string | undefined)[] = [],
+) {
 	return (
 		origin !== undefined &&
 		appOriginFrom(origin) === APP_ORIGIN &&
-		ALLOWED_PERMISSIONS.has(permission)
+		(ALLOWED_PERMISSIONS.has(permission) ||
+			(permission === "media" && isMicrophoneOnly(media)))
 	);
+}
+
+/** Dictation in the message box: sound, never the camera. */
+function isMicrophoneOnly(media: readonly (string | undefined)[]) {
+	return media.length > 0 && media.every((type) => type === "audio");
 }
 
 // ---- the local bridge ------------------------------------------------------
@@ -1962,11 +1972,13 @@ const starting = app.whenReady().then(async () => {
 				allowPermission(
 					permission,
 					details.requestingUrl ?? contents?.getURL(),
+					"mediaTypes" in details ? details.mediaTypes : [],
 				),
 			),
 	);
 	session.defaultSession.setPermissionCheckHandler(
-		(_contents, permission, origin) => allowPermission(permission, origin),
+		(_contents, permission, origin, details) =>
+			allowPermission(permission, origin, [details.mediaType]),
 	);
 	registerBridge();
 	registerWindowDrag();

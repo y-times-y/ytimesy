@@ -68,7 +68,12 @@ mac:
   # APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID are set (the
   # workflow's choice; electron-builder 26 also accepts APPLE_API_KEY,
   # APPLE_API_KEY_ID, APPLE_API_ISSUER or APPLE_KEYCHAIN_PROFILE). Entitlements
-  # are electron-builder's defaults (JIT, unsigned memory, library validation off).
+  # are electron-builder's defaults (JIT, unsigned memory, library validation off)
+  # plus the microphone, for dictation in the message box.
+  entitlements: entitlements.mac.plist
+  entitlementsInherit: entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: ytimesy listens while you dictate a message. The sound stays on this Mac.
 dmg:
   artifactName: ytimesy-${version}-mac-${arch}.${ext}
   # The installer window: the brand's 1/0 rain with an arrow from the app to

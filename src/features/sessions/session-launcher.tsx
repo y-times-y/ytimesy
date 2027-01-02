@@ -277,6 +277,8 @@ import type { PublicCodexSession } from "#/server/services/codex-workspace-sessi
 import type { OpenChatSide } from "#/server/services/open-chat-side";
 import { useLocalChatPrivate } from "../analytics/use-local-chat-private";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
+import { DictationButton } from "../dictation/dictation-button";
+import { useDictation } from "../dictation/use-dictation";
 import { ChangeAppCard } from "../mods/change-app-card";
 import { useCustomizationOn } from "../mods/customization-flag";
 import {
@@ -1657,6 +1659,12 @@ export function SessionLauncher({
 	}, [session.agentSessionId, selectedProject?.id]);
 	/** The composer's caret, for the "@" popover. */
 	const [caret, setCaret] = useState(0);
+	const dictation = useDictation({
+		draft,
+		setDraft,
+		textareaRef,
+		projectNames: selectedProject ? [selectedProject.name] : [],
+	});
 	const [mentionIndex, setMentionIndex] = useState(0);
 	const [mentionDismissed, setMentionDismissed] = useState<string | null>(null);
 	const selectedHelper = agents.helpers.find(
@@ -2255,6 +2263,14 @@ export function SessionLauncher({
 			: [];
 
 	// "@": the chat's other agents, filtered by what follows it.
+	const handleDictationKey = (
+		event: React.KeyboardEvent<HTMLTextAreaElement>,
+	) => {
+		if (event.key !== "Escape" || dictation.state.kind === "off") return false;
+		event.preventDefault();
+		dictation.cancel();
+		return true;
+	};
 	const mention =
 		mentionDismissed !== draft ? activeMention(draft, caret) : null;
 	const visibleMentions = mention
@@ -3727,6 +3743,7 @@ export function SessionLauncher({
 							}
 							onKeyDown={(event) =>
 								handleMentionKey(event) ||
+								handleDictationKey(event) ||
 								(!selectedHelper && handleComposerKey(event)) ||
 								(!selectedHelper && handleStopKey(event)) ||
 								handleSuggestionKey(event)
@@ -3804,6 +3821,11 @@ export function SessionLauncher({
 						{attachmentError || sideUnavailable ? (
 							<p className="session-attachment-error" role="alert">
 								{attachmentError || sideUnavailable}
+							</p>
+						) : null}
+						{dictation.state.kind === "off" && dictation.state.problem ? (
+							<p className="session-attachment-error" role="alert">
+								{dictation.state.problem}
 							</p>
 						) : null}
 						<div className="session-toolbar" data-control="composer-toolbar">
@@ -3933,6 +3955,10 @@ export function SessionLauncher({
 								alternateContext={alternateContext}
 								onAlternateContextChange={setAlternateContext}
 								onAttachFiles={attachFiles}
+							/>
+							<DictationButton
+								state={dictation.state}
+								onToggle={dictation.toggle}
 							/>
 							{stoppable || stopsHelpers ? (
 								<button
