@@ -43,7 +43,7 @@ export function addProjectCopy(phase: AddProjectPhase) {
 
 /** GitHub asks which repositories: with all of them, new ones show up too. */
 export const CONNECT_GITHUB_HINT =
-	"GitHub asks which repositories ytimesy may use. Pick All, and new ones show up here too.";
+	"On GitHub, choose All repositories so new ones show up here too.";
 
 /** Empty-state copy for the repository list beside the composer. */
 export function githubRepositoryListMessage(input: {

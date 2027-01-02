@@ -98,3 +98,34 @@
 .project-picker-making button[data-primary] {
 	color: var(--list-text-strong);
 }
+.project-picker-connect {
+	padding: 10px var(--list-row-pad-x) 12px;
+}
+.project-picker-connect button {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	width: 100%;
+	min-height: 34px;
+	border: 0;
+	border-radius: 8px;
+	background: #ededed;
+	color: #0a0a0a;
+	font-size: var(--list-font-size);
+	font-weight: 550;
+	cursor: pointer;
+}
+.project-picker-connect button:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+.project-picker-connect p {
+	margin: 8px 0 0;
+	color: var(--list-text-muted);
+	font-size: var(--list-meta-size);
+	line-height: 1.45;
+}
+.add-project-panel-actions:empty {
+	display: none;
+}

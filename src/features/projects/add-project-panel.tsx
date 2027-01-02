@@ -19,6 +19,7 @@ import {
 import { installAddress } from "#/domain/github-install";
 import type { Project, RepositoryChoice } from "#/domain/projects";
 import { useInDesktopApp } from "../analytics/usage-choice";
+import { GithubMark } from "../workspace/github-mark";
 import { refreshAfterProjectAdded } from "../workspace/live-freshness";
 import { AddProjectForm } from "./add-project-form";
 import {
@@ -187,6 +188,8 @@ export function AddProjectPanel({
 	const busy = save.isPending || create.isPending || looking;
 	const unreachable = isUnreachableRead(repositories.error);
 	const connected = githubReady(repositories.data);
+	// The one thing to do first: there is nothing to search or make yet.
+	const unconnected = !connected && !repositories.isPending && !unreachable;
 	const installationUrl = repositories.data
 		? installAddress(
 				repositories.data.installationUrl,
@@ -251,15 +254,7 @@ export function AddProjectPanel({
 					>
 						{repositories.isFetching ? "Retrying…" : "Retry"}
 					</button>
-				) : (
-					<button
-						type="button"
-						disabled={connection.isPending}
-						onClick={() => connection.mutate()}
-					>
-						{connection.isPending ? "Opening GitHub…" : "Connect GitHub"}
-					</button>
-				)}
+				) : null}
 				{connected ? (
 					<button type="button" onClick={() => setMulti(true)}>
 						Multi-repo
@@ -324,91 +319,114 @@ export function AddProjectPanel({
 					</button>
 				</form>
 			) : null}
-			<label className="model-picker-search project-picker-search">
-				<input
-					type="search"
-					placeholder="Search repositories"
-					value={query}
-					onChange={(event) => setQuery(event.target.value)}
-					aria-label="Search repositories"
-				/>
-			</label>
-			<div className="project-picker-heading-row">
-				<p className="project-picker-heading">GitHub repositories</p>
-				<button
-					type="button"
-					className="project-picker-refresh"
-					aria-label="Refresh repositories"
-					title="Refresh repositories"
-					disabled={repositories.isFetching}
-					onClick={() => void repositories.refetch()}
-				>
-					<RefreshCw
-						size={12}
-						data-spinning={repositories.isFetching || undefined}
-					/>
-				</button>
-			</div>
-			<div
-				className="project-picker-list add-project-panel-list"
-				role="listbox"
-				aria-label="GitHub repositories"
-			>
-				{repositories.isPending ? (
-					<div className="project-picker-skeleton" aria-busy="true">
-						<span />
-						<span />
-						<span />
-					</div>
-				) : (
-					rows.map((row) => {
-						const repository = row.repository;
-						if (!repository) return null;
-						const slash = repository.fullName.indexOf("/");
-						const adding =
-							save.isPending &&
-							save.variables?.repositoryId === repository.repositoryId;
-						return (
-							<button
-								key={row.key}
-								type="button"
-								role="option"
-								aria-selected={false}
-								className="project-picker-choice"
-								disabled={busy}
-								aria-busy={adding || undefined}
-								title={repository.fullName}
-								onClick={() => save.mutate(repository)}
-							>
-								<span className="project-picker-name">
-									<strong>
-										{slash > 0
-											? repository.fullName.slice(slash + 1)
-											: repository.fullName}
-									</strong>
-									{slash > 0 ? (
-										<small>{repository.fullName.slice(0, slash)}</small>
-									) : null}
-								</span>
-								{adding ? (
-									<small className="project-picker-adding">Adding…</small>
-								) : null}
-							</button>
-						);
-					})
-				)}
-				{!repositories.isPending && rows.length === 0 ? (
-					<p className="project-picker-empty">
+			{unconnected ? (
+				<div className="project-picker-connect">
+					<button
+						type="button"
+						disabled={connection.isPending}
+						onClick={() => connection.mutate()}
+					>
+						<GithubMark size={15} />
+						{connection.isPending ? "Opening GitHub…" : "Connect GitHub"}
+					</button>
+					<p>
 						{githubRepositoryListMessage({
-							query,
-							loaded: connected,
-							unreachable,
+							query: "",
+							loaded: false,
+							unreachable: false,
 							errorMessage: repositories.error?.message,
-							hasProjects: projects.length > 0,
 						})}
 					</p>
-				) : null}
-			</div>
+				</div>
+			) : (
+				<>
+					<label className="model-picker-search project-picker-search">
+						<input
+							type="search"
+							placeholder="Search repositories"
+							value={query}
+							onChange={(event) => setQuery(event.target.value)}
+							aria-label="Search repositories"
+						/>
+					</label>
+					<div className="project-picker-heading-row">
+						<p className="project-picker-heading">GitHub repositories</p>
+						<button
+							type="button"
+							className="project-picker-refresh"
+							aria-label="Refresh repositories"
+							title="Refresh repositories"
+							disabled={repositories.isFetching}
+							onClick={() => void repositories.refetch()}
+						>
+							<RefreshCw
+								size={12}
+								data-spinning={repositories.isFetching || undefined}
+							/>
+						</button>
+					</div>
+					<div
+						className="project-picker-list add-project-panel-list"
+						role="listbox"
+						aria-label="GitHub repositories"
+					>
+						{repositories.isPending ? (
+							<div className="project-picker-skeleton" aria-busy="true">
+								<span />
+								<span />
+								<span />
+							</div>
+						) : (
+							rows.map((row) => {
+								const repository = row.repository;
+								if (!repository) return null;
+								const slash = repository.fullName.indexOf("/");
+								const adding =
+									save.isPending &&
+									save.variables?.repositoryId === repository.repositoryId;
+								return (
+									<button
+										key={row.key}
+										type="button"
+										role="option"
+										aria-selected={false}
+										className="project-picker-choice"
+										disabled={busy}
+										aria-busy={adding || undefined}
+										title={repository.fullName}
+										onClick={() => save.mutate(repository)}
+									>
+										<span className="project-picker-name">
+											<strong>
+												{slash > 0
+													? repository.fullName.slice(slash + 1)
+													: repository.fullName}
+											</strong>
+											{slash > 0 ? (
+												<small>{repository.fullName.slice(0, slash)}</small>
+											) : null}
+										</span>
+										{adding ? (
+											<small className="project-picker-adding">Adding…</small>
+										) : null}
+									</button>
+								);
+							})
+						)}
+						{!repositories.isPending && rows.length === 0 ? (
+							<p className="project-picker-empty">
+								{githubRepositoryListMessage({
+									query,
+									loaded: connected,
+									unreachable,
+									errorMessage: repositories.error?.message,
+									hasProjects: projects.length > 0,
+								})}
+							</p>
+						) : null}
+					</div>
+				</>
+			)}
 			{save.error ||
 			create.error ||
 			connection.error ||

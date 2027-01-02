@@ -784,7 +784,7 @@ def setup():
     launch("No projects yet")
     shot("setup-empty")
     tap("New project")
-    see("GitHub asks which repositories ytimesy may use. Pick All, and new ones show up here too.")
+    see("On GitHub, choose All repositories so new ones show up here too.")
     shot("setup-github")
     tap("Connect GitHub", last=True)
     # One press: linking the account and installing the app follow each other.
