@@ -108,7 +108,7 @@ const fail = (message: string): never => {
 };
 
 /** Mints a 15-minute session for the test account; a refusal says whose fault it is. */
-async function mint(options: JourneyOptions) {
+export async function mint(options: JourneyOptions) {
 	let response: Response;
 	try {
 		response = await fetch(
@@ -160,7 +160,7 @@ async function mint(options: JourneyOptions) {
 	return { session };
 }
 
-const COMPOSER = "textarea";
+export const COMPOSER = "textarea";
 const words = () => {
 	const tag = Math.random().toString(36).slice(2, 6);
 	return {
@@ -171,7 +171,7 @@ const words = () => {
 	};
 };
 
-async function openSidebar(page: Page) {
+export async function openSidebar(page: Page) {
 	await page.evaluate(() => {
 		if (document.documentElement.dataset.sidebar !== "open")
 			(
@@ -195,7 +195,7 @@ async function dismissBanner(page: Page) {
 const PROVIDERS =
 	'nav[aria-label="Model providers"] button.model-provider-subscription';
 
-async function pickModel(
+export async function pickModel(
 	page: Page,
 	preferred: readonly string[],
 	except?: string,
@@ -251,9 +251,10 @@ async function pickModel(
 }
 
 /** Error notices and model-unavailable cards. */
-const PROBLEMS = "[data-kind=error], section[aria-label='Model unavailable']";
+export const PROBLEMS =
+	"[data-kind=error], section[aria-label='Model unavailable']";
 
-async function send(page: Page, text: string) {
+export async function send(page: Page, text: string) {
 	const composer = page.locator(COMPOSER).first();
 	await composer.waitFor({ state: "visible", timeout: 20_000 });
 	await composer.fill(text);
@@ -370,7 +371,11 @@ async function listedModel(page: Page, chatId: string) {
 	);
 }
 
-async function keepEvidence(page: Page | null, dir: string, label: string) {
+export async function keepEvidence(
+	page: Page | null,
+	dir: string,
+	label: string,
+) {
 	if (!page) return;
 	try {
 		mkdirSync(dir, { recursive: true });

@@ -114,6 +114,10 @@ nothing: it has no Cloudflare or AWS access. It works the test account's token
 out from `PRODUCTION_ENV_FILE` (`scripts/test-session-token-from-secret.ts`), so
 no separate secret is needed.
 
+With `check: machine-size` it grows one real machine instead (`scripts/machine-size-live.ts`):
+a new thread's machine says how much memory it has, Large is picked beside the
+model, and the same machine says it again. Two short turns.
+
 ## Dry run and development
 
 ```sh
