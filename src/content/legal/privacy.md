@@ -1,6 +1,6 @@
 # ytimesy Privacy Policy
 
-Last updated: 2026-12-31.
+Last updated: 2027-01-02.
 
 This policy explains what ytimesy ("ytimesy", "we") collects when you use
 ytimesy, why, who else receives it, how long we keep it, and your choices. It
@@ -96,7 +96,8 @@ events (for example "app viewed", "prompt submitted", which inspector panel
 was opened, page speed measurements), the pages you view (the page's path
 only, with project pages shown as "/projects"; sign-in pages are not
 counted), the referring site's host name, the type of system your browser runs
-on (for example Android or iOS), time spent and how far you
+on (for example Android or iOS), the country you connect from (the country
+only, never a city), time spent and how far you
 scrolled on a page, and error reports (the error and stack trace with secrets
 redacted, and the page path). Our servers send events such as "account
 created", the steps of connecting GitHub and a project, "turn
@@ -104,7 +105,8 @@ started/finished", "pull request created" and agent performance measurements
 (timings, token counts, tool outcomes). Events are linked to your account id,
 or before you sign in to a random analytics identifier, and do not contain
 prompts, code or repository names. The web app sends them to PostHog through
-our own domain. IP-based location lookup is turned off. If your browser sends
+our own domain. The country comes from our
+hosting provider; PostHog's own IP-based location lookup is turned off. If your browser sends
 "Do Not Track" or a Global Privacy Control signal, the web app sends no
 analytics or session replays; server events are still recorded.
 

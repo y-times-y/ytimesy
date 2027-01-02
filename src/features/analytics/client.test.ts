@@ -34,7 +34,8 @@ afterEach(() => {
 
 describe("PostHog client", () => {
 	it("initializes once and filters outbound SDK payloads without breaking ingestion", async () => {
-		const { captureAnalytics } = await import("./client");
+		const client = await import("./client");
+		const { captureAnalytics } = client;
 		captureAnalytics("app_viewed", { surface: "workspace" });
 		captureAnalytics("inspector_opened", { panel: "files" });
 		await vi.waitFor(() => expect(sdk.capture).toHaveBeenCalledTimes(2));
@@ -86,6 +87,15 @@ describe("PostHog client", () => {
 			$lib_custom_api_host: "/r",
 			environment: "development",
 		});
+		// The country the server saw, once the page has told the client.
+		client.setVisitorCountry("IN");
+		expect(
+			config.before_send({
+				event: "app_viewed",
+				properties: { surface: "workspace", country: "somewhere else" },
+			}).properties.country,
+		).toBe("IN");
+		client.setVisitorCountry(null);
 		const snapshot = [{ type: 2, timestamp: 1, data: { node: {} } }];
 		expect(
 			config.before_send({

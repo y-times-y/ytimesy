@@ -4,6 +4,7 @@ import {
 	analyticsOptInRequest,
 	replayConsentRequest,
 	strictPrivacyRequest,
+	visitorCountry,
 } from "#/domain/privacy-region";
 
 export type PrivacyRegion = {
@@ -13,6 +14,8 @@ export type PrivacyRegion = {
 	readonly analyticsOptIn: boolean;
 	/** California, Florida, Illinois: analytics on, session replay waits for an Accept. */
 	readonly replayConsent: boolean;
+	/** Two letters, for product analytics; null when unknown. */
+	readonly country: string | null;
 };
 
 /** Read once by the root route while the page renders on the server. */
@@ -23,6 +26,7 @@ export const readPrivacyRegionFn = createServerFn({ method: "GET" }).handler(
 			strict: strictPrivacyRequest(request),
 			analyticsOptIn: analyticsOptInRequest(request),
 			replayConsent: replayConsentRequest(request),
+			country: visitorCountry(request),
 		};
 	},
 );

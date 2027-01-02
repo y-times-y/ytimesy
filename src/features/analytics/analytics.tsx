@@ -10,6 +10,7 @@ import {
 	setAnalyticsUser,
 	setConsentTier,
 	setReplayChoice,
+	setVisitorCountry,
 } from "./client";
 import { ConsentBanner, consentBannerVisible } from "./consent-banner";
 import { defaultUsageChoice } from "./default-usage-choice";
@@ -23,7 +24,7 @@ import { useInDesktopApp } from "./usage-choice";
 import { useReplayChoice } from "./use-replay-choice";
 import { startWebVitals } from "./web-vitals";
 
-export function Analytics() {
+export function Analytics(props: { readonly country: string | null }) {
 	const { data, isPending } = authClient.useSession();
 	const userId = data?.user.id ?? null;
 	// What waits for the visitor's Accept depends on where they are
@@ -54,6 +55,7 @@ export function Analytics() {
 	}, [automaticChoice]);
 	// Before any effect below can start the client.
 	setConsentTier(tier);
+	setVisitorCountry(props.country);
 	// The first-touch cookie is non-essential: not before an Accept in the
 	// opt-in regions.
 	const strictRegion = tier === "analytics" && choice !== "allowed";
