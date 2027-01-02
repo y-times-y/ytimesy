@@ -35,7 +35,6 @@ jobs:
     env:
       YTIMESY_PLATFORM: ios
       EXPO_PUBLIC_YTIMESY_URL: http://127.0.0.1:8797
-      EXPO_PUBLIC_YTIMESY_SESSION: better-auth.session_token=test
       EXPO_PUBLIC_YTIMESY_PUSH_TOKEN: ExponentPushToken[journeys-phone]
       EXPO_NO_TELEMETRY: "1"
     steps:
@@ -53,11 +52,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: .
       - run: pnpm install --frozen-lockfile
+      # Only what the app is made of: a change to its test needs no new app.
+      - id: built
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/app.tgz
+          key: iphone-simulator-app-1-${{ hashFiles('packages/mobile/src/**', 'packages/mobile/assets/**', 'packages/mobile/patches/**', 'packages/mobile/app.json', 'packages/mobile/app.config.js', 'packages/mobile/pnpm-lock.yaml', 'src/domain/**') }}
       - name: Make the Xcode project
+        if: steps.built.outputs.cache-hit != 'true'
         run: |
           pnpm exec expo prebuild --platform ios --no-install
           cd ios && pod install
       - name: Build the app for the simulator
+        if: steps.built.outputs.cache-hit != 'true'
         run: |
           set -o pipefail
           xcodebuild -workspace ios/*.xcworkspace -scheme ytimesy -configuration Release \
@@ -65,7 +72,8 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/app" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:|failed" "$RUNNER_TEMP/build.log" | head -40; tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
       # A tar keeps the app's links and the right to run.
-      - run: tar -czf "$RUNNER_TEMP/app.tgz" -C "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator" ytimesy.app
+      - if: steps.built.outputs.cache-hit != 'true'
+        run: tar -czf "$RUNNER_TEMP/app.tgz" -C "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator" ytimesy.app
       - uses: actions/upload-artifact@v4
         with:
           name: iphone-simulator-app
@@ -89,7 +97,12 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-          cache-dependency-path: packages/mobile/pnpm-lock.yaml
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            packages/mobile/pnpm-lock.yaml
+      # The mock server answers with the root's own packages.
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@v4
         with:
@@ -107,6 +120,7 @@ jobs:
       - name: Start the mock server and make the test project
         run: |
           nohup node mock-server/server.mjs --port 8797 > "$RUNNER_TEMP/mock.log" 2>&1 &
+          until curl -sf http://127.0.0.1:8797/__test/state >/dev/null; do sleep 1; [ "$((n=${n:-0}+1))" -lt 30 ] || { cat "$RUNNER_TEMP/mock.log"; exit 1; }; done
           command -v xcodegen >/dev/null || brew install --quiet xcodegen
           (cd e2e/ios && xcodegen generate --quiet)
       - name: Look at the box

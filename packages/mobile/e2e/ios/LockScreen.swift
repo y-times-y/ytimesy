@@ -45,7 +45,7 @@ final class LockScreen: XCTestCase {
 	}
 
 	func testBox() throws {
-		continueAfterFailure = true
+		continueAfterFailure = false
 		let now = Date().timeIntervalSince1970 * 1000
 		let three: [[String: Any]] = [
 			["title": "Cancel waiting", "state": "needs you", "color": "#FFD25E"],
@@ -53,18 +53,28 @@ final class LockScreen: XCTestCase {
 			["title": "Side chat model", "state": "working", "color": "#F08A9B", "since": now - 191_000],
 			["title": "Faster first paint", "state": "working", "color": "#F29A5B", "since": now - 3_700_000],
 		]
+		_ = try read("/__test/reset")
 		app.launch()
-		XCTAssertTrue(id("open-sidebar").waitForExistence(timeout: 60), "the app did not open")
+		// A Mac that has only just started a simulator is slow at everything.
+		let github = id("sign-in-github")
+		if github.waitForExistence(timeout: 90) {
+			github.tap()
+			let go = springboard.buttons["Continue"]
+			if go.waitForExistence(timeout: 30) { go.tap() }
+		}
+		XCTAssertTrue(id("open-sidebar").waitForExistence(timeout: 90), "the app did not open")
+		picture("opened")
 		id("open-sidebar").tap()
 		XCTAssertTrue(id("open-settings").waitForExistence(timeout: 10))
 		usleep(700_000)
 		id("open-settings").tap()
 		let turnOn = id("allow-notifications")
 		for _ in 0..<5 where !turnOn.isHittable { app.swipeUp() }
+		XCTAssertTrue(turnOn.exists, "no way to turn notifications on")
 		turnOn.tap()
 		let allow = springboard.buttons["Allow"]
-		if allow.waitForExistence(timeout: 8) { allow.tap() }
-		XCTAssertTrue(id("notify-working").waitForExistence(timeout: 10), "no switch for the box")
+		if allow.waitForExistence(timeout: 30) { allow.tap() }
+		XCTAssertTrue(id("notify-working").waitForExistence(timeout: 30), "no switch for the box")
 		picture("settings")
 		try box("3 working, 1 needs you", 3, 1, three)
 
@@ -72,7 +82,7 @@ final class LockScreen: XCTestCase {
 		XCUIDevice.shared.press(.home)
 		sleep(1)
 		app.activate()
-		sleep(4)
+		sleep(10)
 		XCUIDevice.shared.press(.home)
 		sleep(2)
 		picture("island")
