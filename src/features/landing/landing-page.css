@@ -240,6 +240,87 @@
 	color: #9a9a9a;
 	font-size: 12px;
 }
+/* What to do on an iPhone, in order, each with its button and its screen. */
+.landing-install-page h1 {
+	font-size: clamp(28px, 5vw, 40px);
+	font-weight: 550;
+	letter-spacing: -0.02em;
+	line-height: 1.15;
+}
+.landing-install {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 16px;
+	width: 100%;
+	max-width: 1080px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	text-align: left;
+}
+.landing-install li {
+	display: grid;
+	grid-template-columns: 22px 1fr auto;
+	align-items: center;
+	gap: 20px 12px;
+	padding: 18px 18px 0;
+	overflow: hidden;
+	border: 1px solid #ffffff1a;
+	border-radius: 20px;
+}
+.landing-install li > span {
+	display: inline-grid;
+	place-items: center;
+	width: 22px;
+	height: 22px;
+	border: 1px solid #ffffff24;
+	border-radius: 999px;
+	color: #9a9a9a;
+	font-size: 12px;
+}
+.landing-install strong {
+	color: #ededed;
+	font-size: 16px;
+	font-weight: 550;
+}
+.landing-install p {
+	margin: 2px 0 0;
+	color: #9a9a9a;
+	font-size: 13px;
+	line-height: 1.4;
+}
+.landing-install .landing-button {
+	min-height: 40px;
+	min-width: 96px;
+}
+.landing-install img {
+	grid-column: 1 / -1;
+	justify-self: center;
+	width: 100%;
+	max-width: 280px;
+	height: auto;
+}
+.landing-install li:last-child img {
+	margin-bottom: 18px;
+}
+@media (max-width: 900px) {
+	.landing-install {
+		grid-template-columns: minmax(0, 420px);
+		justify-content: center;
+	}
+	.landing-hero.landing-install-page {
+		gap: 20px;
+		padding-top: 28px;
+		padding-bottom: 40px;
+	}
+	.landing-install li {
+		row-gap: 14px;
+		padding: 14px 14px 0;
+	}
+	.landing-install img {
+		max-width: 240px;
+	}
+}
 .landing-chip {
 	display: inline-flex;
 	align-items: center;

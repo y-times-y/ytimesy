@@ -25,8 +25,8 @@ const ANDROID_STEPS = [
 ] as const;
 
 const IOS_STEPS = [
-	"Install TestFlight from the App Store.",
-	"Tap Get it on iPhone again, then Install.",
+	"Tap Get it on iPhone and install TestFlight, Apple's app.",
+	"Come back and tap Install.",
 	"Open ytimesy and sign in.",
 ] as const;
 

@@ -1,14 +1,10 @@
 import { expect, it } from "vitest";
-import { Route } from "../routes/download_.ios";
-import { IOS_APP_URL } from "./ios-release";
+import { IOS_APP_URL, TESTFLIGHT_URL } from "./ios-release";
 
-it("ytimesy.com/download/ios opens Apple's page for the app", () => {
-	const { GET } = (
-		Route.options as never as {
-			server: { handlers: { GET: () => Response } };
-		}
-	).server.handlers;
-	const response = GET();
-	expect(response.status).toBe(302);
-	expect(response.headers.get("location")).toBe(IOS_APP_URL);
+it("the links are Apple's pages, which open by themselves on an iPhone", () => {
+	// An itms-beta:// link says "address is invalid" without TestFlight.
+	expect(IOS_APP_URL).toMatch(/^https:\/\/testflight\.apple\.com\/join\/\w+$/);
+	expect(TESTFLIGHT_URL).toBe(
+		"https://apps.apple.com/app/testflight/id899247664",
+	);
 });
