@@ -1,8 +1,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import {
 	createAuthorizedRepository,
+	githubAppInstalled,
 	githubRepositoryCreation,
 	REPOSITORY_CREATION_DENIED,
+	startEmptyRepository,
 } from "./github";
 
 const api = vi.hoisted(() => ({
@@ -12,10 +14,18 @@ const api = vi.hoisted(() => ({
 	user: vi.fn(),
 	app: vi.fn(),
 	repositories: vi.fn(),
+	branches: vi.fn(),
+	branch: vi.fn(),
+	write: vi.fn(),
 }));
 vi.mock("@octokit/rest", () => ({
 	Octokit: class {
-		repos = { createForAuthenticatedUser: api.create };
+		repos = {
+			createForAuthenticatedUser: api.create,
+			listBranches: api.branches,
+			getBranch: api.branch,
+			createOrUpdateFileContents: api.write,
+		};
 		users = { getAuthenticated: api.user };
 		apps = {
 			listInstallationsForAuthenticatedUser: vi.fn(),
@@ -148,4 +158,54 @@ it("sends the person to approve creation once the app asks for it", async () => 
 	expect((await githubRepositoryCreation("token")).approveUrl).toBe(
 		"https://github.com/apps/ytimesy/installations/new",
 	);
+});
+
+it("starts an empty repository with a README, and leaves one with branches alone", async () => {
+	const repository = { fullName: "maya/new-app", defaultBranch: "main" };
+	api.branches.mockResolvedValue({ data: [] });
+	api.write.mockResolvedValue({ data: { commit: { sha: "first" } } });
+	expect(await startEmptyRepository("token", repository)).toBe("first");
+	expect(api.write).toHaveBeenCalledWith({
+		owner: "maya",
+		repo: "new-app",
+		path: "README.md",
+		message: "First commit",
+		content: Buffer.from("# new-app\n").toString("base64"),
+	});
+
+	api.write.mockClear();
+	api.branches.mockResolvedValue({ data: [{ name: "develop" }] });
+	expect(await startEmptyRepository("token", repository)).toBeNull();
+	expect(api.write).not.toHaveBeenCalled();
+});
+
+it("an empty repository it cannot write to says what to do", async () => {
+	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const repository = { fullName: "maya/new-app", defaultBranch: "main" };
+	api.branches.mockResolvedValue({ data: [] });
+	api.write.mockRejectedValue({ status: 403 });
+	api.branch.mockRejectedValueOnce({ status: 404 });
+	const refused = await startEmptyRepository("token", repository).catch(
+		(cause) => cause,
+	);
+	expect(refused.status).toBe(409);
+	expect(await refused.text()).toBe(
+		"maya/new-app is empty. Add a first file to it on GitHub, then try again.",
+	);
+	// Someone pushed at the same moment: that branch will do.
+	api.branch.mockResolvedValueOnce({ data: { commit: { sha: "theirs" } } });
+	expect(await startEmptyRepository("token", repository)).toBe("theirs");
+	warn.mockRestore();
+});
+
+it("knows whether the app is installed anywhere", async () => {
+	api.paginate.mockResolvedValue([]);
+	expect(await githubAppInstalled("token")).toBe(false);
+	api.paginate.mockResolvedValue([
+		{ ...installation(1, "maya"), app_slug: "another" },
+		{ ...installation(2, "maya"), suspended_at: "2027-01-01" },
+	]);
+	expect(await githubAppInstalled("token")).toBe(false);
+	api.paginate.mockResolvedValue([installation(3, "maya")]);
+	expect(await githubAppInstalled("token")).toBe(true);
 });

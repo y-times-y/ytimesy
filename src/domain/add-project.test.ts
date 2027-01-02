@@ -3,6 +3,7 @@ import {
 	addedProjectBranch,
 	addProjectCopy,
 	addProjectPhase,
+	CONNECT_GITHUB_HINT,
 	filterRepositories,
 	githubRepositoryListMessage,
 	projectChoices,
@@ -140,7 +141,7 @@ describe("add project", () => {
 				unreachable: false,
 				errorMessage: "Connect GitHub to choose repositories.",
 			}),
-		).toBe("Connect GitHub to choose repositories.");
+		).toBe(CONNECT_GITHUB_HINT);
 	});
 });
 
@@ -151,7 +152,7 @@ describe("githubRepositoryListMessage", () => {
 			"Every repository is already a project.",
 		);
 		expect(githubRepositoryListMessage({ ...loaded, hasProjects: false })).toBe(
-			"The ytimesy app reaches no repositories yet. Add some from GitHub.",
+			"ytimesy can’t see any repositories yet. Add some from GitHub.",
 		);
 	});
 });

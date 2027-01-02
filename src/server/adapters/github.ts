@@ -144,6 +144,65 @@ export async function authorizedGithubRepository(
 	}
 }
 
+/** Whether our app is installed anywhere this person can use it. */
+export async function githubAppInstalled(token: string) {
+	const github = githubClient(token);
+	const installations = await github.paginate(
+		github.apps.listInstallationsForAuthenticatedUser,
+		{ per_page: 100 },
+	);
+	return installations.some(usableInstallation);
+}
+
+/** Where the person installs our app, or changes which repositories it has. */
+export const githubInstallationUrl = () =>
+	`https://github.com/apps/${serverConfig().GITHUB_APP_SLUG}/installations/new`;
+
+/**
+ * A repository just made on GitHub has no branch until its first commit, so
+ * nothing can be started in it. Makes that commit (a README, as GitHub's own
+ * "Add a README" does) and answers its SHA; null when the repository already
+ * has branches.
+ */
+export async function startEmptyRepository(
+	token: string,
+	repository: Pick<RepositoryChoice, "fullName" | "defaultBranch">,
+): Promise<string | null> {
+	const github = githubClient(token);
+	const { owner, repo } = repositoryOwnerName(repository.fullName);
+	const branches = await github.repos.listBranches({
+		owner,
+		repo,
+		per_page: 1,
+	});
+	if (branches.data.length) return null;
+	try {
+		const made = await github.repos.createOrUpdateFileContents({
+			owner,
+			repo,
+			path: "README.md",
+			message: "First commit",
+			content: Buffer.from(`# ${repo}\n`).toString("base64"),
+		});
+		return made.data.commit.sha ?? null;
+	} catch (cause) {
+		// Someone pushed meanwhile: then there is a branch to start from.
+		const sha = await repositoryBranchSha(
+			token,
+			repository.fullName,
+			repository.defaultBranch,
+		).catch(() => null);
+		if (sha) return sha;
+		console.warn("An empty repository could not be started.", {
+			status: (cause as { status?: unknown } | null)?.status,
+		});
+		throw new Response(
+			`${repository.fullName} is empty. Add a first file to it on GitHub, then try again.`,
+			{ status: 409 },
+		);
+	}
+}
+
 export async function listAuthorizedRepositories(
 	token: string,
 ): Promise<RepositoryChoice[]> {
@@ -286,8 +345,7 @@ export async function githubRepositoryCreation(
 	return {
 		owner,
 		canCreate: false,
-		approveUrl:
-			own?.html_url ?? `https://github.com/apps/${slug}/installations/new`,
+		approveUrl: own?.html_url ?? githubInstallationUrl(),
 	};
 }
 

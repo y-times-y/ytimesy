@@ -1,14 +1,17 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import "./setup-options.css";
-import { ArrowUpRight, Check, KeyRound } from "lucide-react";
+import { Check, KeyRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { BrandMark } from "#/components/brand/brand-mark";
 import { Button } from "#/components/ui/button";
 import type { RepositoryChoice } from "#/domain/projects";
 import { ContinueSessionCard } from "../local-import/continue-session-card";
-import { requestJson } from "../projects/api";
 import { useGithubConnectionNotice } from "../projects/github-connection-notice";
+import {
+	type GithubRepositories,
+	githubReady,
+	useConnectGithub,
+} from "../projects/use-connect-github";
 import { ChatgptSignIn, DeviceCodeHint } from "../sessions/chatgpt-sign-in";
 import { ClaudeSetupTokenSignIn } from "../sessions/claude-setup-token-sign-in";
 import { ModelConnections } from "../sessions/model-connections";
@@ -185,76 +188,36 @@ export function ModelOptions({
 	);
 }
 
-/**
- * Sign in with GitHub (OAuth through the app), then install the app on the
- * repositories ytimesy may work in. Signing in alone reaches none.
- */
+/** One press: GitHub's own pages link the account and install the app, then come back. */
 export function GithubOptions({
-	signedIn,
 	checking,
-	installationUrl,
+	data,
 }: {
-	signedIn: boolean;
-	/** Signed in; the app's repositories are still loading. */
+	/** What is connected is still being read. */
 	checking: boolean;
-	installationUrl: string | undefined;
+	data: GithubRepositories | undefined;
 }) {
 	const [notice] = useGithubConnectionNotice();
-	const connect = useMutation({
-		mutationFn: () => requestJson<{ url: string }>("/api/github/connect", {}),
-		onSuccess: ({ url }) => window.location.assign(url),
-	});
-	const [installOpened, setInstallOpened] = useState(false);
+	const connect = useConnectGithub(data);
 	return (
 		<div className="flex flex-col gap-2">
 			{notice ? <p role="alert">{notice}</p> : null}
 			{connect.error ? <p role="alert">{connect.error.message}</p> : null}
 			<Option
 				mark={<GithubMark size={16} />}
-				title="Sign in with GitHub"
-				line="Links your GitHub account."
-				done={signedIn}
+				title="GitHub"
+				line="You choose the repositories ytimesy may use."
+				done={githubReady(data)}
 			>
-				{signedIn ? (
-					<span className="text-xs text-muted-foreground">Connected</span>
-				) : (
-					<Button
-						type="button"
-						size="sm"
-						className={ACTION}
-						disabled={connect.isPending}
-						onClick={() => connect.mutate()}
-					>
-						{connect.isPending ? "Opening GitHub…" : "Connect"}
-					</Button>
-				)}
-			</Option>
-			<Option
-				mark={<BrandMark size={16} />}
-				title="Install the ytimesy app"
-				line={
-					installOpened
-						? "Finish on GitHub. This card updates on its own."
-						: "Give it access to the repositories it may work in."
-				}
-			>
-				{signedIn && installationUrl ? (
-					<Button asChild size="sm" variant="outline">
-						<a
-							href={installationUrl}
-							target="_blank"
-							rel="noreferrer"
-							onClick={() => setInstallOpened(true)}
-						>
-							Install
-							<ArrowUpRight size={13} />
-						</a>
-					</Button>
-				) : (
-					<span className="text-xs text-muted-foreground">
-						{checking ? "Checking…" : "After sign-in"}
-					</span>
-				)}
+				<Button
+					type="button"
+					size="sm"
+					className={ACTION}
+					disabled={checking || connect.isPending}
+					onClick={() => connect.mutate()}
+				>
+					{connect.isPending ? "Opening GitHub…" : "Connect GitHub"}
+				</Button>
 			</Option>
 		</div>
 	);

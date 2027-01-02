@@ -9,6 +9,7 @@ import { useLocalChats } from "../local-devices/use-local-chats";
 import { GithubOptions, ModelOptions } from "../onboarding/setup-options";
 import { getSetupState } from "../onboarding/setup-state.fn";
 import { requestJson } from "../projects/api";
+import type { GithubRepositories } from "../projects/use-connect-github";
 import { DesktopSignInRows } from "./desktop-sign-in";
 import { SendBlockNotice } from "./send-block-notice";
 
@@ -65,8 +66,7 @@ function MissingStep({
 	});
 	const repositories = useQuery({
 		queryKey: ["github", "repositories"],
-		queryFn: () =>
-			requestJson<{ installationUrl: string }>("/api/github/repositories"),
+		queryFn: () => requestJson<GithubRepositories>("/api/github/repositories"),
 		retry: false,
 		enabled: kind === "github" && Boolean(userId),
 	});
@@ -90,9 +90,8 @@ function MissingStep({
 			</div>
 			{kind === "github" ? (
 				<GithubOptions
-					signedIn={Boolean(state.data?.githubConnected)}
-					checking={state.isPending}
-					installationUrl={repositories.data?.installationUrl}
+					checking={repositories.isPending}
+					data={repositories.data}
 				/>
 			) : desktop && onComputer ? (
 				// A chat on this computer: what this computer can do, nothing about the cloud.

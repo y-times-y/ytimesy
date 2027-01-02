@@ -16,6 +16,11 @@ import {
 	transientReadRetryDelay,
 } from "./api";
 import { useGithubConnectionNotice } from "./github-connection-notice";
+import {
+	type GithubRepositories,
+	githubReady,
+	useConnectGithub,
+} from "./use-connect-github";
 import "./add-project-form.css";
 
 export function AddProjectForm({
@@ -38,20 +43,11 @@ export function AddProjectForm({
 	const [connectionNotice] = useGithubConnectionNotice();
 	const repositories = useQuery({
 		queryKey: ["github", "repositories"],
-		queryFn: () =>
-			requestJson<{
-				repositories: RepositoryChoice[];
-				installationUrl: string;
-			}>("/api/github/repositories"),
+		queryFn: () => requestJson<GithubRepositories>("/api/github/repositories"),
 		retry: retryTransientRead,
 		retryDelay: transientReadRetryDelay,
 	});
-	const connection = useMutation({
-		mutationFn: () => requestJson<{ url: string }>("/api/github/connect", {}),
-		onSuccess: ({ url }) => {
-			window.location.assign(url);
-		},
-	});
+	const connection = useConnectGithub(repositories.data);
 	const save = useMutation({
 		mutationFn: () =>
 			requestJson<Project>("/api/projects", {
@@ -66,7 +62,7 @@ export function AddProjectForm({
 	});
 	const phase = addProjectPhase({
 		loading: repositories.isPending,
-		githubReady: Boolean(repositories.data),
+		githubReady: githubReady(repositories.data),
 		unreachable: isUnreachableRead(repositories.error),
 	});
 	const copy = addProjectCopy(phase);
@@ -101,7 +97,7 @@ export function AddProjectForm({
 							: "Choose the repositories you’ll work with."}
 					</p>
 				</div>
-				{repositories.data ? (
+				{phase === "choose" && repositories.data ? (
 					<Button
 						variant="ghost"
 						size="icon"
@@ -141,7 +137,7 @@ export function AddProjectForm({
 					</button>
 				</>
 			) : null}
-			{repositories.data ? (
+			{phase === "choose" && repositories.data ? (
 				<>
 					<div className="project-create-search">
 						<Search size={16} aria-hidden="true" />
@@ -269,7 +265,7 @@ export function AddProjectForm({
 				) : (
 					<span />
 				)}
-				{repositories.data ? (
+				{phase === "choose" && repositories.data ? (
 					<Button
 						type="button"
 						size="lg"

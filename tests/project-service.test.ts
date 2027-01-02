@@ -8,6 +8,7 @@ import {
 const adapter = vi.hoisted(() => ({
 	authorize: vi.fn(),
 	branch: vi.fn(),
+	start: vi.fn(),
 	save: vi.fn(),
 	token: vi.fn(),
 	existing: vi.fn(),
@@ -21,6 +22,7 @@ const adapter = vi.hoisted(() => ({
 vi.mock("../src/server/adapters/github", () => ({
 	authorizedRepository: adapter.authorize,
 	repositoryBranchSha: adapter.branch,
+	startEmptyRepository: adapter.start,
 }));
 vi.mock("../src/server/adapters/projects", () => ({
 	saveProject: adapter.save,
@@ -126,6 +128,31 @@ it("does not save a nonexistent branch", async () => {
 		"Branch missing does not exist in test/repo.",
 	);
 	expect(adapter.save).not.toHaveBeenCalled();
+});
+it("gives an empty repository its first commit instead of refusing it", async () => {
+	const repository = {
+		fullName: "test/new",
+		installationId: 1,
+		repositoryId: 2,
+		defaultBranch: "main",
+	};
+	adapter.authorize.mockResolvedValue(repository);
+	adapter.branch.mockResolvedValue(null);
+	adapter.start.mockResolvedValue("sha");
+	adapter.save.mockResolvedValue({ id: "proj", ...repository, branch: "main" });
+	adapter.enqueue.mockReturnValue(Effect.succeed({}));
+	const selection = { installationId: 1, repositoryId: 2, branch: "main" };
+	await Effect.runPromise(connectProject("alice", selection));
+	expect(adapter.start).toHaveBeenCalledWith("user-token", repository);
+	expect(adapter.save).toHaveBeenCalledWith("alice", repository, "main");
+
+	// Another branch that is missing stays the person's to fix.
+	adapter.start.mockClear();
+	const other = await Effect.runPromise(
+		Effect.result(connectProject("alice", { ...selection, branch: "gone" })),
+	);
+	expect(other._tag).toBe("Failure");
+	expect(adapter.start).not.toHaveBeenCalled();
 });
 it("queues workspace preparation only after the project is saved", async () => {
 	adapter.authorize.mockResolvedValue({

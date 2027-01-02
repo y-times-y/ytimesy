@@ -71,3 +71,61 @@
 	min-height: 0;
 	max-height: 220px;
 }
+.project-picker-making {
+	padding: 8px var(--list-row-pad-x) 10px;
+	border-bottom: 1px solid var(--menu-divider);
+	color: var(--list-text);
+	font-size: var(--list-meta-size);
+	line-height: 1.45;
+}
+.project-picker-making p {
+	margin: 0;
+}
+.project-picker-making > div {
+	display: flex;
+	gap: 14px;
+	margin-top: 8px;
+}
+.project-picker-making button {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--list-text-muted);
+	font: inherit;
+	cursor: pointer;
+}
+.project-picker-making button:hover,
+.project-picker-making button[data-primary] {
+	color: var(--list-text-strong);
+}
+.project-picker-connect {
+	padding: 10px var(--list-row-pad-x) 12px;
+}
+.project-picker-connect button {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	width: 100%;
+	min-height: 34px;
+	border: 0;
+	border-radius: 8px;
+	background: #ededed;
+	color: #0a0a0a;
+	font-size: var(--list-font-size);
+	font-weight: 550;
+	cursor: pointer;
+}
+.project-picker-connect button:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+.project-picker-connect p {
+	margin: 8px 0 0;
+	color: var(--list-text-muted);
+	font-size: var(--list-meta-size);
+	line-height: 1.45;
+}
+.add-project-panel-actions:empty {
+	display: none;
+}

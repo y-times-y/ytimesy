@@ -7,11 +7,21 @@ import {
 	githubConnectionFailureMessage,
 	isAppGithubState,
 } from "../../../domain/github-connection-callback";
+import {
+	installAddress,
+	installedAddress,
+	isInstallReturn,
+} from "../../../domain/github-install";
 import { captureServerAnalytics } from "../../../server/adapters/analytics";
+import {
+	githubAppInstalled,
+	githubInstallationUrl,
+} from "../../../server/adapters/github";
 import { requireUser } from "../../../server/auth/auth";
 import {
 	finishGithubConnection,
 	GithubConnectionFailure,
+	githubAccessToken,
 } from "../../../server/auth/github-connection";
 import { serverConfig } from "../../../server/config";
 import { endpoint, requireSameOrigin } from "../../../server/http";
@@ -25,6 +35,15 @@ const redirectTo = (location: string) =>
 			"Referrer-Policy": "no-referrer",
 		},
 	});
+
+/** The account is linked; the app may still have to be installed. Null when it is. */
+async function installNext(userId: string, from: "web" | "app") {
+	const installed = await githubAccessToken(userId)
+		.then(githubAppInstalled)
+		// Not known: the app says so, and offers the step again.
+		.catch(() => true);
+	return installed ? null : installAddress(githubInstallationUrl(), from);
+}
 
 const recordFinished = (
 	userId: string,
@@ -54,6 +73,11 @@ export const Route = createFileRoute("/api/github/callback")({
 				const query = new URL(request.url).searchParams;
 				const app = appGithubHandBack(query);
 				if (app) return redirectTo(app);
+				// An installation that GitHub sent here instead of the Setup URL.
+				if (isInstallReturn(query))
+					return redirectTo(
+						new URL(installedAddress(query), serverConfig().APP_URL).toString(),
+					);
 				const userId = await requireUser(request.headers).then(
 					(user) => user.id,
 					() => undefined,
@@ -77,7 +101,11 @@ export const Route = createFileRoute("/api/github/callback")({
 					target.searchParams.set("connection", outcome);
 				}
 				if (userId) recordFinished(userId, outcome);
-				return redirectTo(target.toString());
+				const next =
+					userId && outcome === "connected"
+						? await installNext(userId, "web")
+						: null;
+				return redirectTo(next ?? target.toString());
 			},
 			/** The phone app finishes the connection it started, as itself. */
 			POST: ({ request }) =>
@@ -99,7 +127,11 @@ export const Route = createFileRoute("/api/github/callback")({
 						);
 					}
 					recordFinished(user.id, "connected");
-					return { connected: true };
+					return {
+						connected: true,
+						/** The page that comes next, when the app is not installed yet. */
+						installUrl: await installNext(user.id, "app"),
+					};
 				}),
 		},
 	},

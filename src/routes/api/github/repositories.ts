@@ -4,13 +4,14 @@ import { z } from "zod";
 import { scratchRepositoryName } from "../../../domain/add-project";
 import { captureServerAnalytics } from "../../../server/adapters/analytics";
 import {
+	githubAppInstalled,
+	githubInstallationUrl,
 	githubRepositoryCreation,
 	listAuthorizedRepositories,
 } from "../../../server/adapters/github";
 import { requireUserAction } from "../../../server/adapters/user-action-rate";
 import { requireUser } from "../../../server/auth/auth";
 import { githubAccessToken } from "../../../server/auth/github-connection";
-import { serverConfig } from "../../../server/config";
 import { endpoint, requireSameOrigin } from "../../../server/http";
 import { createScratchProject } from "../../../server/services/projects";
 
@@ -40,7 +41,11 @@ export const Route = createFileRoute("/api/github/repositories")({
 					);
 					return {
 						repositories,
-						installationUrl: `https://github.com/apps/${serverConfig().GITHUB_APP_SLUG}/installations/new`,
+						installationUrl: githubInstallationUrl(),
+						/** False: the account is linked, but the app is installed nowhere yet. */
+						installed:
+							repositories.length > 0 ||
+							(await githubAppInstalled(token).catch(() => true)),
 						canCreateRepository: creation?.canCreate ?? false,
 						/** Where the person lets ytimesy create repositories, when that is all it takes. */
 						approveCreationUrl: creation?.approveUrl,

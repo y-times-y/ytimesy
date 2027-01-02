@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import {
 	lazy,
 	type ReactNode,
@@ -9,6 +9,7 @@ import {
 } from "react";
 import setiFont from "../assets/fonts/seti.woff?url";
 import { asWorkspacePage, type WorkspacePage } from "../domain/chat-address";
+import { installedAddress, isInstallReturn } from "../domain/github-install";
 import { WORKSPACE_PANES_END } from "../features/app/first-paint";
 import {
 	DesktopWelcome,
@@ -48,6 +49,13 @@ export const Route = createFileRoute("/")({
 			project: typeof search.project === "string" ? search.project : undefined,
 			page: asWorkspacePage(search.page) ?? undefined,
 		}) as ChatLink,
+	// GitHub's app settings may send an installation to the site's own address:
+	// that is a person on their way back to the app, not a visitor.
+	beforeLoad: ({ location }) => {
+		const query = new URLSearchParams(location.searchStr);
+		if (isInstallReturn(query))
+			throw redirect({ href: installedAddress(query) });
+	},
 	// The page reads its data once. The app rewrites the address bar itself
 	// (a handled link, a sign-in return), and the router takes each rewrite
 	// as a navigation: reloading then would remount the page with another
