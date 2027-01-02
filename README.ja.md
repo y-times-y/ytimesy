@@ -11,13 +11,13 @@
 
 ### いま契約しているプランで動く、コーディングエージェントのチーム。
 
-<a href="https://ytimesy.com/download/mac"><picture><source media="(max-width: 640px)" srcset="docs/images/download-mac-small.svg"><img src="docs/images/download-mac.svg" alt="macOS 版アプリをダウンロード"></picture></a> <a href="https://ytimesy.com/download/android"><picture><source media="(max-width: 640px)" srcset="docs/images/download-android-small.svg"><img src="docs/images/download-android.svg" alt="Android 版アプリをダウンロード"></picture></a> <a href="https://ytimesy.com"><picture><source media="(max-width: 640px)" srcset="docs/images/ios-web-app-small.svg"><img src="docs/images/ios-web-app.svg" alt="iOS では Web アプリを利用"></picture></a>
+<a href="https://ytimesy.com/download/mac"><picture><source media="(max-width: 640px)" srcset="docs/images/download-mac-small.svg"><img src="docs/images/download-mac.svg" alt="macOS 版アプリをダウンロード"></picture></a> <a href="https://ytimesy.com/download/android"><picture><source media="(max-width: 640px)" srcset="docs/images/download-android-small.svg"><img src="docs/images/download-android.svg" alt="Android 版アプリをダウンロード"></picture></a> <a href="https://ytimesy.com/download/ios"><picture><source media="(max-width: 640px)" srcset="docs/images/download-ios-small.svg"><img src="docs/images/download-ios.svg" alt="iOS 版アプリをダウンロード"></picture></a>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
 [![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
 
-[**Web サイト**](https://ytimesy.com) · [**Mac 版をダウンロード**](https://ytimesy.com/download/mac) · [**Android 版**](https://ytimesy.com/download/android) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**アーキテクチャ**](docs/architecture.md) · [**コントリビューション**](CONTRIBUTING.md)
+[**Web サイト**](https://ytimesy.com) · [**Mac 版をダウンロード**](https://ytimesy.com/download/mac) · [**Android 版**](https://ytimesy.com/download/android) · [**iOS 版**](https://ytimesy.com/download/ios) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**アーキテクチャ**](docs/architecture.md) · [**コントリビューション**](CONTRIBUTING.md)
 
 **独自のハーネスが、すでに契約している Claude、ChatGPT、Grok のプランで動きます。** エージェントのチームを Mac でも、ytimesy のクラウドマシンでも動かせ、どちらもブラウザや Android スマートフォンから操作できます。
 
@@ -35,7 +35,7 @@
 
 `.dmg` を開き、ytimesy を「アプリケーション」フォルダにドラッグして起動し、サインインします。アプリは自動でアップデートされます。新しいバージョンの準備ができると右下に通知が表示され、**Restart to update**（再起動してアップデート）か **Remind me later**（あとで通知）を選べます。
 
-Android では、スマートフォンで [Android 版のダウンロード](https://ytimesy.com/download/android)を開いてください。iOS、Windows、Linux では [Web アプリ](https://ytimesy.com)を利用できます。iOS 版は近日公開です。
+Android では、スマートフォンで [Android 版のダウンロード](https://ytimesy.com/download/android)を開いてください。iPhone と iPad では [iOS 版のダウンロード](https://ytimesy.com/download/ios)を開き、Apple の TestFlight からインストールしてください。Windows と Linux では [Web アプリ](https://ytimesy.com)を利用できます。
 
 デスクトップアプリで ytimesy に加わる機能:
 
@@ -106,7 +106,7 @@ ytimesy は、ほかのエージェントを操作する画面ではなく、そ
 - **頼むだけで新機能。** アプリの中で欲しいものを伝えると、パネル、ページ、コマンド、ツールを追加します。T3 Code ではエージェントが見た目を変えられますが、大きな変更には自分のフォークが必要です。Orca には、インストールするか自分で書くプラグインがあります。
 - **クラウドマシンつき。** トグル 1 つで、スレッドを Mac から ytimesy が用意するマシンへ移せます。コンピューターの電源が切れていても動き続けます。T3 Code と Orca もノートパソコンの外でエージェントを動かせますが、自分で用意したマシンやクラウドアカウントを使います。
 
-すでに使っているエージェントを 1 つのインターフェースにまとめたいなら、どちらも良い選択肢です。どちらにも、ytimesy にはまだない Windows、Linux、iOS 向けのアプリがあります。比較は 2026 年 12 月 27 日時点の各プロジェクトの README とドキュメントに基づきます。
+すでに使っているエージェントを 1 つのインターフェースにまとめたいなら、どちらも良い選択肢です。どちらにも、ytimesy にはまだない Windows、Linux 向けのアプリがあります。比較は 2026 年 12 月 27 日時点の各プロジェクトの README とドキュメントに基づきます。
 
 ## 仕組み
 

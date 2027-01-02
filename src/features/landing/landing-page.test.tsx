@@ -149,6 +149,7 @@ it("the hero has each device's own button, all in the HTML, and the other places
 	for (const [place, label] of [
 		["mac", "Download for Mac"],
 		["android", "Download for Android"],
+		["ios", "Get it on iPhone"],
 		["web", "Open the web app"],
 	]) {
 		expect(hero).toMatch(
@@ -159,6 +160,8 @@ it("the hero has each device's own button, all in the HTML, and the other places
 		expect(hero).toContain(`landing-also-${place}`);
 	}
 	expect(hero).toContain('href="/download/android"');
+	expect(hero).toContain('href="/download/ios"');
+	expect(hero).not.toContain("soon");
 	expect(hero).toContain("Also available for");
 	expect(hero).toContain(`href="${GITHUB_URL}"`);
 	expect(hero).toContain("View on GitHub");

@@ -5,6 +5,7 @@ import {
 	DESKTOP_INTEL_MAC_DOWNLOAD_PATH,
 	DESKTOP_MAC_DOWNLOAD_PATH,
 	DESKTOP_RELEASES_URL,
+	IOS_DOWNLOAD_PATH,
 } from "./desktop-download";
 import { AndroidMark, AppleMark } from "./hero-download-buttons";
 import { LandingHeader, SiteFooter } from "./landing-page";
@@ -20,6 +21,12 @@ const MAC_STEPS = [
 const ANDROID_STEPS = [
 	"Open the file you downloaded.",
 	"If Android asks, allow installs from your browser.",
+	"Open ytimesy and sign in.",
+] as const;
+
+const IOS_STEPS = [
+	"Install TestFlight from the App Store.",
+	"Tap Get it on iPhone again, then Install.",
 	"Open ytimesy and sign in.",
 ] as const;
 
@@ -66,6 +73,13 @@ export function DownloadPage() {
 							<AndroidMark />
 							Download for Android
 						</a>
+						<a
+							className="landing-button landing-button-large landing-for-ios"
+							href={IOS_DOWNLOAD_PATH}
+						>
+							<AppleMark />
+							Get it on iPhone
+						</a>
 						<SignUp
 							className="landing-button landing-button-large landing-for-web"
 							icon={<Globe size={18} aria-hidden="true" />}
@@ -99,6 +113,13 @@ export function DownloadPage() {
 							<AndroidMark />
 							Android
 						</a>
+						<a
+							className="landing-button landing-button-large landing-button-ghost landing-also-ios"
+							href={IOS_DOWNLOAD_PATH}
+						>
+							<AppleMark />
+							iPhone
+						</a>
 					</div>
 					<p className="landing-download-meta">
 						Mac: Apple silicon (M1 or newer) ·{" "}
@@ -108,11 +129,12 @@ export function DownloadPage() {
 					</p>
 					<Steps steps={MAC_STEPS} className="landing-for-mac" />
 					<Steps steps={ANDROID_STEPS} className="landing-for-android" />
+					<Steps steps={IOS_STEPS} className="landing-for-ios" />
 					<div className="landing-shot-frame">
 						<AppPreview />
 					</div>
 					<p className="landing-download-meta">
-						iPhone is coming soon. On Windows and Linux, use the web app.
+						On Windows and Linux, use the web app.
 					</p>
 				</section>
 			</main>

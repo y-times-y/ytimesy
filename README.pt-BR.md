@@ -11,13 +11,13 @@
 
 ### Uma equipe de agentes de programação no plano que você já paga.
 
-<a href="https://ytimesy.com/download/mac"><picture><source media="(max-width: 640px)" srcset="docs/images/download-mac-small.svg"><img src="docs/images/download-mac.svg" alt="Baixar o app para macOS"></picture></a> <a href="https://ytimesy.com/download/android"><picture><source media="(max-width: 640px)" srcset="docs/images/download-android-small.svg"><img src="docs/images/download-android.svg" alt="Baixar o app para Android"></picture></a> <a href="https://ytimesy.com"><picture><source media="(max-width: 640px)" srcset="docs/images/ios-web-app-small.svg"><img src="docs/images/ios-web-app.svg" alt="Use o app web no iOS"></picture></a>
+<a href="https://ytimesy.com/download/mac"><picture><source media="(max-width: 640px)" srcset="docs/images/download-mac-small.svg"><img src="docs/images/download-mac.svg" alt="Baixar o app para macOS"></picture></a> <a href="https://ytimesy.com/download/android"><picture><source media="(max-width: 640px)" srcset="docs/images/download-android-small.svg"><img src="docs/images/download-android.svg" alt="Baixar o app para Android"></picture></a> <a href="https://ytimesy.com/download/ios"><picture><source media="(max-width: 640px)" srcset="docs/images/download-ios-small.svg"><img src="docs/images/download-ios.svg" alt="Baixar o app para iOS"></picture></a>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
 [![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
 
-[**Site**](https://ytimesy.com) · [**Baixar para Mac**](https://ytimesy.com/download/mac) · [**Android**](https://ytimesy.com/download/android) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Arquitetura**](docs/architecture.md) · [**Como contribuir**](CONTRIBUTING.md)
+[**Site**](https://ytimesy.com) · [**Baixar para Mac**](https://ytimesy.com/download/mac) · [**Android**](https://ytimesy.com/download/android) · [**iOS**](https://ytimesy.com/download/ios) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Arquitetura**](docs/architecture.md) · [**Como contribuir**](CONTRIBUTING.md)
 
 **Nosso próprio harness, no plano do Claude, ChatGPT ou Grok que você já tem.** Rode uma equipe de agentes no seu Mac ou nas nossas máquinas na nuvem e controle os dois de qualquer navegador ou do seu celular Android.
 
@@ -35,7 +35,7 @@ Cada projeto ganha um **Super agent**, que divide o trabalho, acompanha cada par
 
 Abra o `.dmg`, arraste o ytimesy para a pasta Aplicativos, abra o app e faça login. O app se atualiza sozinho: quando uma nova versão está pronta, um aviso no canto inferior direito oferece **Restart to update** (reiniciar para atualizar) ou **Remind me later** (lembrar depois).
 
-No Android, abra o [download para Android](https://ytimesy.com/download/android) no celular. No iOS, Windows e Linux, use o [app web](https://ytimesy.com); o app para iOS chega em breve.
+No Android, abra o [download para Android](https://ytimesy.com/download/android) no celular. No iPhone e no iPad, abra o [download para iOS](https://ytimesy.com/download/ios): a instalação é pelo TestFlight, o app da Apple para versões iniciais. No Windows e no Linux, use o [app web](https://ytimesy.com).
 
 O que o app desktop acrescenta ao ytimesy:
 
@@ -106,7 +106,7 @@ O [T3 Code](https://github.com/pingdotgg/t3code) e o [Orca](https://github.com/s
 - **Recursos novos é só pedir.** Diga no app o que você quer, e ele adiciona o painel, a página, o comando ou a ferramenta. No T3 Code, um agente pode mudar o visual do app, e mudanças maiores exigem rodar o seu próprio fork. O Orca tem plugins que você instala ou escreve.
 - **Máquinas na nuvem incluídas.** Um toggle leva uma thread do seu Mac para uma máquina fornecida pelo ytimesy, e ela continua trabalhando com o seu computador desligado. O T3 Code e o Orca também rodam agentes fora do seu notebook, em máquinas ou contas de nuvem que você configura.
 
-Se você quer uma interface única sobre agentes que já usa, os dois são boas escolhas, e ambos têm apps para Windows, Linux e iOS, que o ytimesy ainda não tem. Comparação feita a partir do README e da documentação de cada projeto em 27 de dezembro de 2026.
+Se você quer uma interface única sobre agentes que já usa, os dois são boas escolhas, e ambos têm apps para Windows e Linux, que o ytimesy ainda não tem. Comparação feita a partir do README e da documentação de cada projeto em 27 de dezembro de 2026.
 
 ## Como funciona
 

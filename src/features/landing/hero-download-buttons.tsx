@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { Globe } from "lucide-react";
 import { GithubMark } from "../workspace/github-mark";
 import { GITHUB_URL } from "./community-links";
-import { ANDROID_DOWNLOAD_PATH } from "./desktop-download";
+import { ANDROID_DOWNLOAD_PATH, IOS_DOWNLOAD_PATH } from "./desktop-download";
 import { SignUp } from "./sign-up-link";
 
 /** The Apple mark (a brand glyph, the same one the README's badge draws). */
@@ -53,6 +53,13 @@ export function MainDownloadButton() {
 				<AndroidMark />
 				Download for Android
 			</a>
+			<a
+				className="landing-button landing-button-large landing-for-ios"
+				href={IOS_DOWNLOAD_PATH}
+			>
+				<AppleMark />
+				Get it on iPhone
+			</a>
 			<SignUp
 				className="landing-button landing-button-large landing-for-web"
 				icon={<Globe size={18} aria-hidden="true" />}
@@ -92,15 +99,15 @@ export function AlsoAvailable() {
 				<AndroidMark size={14} />
 				Android
 			</a>
+			<a className="landing-also-ios" href={IOS_DOWNLOAD_PATH}>
+				<AppleMark size={14} />
+				iPhone
+			</a>
 			<SignUp
 				className="landing-also-web"
 				icon={<Globe size={14} aria-hidden="true" />}
 				label="Web"
 			/>
-			<span>
-				<AppleMark size={14} />
-				iPhone soon
-			</span>
 		</p>
 	);
 }

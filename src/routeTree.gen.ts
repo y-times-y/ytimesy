@@ -31,6 +31,7 @@ import { Route as BlogHarness10RouteImport } from './routes/blog/harness-1-0'
 import { Route as DevelopersIndexRouteImport } from './routes/developers/index'
 import { Route as DevelopersSplatRouteImport } from './routes/developers/$'
 import { Route as DownloadAndroidRouteImport } from './routes/download_.android'
+import { Route as DownloadIosRouteImport } from './routes/download_.ios'
 import { Route as DownloadMacRouteImport } from './routes/download_.mac'
 import { Route as DownloadMacIntelRouteImport } from './routes/download_.mac-intel'
 import { Route as ApiAgentAccountRouteImport } from './routes/api/agent/account'
@@ -178,6 +179,11 @@ const DevelopersSplatRoute = DevelopersSplatRouteImport.update({
 const DownloadAndroidRoute = DownloadAndroidRouteImport.update({
   id: '/download_/android',
   path: '/download/android',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DownloadIosRoute = DownloadIosRouteImport.update({
+  id: '/download_/ios',
+  path: '/download/ios',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DownloadMacRoute = DownloadMacRouteImport.update({
@@ -399,6 +405,7 @@ export interface FileRoutesByFullPath {
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
   '/download/android': typeof DownloadAndroidRoute
+  '/download/ios': typeof DownloadIosRoute
   '/download/mac': typeof DownloadMacRoute
   '/download/mac-intel': typeof DownloadMacIntelRoute
   '/blog/': typeof BlogIndexRoute
@@ -461,6 +468,7 @@ export interface FileRoutesByTo {
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
   '/download/android': typeof DownloadAndroidRoute
+  '/download/ios': typeof DownloadIosRoute
   '/download/mac': typeof DownloadMacRoute
   '/download/mac-intel': typeof DownloadMacIntelRoute
   '/blog': typeof BlogIndexRoute
@@ -524,6 +532,7 @@ export interface FileRoutesById {
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
   '/download_/android': typeof DownloadAndroidRoute
+  '/download_/ios': typeof DownloadIosRoute
   '/download_/mac': typeof DownloadMacRoute
   '/download_/mac-intel': typeof DownloadMacIntelRoute
   '/blog/': typeof BlogIndexRoute
@@ -588,6 +597,7 @@ export interface FileRouteTypes {
     | '/blog/harness-1-0'
     | '/developers/$'
     | '/download/android'
+    | '/download/ios'
     | '/download/mac'
     | '/download/mac-intel'
     | '/blog/'
@@ -650,6 +660,7 @@ export interface FileRouteTypes {
     | '/blog/harness-1-0'
     | '/developers/$'
     | '/download/android'
+    | '/download/ios'
     | '/download/mac'
     | '/download/mac-intel'
     | '/blog'
@@ -712,6 +723,7 @@ export interface FileRouteTypes {
     | '/blog/harness-1-0'
     | '/developers/$'
     | '/download_/android'
+    | '/download_/ios'
     | '/download_/mac'
     | '/download_/mac-intel'
     | '/blog/'
@@ -775,6 +787,7 @@ export interface RootRouteChildren {
   BlogHarness10Route: typeof BlogHarness10Route
   DevelopersSplatRoute: typeof DevelopersSplatRoute
   DownloadAndroidRoute: typeof DownloadAndroidRoute
+  DownloadIosRoute: typeof DownloadIosRoute
   DownloadMacRoute: typeof DownloadMacRoute
   DownloadMacIntelRoute: typeof DownloadMacIntelRoute
   BlogIndexRoute: typeof BlogIndexRoute
@@ -968,6 +981,13 @@ declare module '@tanstack/react-router' {
       path: '/download/android'
       fullPath: '/download/android'
       preLoaderRoute: typeof DownloadAndroidRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/download_/ios': {
+      id: '/download_/ios'
+      path: '/download/ios'
+      fullPath: '/download/ios'
+      preLoaderRoute: typeof DownloadIosRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/download_/mac': {
@@ -1287,6 +1307,7 @@ const rootRouteChildren: RootRouteChildren = {
   BlogHarness10Route: BlogHarness10Route,
   DevelopersSplatRoute: DevelopersSplatRoute,
   DownloadAndroidRoute: DownloadAndroidRoute,
+  DownloadIosRoute: DownloadIosRoute,
   DownloadMacRoute: DownloadMacRoute,
   DownloadMacIntelRoute: DownloadMacIntelRoute,
   BlogIndexRoute: BlogIndexRoute,
