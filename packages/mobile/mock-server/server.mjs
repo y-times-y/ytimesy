@@ -482,14 +482,15 @@ function addProject(repository) {
 }
 
 /** Signing in to a plan by code: it waits until the maker's page was opened. */
-function startLogin(plan, page) {
-	state.logins.set(plan, { approved: false, page });
+function startLogin(plan, page, fresh = false) {
+	const code = fresh ? "WXYZ-5678" : (state.logins.get(plan)?.code ?? "WXYZ-1234");
+	state.logins.set(plan, { approved: false, page, code });
 	return pollLogin(plan);
 }
 function pollLogin(plan) {
 	const login = state.logins.get(plan);
 	if (!login) return { status: "none" };
-	if (!login.approved) return { status: "pending", userCode: "WXYZ-1234", verificationUrl: login.page };
+	if (!login.approved) return { status: "pending", userCode: login.code, verificationUrl: login.page };
 	state.logins.delete(plan);
 	state.plans.add(plan);
 	return { status: "connected" };
@@ -990,7 +991,7 @@ function callFunction(name, data) {
 		case "getSubscriptionAccounts":
 			return [...state.plans].map((provider, priority) => ({ id: "primary", provider, label: provider, priority, state: "valid", limitedUntil: null, lastUsedAt: null }));
 		case "startChatgptSignIn":
-			return startLogin("codex", `http://127.0.0.1:${PORT}/__test/approve?plan=codex`);
+			return startLogin("codex", `http://127.0.0.1:${PORT}/__test/approve?plan=codex`, data.fresh === true);
 		case "pollCodexLogin":
 			return pollLogin("codex");
 		case "startXaiSignIn":
