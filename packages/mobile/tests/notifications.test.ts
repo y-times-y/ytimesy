@@ -37,6 +37,12 @@ vi.mock("@/stores/app", () => ({
 	refresh: vi.fn(),
 	useApp: { getState: () => ({ signedIn: true }) },
 }));
+vi.mock("@/stores/live-box", () => ({
+	HAS_LIVE_BOX: false,
+	endLiveBox: async () => undefined,
+	keepLiveBox: () => null,
+	liveBoxToken: () => null,
+}));
 vi.mock("@/stores/here", () => ({ openChat: vi.fn(), useHere: {} }));
 
 /** The app as it starts: what is kept stays, what is in memory goes. */

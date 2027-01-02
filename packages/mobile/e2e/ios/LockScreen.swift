@@ -1,0 +1,104 @@
+import XCTest
+
+/// The box of every agent on the Lock Screen and in the Dynamic Island, in the
+/// real app (Expo Go has none) against the mock server. Run by mobile-ios.yml,
+/// which keeps the pictures.
+final class LockScreen: XCTestCase {
+	private let app = XCUIApplication(bundleIdentifier: "com.ytimesy.app")
+	private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+	private let server = "http://127.0.0.1:8797"
+
+	private func picture(_ name: String) {
+		let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+		shot.name = name
+		shot.lifetime = .keepAlways
+		add(shot)
+	}
+
+	private func read(_ path: String) throws -> [String: Any] {
+		let data = try Data(contentsOf: URL(string: server + path)!)
+		return try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+	}
+
+	private func box(_ title: String, _ working: Int, _ needs: Int, _ rows: [[String: Any]]) throws {
+		let box: [String: Any] = ["title": title, "working": working, "needs": needs, "more": 0, "rows": rows]
+		let text = String(data: try JSONSerialization.data(withJSONObject: box), encoding: .utf8)!
+		var url = URLComponents(string: server + "/__test/box")!
+		url.queryItems = [URLQueryItem(name: "is", value: text)]
+		_ = try Data(contentsOf: url.url!)
+	}
+
+	private func id(_ identifier: String) -> XCUIElement {
+		app.descendants(matching: .any)[identifier].firstMatch
+	}
+
+	private func inSystem(_ label: String) -> XCUIElement {
+		springboard.descendants(matching: .any)
+			.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
+	}
+
+	private func lock() {
+		XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
+		sleep(2)
+		XCUIDevice.shared.press(.home)
+		sleep(2)
+	}
+
+	func testBox() throws {
+		continueAfterFailure = true
+		let now = Date().timeIntervalSince1970 * 1000
+		let three: [[String: Any]] = [
+			["title": "Cancel waiting", "state": "needs you", "color": "#FFD25E"],
+			["title": "Retry failed checks", "state": "working", "color": "#A3D14A", "since": now - 124_000],
+			["title": "Side chat model", "state": "working", "color": "#F08A9B", "since": now - 191_000],
+			["title": "Faster first paint", "state": "working", "color": "#F29A5B", "since": now - 3_700_000],
+		]
+		app.launch()
+		XCTAssertTrue(id("open-sidebar").waitForExistence(timeout: 60), "the app did not open")
+		id("open-sidebar").tap()
+		XCTAssertTrue(id("open-settings").waitForExistence(timeout: 10))
+		usleep(700_000)
+		id("open-settings").tap()
+		let turnOn = id("allow-notifications")
+		for _ in 0..<5 where !turnOn.isHittable { app.swipeUp() }
+		turnOn.tap()
+		let allow = springboard.buttons["Allow"]
+		if allow.waitForExistence(timeout: 8) { allow.tap() }
+		XCTAssertTrue(id("notify-working").waitForExistence(timeout: 10), "no switch for the box")
+		picture("settings")
+		try box("3 working, 1 needs you", 3, 1, three)
+
+		// Coming back to the app starts it.
+		XCUIDevice.shared.press(.home)
+		sleep(1)
+		app.activate()
+		sleep(4)
+		XCUIDevice.shared.press(.home)
+		sleep(2)
+		picture("island")
+		let island = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035))
+		island.press(forDuration: 1.2)
+		sleep(1)
+		picture("island-open")
+		XCUIDevice.shared.press(.home)
+		lock()
+		picture("lock-first")
+		XCTAssertTrue(inSystem("3 working, 1 needs you").waitForExistence(timeout: 5), "no box on the Lock Screen")
+		XCTAssertTrue(inSystem("Cancel waiting").exists)
+		// The system asks once whether the app may keep showing it.
+		let keep = springboard.buttons["Allow"]
+		if keep.exists { keep.tap() }
+		sleep(1)
+		picture("lock")
+
+		let phone = try read("/__test/state")["phone"] as? [String: Any]
+		let token = phone?["liveToken"] as? String
+		try (token ?? "none").write(toFile: "/tmp/live-token.txt", atomically: true, encoding: .utf8)
+		XCTAssertNotNil(token, "the server was not told where the box is")
+
+		// Someone outside may now change it through Apple (see mobile-ios.yml).
+		let pushed = inSystem("Sent through Apple")
+		if token != nil, pushed.waitForExistence(timeout: 240) { picture("pushed") }
+		try String(pushed.exists).write(toFile: "/tmp/live-pushed.txt", atomically: true, encoding: .utf8)
+	}
+}

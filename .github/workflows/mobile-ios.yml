@@ -1,0 +1,107 @@
+name: Mobile (iPhone box)
+# The iPhone app itself, built for the simulator: that its native part builds,
+# and that the box of every agent shows on the Lock Screen and in the Dynamic
+# Island. Expo Go, which the other iOS journeys use, has no such box. No
+# secrets. The pictures are in the `iphone-box` artifact.
+#
+# While the test waits at its end, a push to the address in the
+# `iphone-box-token` artifact (Apple's sandbox) shows whether pushes arrive.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "packages/mobile/src/widgets/**"
+      - "packages/mobile/src/stores/live-box.ts"
+      - "packages/mobile/app.config.js"
+      - "packages/mobile/app.json"
+      - "packages/mobile/package.json"
+      - "packages/mobile/e2e/ios/LockScreen.swift"
+      - ".github/workflows/mobile-ios.yml"
+concurrency:
+  group: mobile-ios-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  box:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: packages/mobile
+    env:
+      YTIMESY_PLATFORM: ios
+      EXPO_PUBLIC_YTIMESY_URL: http://127.0.0.1:8797
+      EXPO_PUBLIC_YTIMESY_SESSION: better-auth.session_token=test
+      EXPO_PUBLIC_YTIMESY_PUSH_TOKEN: ExponentPushToken[journeys-phone]
+      EXPO_NO_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            packages/mobile/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm install --frozen-lockfile
+      - name: Make the Xcode project
+        run: |
+          pnpm exec expo prebuild --platform ios --no-install
+          cd ios && pod install
+      - name: Build the app for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/*.xcworkspace -scheme ytimesy -configuration Release \
+            -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$RUNNER_TEMP/app" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:|failed" "$RUNNER_TEMP/build.log" | head -40; tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
+      - name: Start the simulator and the mock server
+        run: |
+          udid="$(xcrun simctl list devices available | grep -m1 -E "iPhone 18 Pro \(" | grep -oE '[0-9A-F-]{36}')"
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl ui "$udid" appearance dark
+          xcrun simctl install "$udid" "$(find "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator" -maxdepth 1 -name '*.app' | head -1)"
+          nohup node mock-server/server.mjs --port 8797 > "$RUNNER_TEMP/mock.log" 2>&1 &
+          brew list xcodegen >/dev/null 2>&1 || brew install --quiet xcodegen
+          (cd e2e/ios && xcodegen generate --quiet)
+      - name: Look at the box
+        run: |
+          rm -f /tmp/live-token.txt
+          nohup xcodebuild test -project e2e/ios/Journeys.xcodeproj -scheme Journeys \
+            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/tests" \
+            -resultBundlePath "$RUNNER_TEMP/result.xcresult" \
+            -only-testing:Journeys/LockScreen > "$RUNNER_TEMP/test.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/test.pid"
+          for _ in $(seq 1 120); do
+            [ -f /tmp/live-token.txt ] && break
+            kill -0 "$(cat "$RUNNER_TEMP/test.pid")" 2>/dev/null || break
+            sleep 5
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-box-token
+          path: /tmp/live-token.txt
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: How it went
+        run: |
+          while kill -0 "$(cat "$RUNNER_TEMP/test.pid")" 2>/dev/null; do sleep 5; done
+          mkdir -p "$RUNNER_TEMP/pictures"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/result.xcresult" --output-path "$RUNNER_TEMP/pictures" || true
+          cp "$RUNNER_TEMP"/*.log "$RUNNER_TEMP/pictures/" || true
+          echo "Pushed through Apple: $(cat /tmp/live-pushed.txt 2>/dev/null)" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -E "error:|passed|failed" "$RUNNER_TEMP/test.log" | tail -20
+          grep -q "TEST SUCCEEDED" "$RUNNER_TEMP/test.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone-box
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore

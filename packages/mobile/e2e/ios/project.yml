@@ -7,7 +7,7 @@ targets:
   Journeys:
     type: bundle.ui-testing
     platform: iOS
-    sources: [Journeys.swift]
+    sources: [Journeys.swift, LockScreen.swift]
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

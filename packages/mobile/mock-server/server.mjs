@@ -1270,6 +1270,13 @@ const server = createServer(async (request, response) => {
 		if (!repository || repository.defaultBranch !== asked.branch) return send(response, 400, { error: "Invalid request." });
 		return send(response, 200, addProject(repository));
 	}
+	if (url.pathname === "/__test/box") {
+		state.box = JSON.parse(url.searchParams.get("is"));
+		return send(response, 200, { ok: true });
+	}
+	// What the box on an iPhone's Lock Screen shows.
+	if (url.pathname === "/api/phone/agents")
+		return send(response, 200, { box: state.box ?? null });
 	if (url.pathname === "/api/phone/notifications" && request.method === "PUT") {
 		state.phone = JSON.parse(await readBody(request));
 		return send(response, 200, { registered: true });

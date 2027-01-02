@@ -317,6 +317,8 @@ for (const name of [
 	"APPLE_TEAM_ID",
 	"APPLE_SIGN_IN_KEY_ID",
 	"APPLE_SIGN_IN_PRIVATE_KEY",
+	"APPLE_PUSH_KEY_ID",
+	"APPLE_PUSH_PRIVATE_KEY",
 	"YTIMESY_CODEX_TUNNEL_URL",
 	// Legacy HMAC key for the Codex proxy; superseded by the signing key below.
 	"YTIMESY_CODEX_TUNNEL_SECRET",

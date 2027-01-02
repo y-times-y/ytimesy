@@ -529,11 +529,13 @@ it("a release whose browser files do not hold the analytics key is refused", () 
 	);
 });
 
-it("Sign in with Apple reaches the deploy from its own secrets, and an unset one is left out", () => {
+it("Sign in with Apple and its push key reach the deploy from their own secrets, and an unset one is left out", () => {
 	const names = [
 		"APPLE_TEAM_ID",
 		"APPLE_SIGN_IN_KEY_ID",
 		"APPLE_SIGN_IN_PRIVATE_KEY",
+		"APPLE_PUSH_KEY_ID",
+		"APPLE_PUSH_PRIVATE_KEY",
 	];
 	const workflow = readFileSync(
 		".github/workflows/production-deploy.yml",

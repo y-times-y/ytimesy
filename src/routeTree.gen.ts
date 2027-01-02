@@ -61,6 +61,7 @@ import { Route as ApiLocalImportSecretsRouteImport } from './routes/api/local-im
 import { Route as ApiLocalImportSessionsRouteImport } from './routes/api/local-import/sessions'
 import { Route as ApiLocalImportStartRouteImport } from './routes/api/local-import/start'
 import { Route as ApiLocalImportTranscriptRouteImport } from './routes/api/local-import/transcript'
+import { Route as ApiPhoneAgentsRouteImport } from './routes/api/phone/agents'
 import { Route as ApiPhoneAppUpdateRouteImport } from './routes/api/phone/app-update'
 import { Route as ApiPhoneNotificationsRouteImport } from './routes/api/phone/notifications'
 import { Route as ApiProjectsPublishRouteImport } from './routes/api/projects/publish'
@@ -336,6 +337,11 @@ const ApiLocalImportTranscriptRoute =
     path: '/api/local-import/transcript',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPhoneAgentsRoute = ApiPhoneAgentsRouteImport.update({
+  id: '/api/phone/agents',
+  path: '/api/phone/agents',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPhoneAppUpdateRoute = ApiPhoneAppUpdateRouteImport.update({
   id: '/api/phone/app-update',
   path: '/api/phone/app-update',
@@ -449,6 +455,7 @@ export interface FileRoutesByFullPath {
   '/api/local-import/sessions': typeof ApiLocalImportSessionsRoute
   '/api/local-import/start': typeof ApiLocalImportStartRoute
   '/api/local-import/transcript': typeof ApiLocalImportTranscriptRoute
+  '/api/phone/agents': typeof ApiPhoneAgentsRoute
   '/api/phone/app-update': typeof ApiPhoneAppUpdateRoute
   '/api/phone/notifications': typeof ApiPhoneNotificationsRoute
   '/api/projects/publish': typeof ApiProjectsPublishRoute
@@ -514,6 +521,7 @@ export interface FileRoutesByTo {
   '/api/local-import/sessions': typeof ApiLocalImportSessionsRoute
   '/api/local-import/start': typeof ApiLocalImportStartRoute
   '/api/local-import/transcript': typeof ApiLocalImportTranscriptRoute
+  '/api/phone/agents': typeof ApiPhoneAgentsRoute
   '/api/phone/app-update': typeof ApiPhoneAppUpdateRoute
   '/api/phone/notifications': typeof ApiPhoneNotificationsRoute
   '/api/projects/publish': typeof ApiProjectsPublishRoute
@@ -580,6 +588,7 @@ export interface FileRoutesById {
   '/api/local-import/sessions': typeof ApiLocalImportSessionsRoute
   '/api/local-import/start': typeof ApiLocalImportStartRoute
   '/api/local-import/transcript': typeof ApiLocalImportTranscriptRoute
+  '/api/phone/agents': typeof ApiPhoneAgentsRoute
   '/api/phone/app-update': typeof ApiPhoneAppUpdateRoute
   '/api/phone/notifications': typeof ApiPhoneNotificationsRoute
   '/api/projects/publish': typeof ApiProjectsPublishRoute
@@ -647,6 +656,7 @@ export interface FileRouteTypes {
     | '/api/local-import/sessions'
     | '/api/local-import/start'
     | '/api/local-import/transcript'
+    | '/api/phone/agents'
     | '/api/phone/app-update'
     | '/api/phone/notifications'
     | '/api/projects/publish'
@@ -712,6 +722,7 @@ export interface FileRouteTypes {
     | '/api/local-import/sessions'
     | '/api/local-import/start'
     | '/api/local-import/transcript'
+    | '/api/phone/agents'
     | '/api/phone/app-update'
     | '/api/phone/notifications'
     | '/api/projects/publish'
@@ -777,6 +788,7 @@ export interface FileRouteTypes {
     | '/api/local-import/sessions'
     | '/api/local-import/start'
     | '/api/local-import/transcript'
+    | '/api/phone/agents'
     | '/api/phone/app-update'
     | '/api/phone/notifications'
     | '/api/projects/publish'
@@ -843,6 +855,7 @@ export interface RootRouteChildren {
   ApiLocalImportSessionsRoute: typeof ApiLocalImportSessionsRoute
   ApiLocalImportStartRoute: typeof ApiLocalImportStartRoute
   ApiLocalImportTranscriptRoute: typeof ApiLocalImportTranscriptRoute
+  ApiPhoneAgentsRoute: typeof ApiPhoneAgentsRoute
   ApiPhoneAppUpdateRoute: typeof ApiPhoneAppUpdateRoute
   ApiPhoneNotificationsRoute: typeof ApiPhoneNotificationsRoute
   ApiVmEdgeAuthorizeRoute: typeof ApiVmEdgeAuthorizeRoute
@@ -1219,6 +1232,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiLocalImportTranscriptRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/phone/agents': {
+      id: '/api/phone/agents'
+      path: '/api/phone/agents'
+      fullPath: '/api/phone/agents'
+      preLoaderRoute: typeof ApiPhoneAgentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/phone/app-update': {
       id: '/api/phone/app-update'
       path: '/api/phone/app-update'
@@ -1379,6 +1399,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiLocalImportSessionsRoute: ApiLocalImportSessionsRoute,
   ApiLocalImportStartRoute: ApiLocalImportStartRoute,
   ApiLocalImportTranscriptRoute: ApiLocalImportTranscriptRoute,
+  ApiPhoneAgentsRoute: ApiPhoneAgentsRoute,
   ApiPhoneAppUpdateRoute: ApiPhoneAppUpdateRoute,
   ApiPhoneNotificationsRoute: ApiPhoneNotificationsRoute,
   ApiVmEdgeAuthorizeRoute: ApiVmEdgeAuthorizeRoute,

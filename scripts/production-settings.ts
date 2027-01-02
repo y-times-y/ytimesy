@@ -47,6 +47,9 @@ export const PROJECT_FORWARDED_SETTINGS = [
 	"APPLE_TEAM_ID",
 	"APPLE_SIGN_IN_KEY_ID",
 	"APPLE_SIGN_IN_PRIVATE_KEY",
+	// The box of every agent on an iPhone's Lock Screen (apple-push.ts), with APPLE_TEAM_ID.
+	"APPLE_PUSH_KEY_ID",
+	"APPLE_PUSH_PRIVATE_KEY",
 ] as const;
 
 /** The EC2 owner-trial lists, whose ids must be production user ids. */

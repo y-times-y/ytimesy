@@ -10,6 +10,7 @@ import {
 } from "vitest";
 import { type MessageSender, queuedUserItem } from "../src/domain/session-item";
 import {
+	agentsNow,
 	notifyPhones,
 	registerPhone,
 	tellAgents,
@@ -18,6 +19,17 @@ import {
 import { applyAllMigrations } from "./support/apply-migrations";
 
 let db: PGlite;
+const live = vi.hoisted(() => ({
+	sent: [] as { token: string; box: { props: unknown; leavesAt?: number } }[],
+	there: true,
+}));
+vi.mock("../src/server/adapters/apple-push", () => ({
+	applePushKey: () => ({}),
+	updateLiveBox: async (_key: unknown, token: string, box: never) => {
+		live.sent.push({ token, box });
+		return live.there;
+	},
+}));
 vi.mock("../src/server/adapters/database", () => ({
 	database: () => ({
 		query: (sql: string, params?: unknown[]) => db.query(sql, params),
@@ -43,6 +55,8 @@ afterAll(() => db.close());
 beforeEach(async () => {
 	sent = [];
 	answers = [];
+	live.sent = [];
+	live.there = true;
 	vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
 		const messages = JSON.parse(String(init.body));
 		sent.push(messages);
@@ -258,4 +272,57 @@ it("leaves a Super agent's own wakes out", async () => {
 	);
 	await tellAgents("alice");
 	expect(sent).toHaveLength(0);
+});
+
+const boxes = async () =>
+	(
+		await db.query<{ live_token: string | null }>(
+			"select live_token from phone_push_device",
+		)
+	).rows.map((row) => row.live_token);
+const liveToken = "ab".repeat(40);
+
+it("keeps an iPhone's box up to date, without a notification, until the work is over", async () => {
+	await registerPhone(
+		{ id: "s1", userId: "alice" },
+		{ token: phoneA, ...all, liveToken },
+	);
+	await turn("running");
+	await db.exec(
+		`update agent_session set turn_status='running' where id='${chat}'`,
+	);
+	await tellAgents("alice");
+	expect(sent).toHaveLength(0);
+	expect(live.sent).toHaveLength(1);
+	expect(live.sent[0]).toMatchObject({
+		token: liveToken,
+		box: {
+			name: "Agents",
+			props: {
+				title: "1 working",
+				rows: [{ title: "Fix checkout", since: expect.any(Number) }],
+			},
+		},
+	});
+	expect(live.sent[0]?.box.leavesAt).toBeUndefined();
+	expect(await agentsNow("alice")).toEqual(live.sent[0]?.box.props);
+	expect(await agentsNow("bob")).toBeNull();
+	await db.exec(`update api_turn set state='completed';
+		update agent_session set turn_status='completed' where id='${chat}'`);
+	await tellAgents("alice");
+	expect(live.sent[1]?.box.leavesAt).toBeGreaterThan(Date.now());
+	expect(await boxes()).toEqual([null]);
+	await tellAgents("alice");
+	expect(live.sent).toHaveLength(2);
+});
+
+it("forgets a box the person swiped away", async () => {
+	await registerPhone(
+		{ id: "s1", userId: "alice" },
+		{ token: phoneA, ...all, liveToken },
+	);
+	await turn("running");
+	live.there = false;
+	await tellAgents("alice");
+	expect(await boxes()).toEqual([null]);
 });
