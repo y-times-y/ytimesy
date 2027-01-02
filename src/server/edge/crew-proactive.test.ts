@@ -299,7 +299,10 @@ describe("settings", () => {
 });
 
 describe("stall signals", () => {
-	const runUntil = async (w: ReturnType<typeof world>, limit: number) => {
+	const runUntil = async (
+		w: Awaited<ReturnType<typeof world>>,
+		limit: number,
+	) => {
 		while (
 			w.alarm() !== null &&
 			w.alarm() !== null &&
