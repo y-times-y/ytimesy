@@ -22,10 +22,13 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+env:
+  # The newest phones' simulator.
+  PHONE: iPhone 18 Pro
 jobs:
-  box:
+  app:
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: packages/mobile
@@ -61,15 +64,50 @@ jobs:
             -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
             -derivedDataPath "$RUNNER_TEMP/app" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:|failed" "$RUNNER_TEMP/build.log" | head -40; tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
-      - name: Start the simulator and the mock server
+      # A tar keeps the app's links and the right to run.
+      - run: tar -czf "$RUNNER_TEMP/app.tgz" -C "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator" ytimesy.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-simulator-app
+          path: ${{ runner.temp }}/app.tgz
+          retention-days: 7
+  # On a Mac of its own: one that has just built the app is too worn out to
+  # start a simulator, and this part can be run again without a new build.
+  box:
+    needs: app
+    runs-on: xcode-27
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: packages/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: packages/mobile/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: iphone-simulator-app
+          path: ${{ runner.temp }}
+      - name: Start the simulator
+        timeout-minutes: 15
         run: |
-          udid="$(xcrun simctl list devices available | grep -m1 -E "iPhone 18 Pro \(" | grep -oE '[0-9A-F-]{36}')"
+          xcrun simctl list devices available | grep -E "^--|$PHONE"
+          udid="$(xcrun simctl list devices available | grep -F "$PHONE (" | tail -1 | grep -oE '[0-9A-F-]{36}')"
           echo "UDID=$udid" >> "$GITHUB_ENV"
           xcrun simctl bootstatus "$udid" -b
-          xcrun simctl ui "$udid" appearance dark
-          xcrun simctl install "$udid" "$(find "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator" -maxdepth 1 -name '*.app' | head -1)"
+          tar -xzf "$RUNNER_TEMP/app.tgz" -C "$RUNNER_TEMP"
+          xcrun simctl install "$udid" "$RUNNER_TEMP/ytimesy.app"
+      - name: Start the mock server and make the test project
+        run: |
           nohup node mock-server/server.mjs --port 8797 > "$RUNNER_TEMP/mock.log" 2>&1 &
-          brew list xcodegen >/dev/null 2>&1 || brew install --quiet xcodegen
+          command -v xcodegen >/dev/null || brew install --quiet xcodegen
           (cd e2e/ios && xcodegen generate --quiet)
       - name: Look at the box
         run: |
