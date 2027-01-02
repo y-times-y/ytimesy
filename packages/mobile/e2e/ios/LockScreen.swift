@@ -102,12 +102,15 @@ final class LockScreen: XCTestCase {
 		sleep(1)
 		app.activate()
 		sleep(10)
-		// The first drawing takes the system minutes on a slow Mac. Locking again
-		// keeps the screen awake meanwhile.
+		// The first drawing takes the system minutes on a slow Mac, and longer
+		// when it is asked what is on screen meanwhile: it is left alone.
+		XCUIDevice.shared.press(.home)
+		let patience = ProcessInfo.processInfo.environment["BOX_WAIT"].flatMap(UInt32.init) ?? 5
+		sleep(patience)
 		let shown = inSystem("3 working, 1 needs you")
-		for _ in 0..<16 {
+		for _ in 0..<3 {
 			lock()
-			if shown.waitForExistence(timeout: 12) { break }
+			if shown.waitForExistence(timeout: 20) { break }
 		}
 		picture("lock-first")
 		XCTAssertTrue(shown.exists, "no box on the Lock Screen")

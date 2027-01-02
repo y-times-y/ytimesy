@@ -132,6 +132,17 @@ jobs:
       - name: Look at the box
         run: |
           rm -f /tmp/live-token.txt
+          mkdir -p "$RUNNER_TEMP/seen"
+          # A simulator that has just started is busy with itself for minutes.
+          for _ in $(seq 1 30); do
+            uptime | tee -a "$RUNNER_TEMP/load.log"
+            [ "$(uptime | sed -E 's/.*averages?: ([0-9]+).*/\1/')" -lt 5 ] && break
+            sleep 10
+          done
+          # What it shows, seen from outside: that disturbs nothing.
+          (while sleep 10; do xcrun simctl io "$UDID" screenshot --type=jpeg "$RUNNER_TEMP/seen/$(date +%H%M%S).jpg"; uptime >> "$RUNNER_TEMP/load.log"; done) > /dev/null 2>&1 &
+          echo $! > "$RUNNER_TEMP/seen.pid"
+          export TEST_RUNNER_BOX_WAIT=150
           nohup xcodebuild test -project e2e/ios/Journeys.xcodeproj -scheme Journeys \
             -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/tests" \
             -resultBundlePath "$RUNNER_TEMP/result.xcresult" \
@@ -151,7 +162,11 @@ jobs:
       - name: How it went
         run: |
           while kill -0 "$(cat "$RUNNER_TEMP/test.pid")" 2>/dev/null; do sleep 5; done
+          # Once more with the test gone.
+          sleep 45
+          kill "$(cat "$RUNNER_TEMP/seen.pid")" || true
           mkdir -p "$RUNNER_TEMP/pictures"
+          cp -R "$RUNNER_TEMP/seen" "$RUNNER_TEMP/pictures/seen"
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/result.xcresult" --output-path "$RUNNER_TEMP/pictures" || true
           xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'process == "ytimesy" OR process == "ExpoWidgetsTarget" OR process == "liveactivitiesd" OR (process == "chronod" AND eventMessage CONTAINS "ytimesy") OR (process == "SpringBoard" AND eventMessage CONTAINS "ytimesy") OR (process == "ReportCrash")' > "$RUNNER_TEMP/system.log" || true
           cp "$RUNNER_TEMP"/*.log "$RUNNER_TEMP/pictures/" || true
