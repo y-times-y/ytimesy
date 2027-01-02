@@ -11,15 +11,15 @@
 
 ### A team of coding agents on the plan you already pay for.
 
-<a href="https://ytimesy.com/download/mac"><picture><source media="(max-width: 640px)" srcset="docs/images/download-mac-small.svg"><img src="docs/images/download-mac.svg" alt="Download app for macOS"></picture></a> <a href="https://ytimesy.com/download/android"><picture><source media="(max-width: 640px)" srcset="docs/images/download-android-small.svg"><img src="docs/images/download-android.svg" alt="Download app for Android"></picture></a> <a href="https://ytimesy.com"><picture><source media="(max-width: 640px)" srcset="docs/images/ios-web-app-small.svg"><img src="docs/images/ios-web-app.svg" alt="Use the web app on iOS"></picture></a>
+<a href="https://ytimesy.com/download/mac"><picture><source media="(max-width: 640px)" srcset="docs/images/download-mac-small.svg"><img src="docs/images/download-mac.svg" alt="Download app for macOS"></picture></a> <a href="https://ytimesy.com/download/android"><picture><source media="(max-width: 640px)" srcset="docs/images/download-android-small.svg"><img src="docs/images/download-android.svg" alt="Download app for Android"></picture></a> <a href="https://ytimesy.com/download/ios"><picture><source media="(max-width: 640px)" srcset="docs/images/download-ios-small.svg"><img src="docs/images/download-ios.svg" alt="Download app for iOS"></picture></a>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
 [![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
 
-[**Website**](https://ytimesy.com) · [**Download for Mac**](https://ytimesy.com/download/mac) · [**Android**](https://ytimesy.com/download/android) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Architecture**](docs/architecture.md) · [**Contributing**](CONTRIBUTING.md)
+[**Website**](https://ytimesy.com) · [**Download for Mac**](https://ytimesy.com/download/mac) · [**Android**](https://ytimesy.com/download/android) · [**iOS**](https://ytimesy.com/download/ios) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Architecture**](docs/architecture.md) · [**Contributing**](CONTRIBUTING.md)
 
-**Our own harness. Your Claude, ChatGPT or Grok plan.** Run a team of agents on your Mac or on our cloud machines, and control both from any browser or your Android phone.
+**Our own harness. Your Claude, ChatGPT or Grok plan.** Run a team of agents on your Mac or on our cloud machines, and control both from any browser or your phone.
 
 Every project gets a **Super agent** that splits the work, checks on it and asks you when something needs a decision.
 
@@ -35,7 +35,7 @@ Every project gets a **Super agent** that splits the work, checks on it and asks
 
 Open the `.dmg`, drag ytimesy to Applications, open it and sign in. The app updates itself: when a new version is ready, a note at the bottom right offers **Restart to update** or **Remind me later**.
 
-On Android, open the [Android download](https://ytimesy.com/download/android) on your phone. On iOS, Windows and Linux, use the [web app](https://ytimesy.com); the iOS app is coming soon.
+On Android, open the [Android download](https://ytimesy.com/download/android) on your phone. On iPhone and iPad, open the [iOS download](https://ytimesy.com/download/ios): it installs through TestFlight, Apple's app for early versions. On Windows and Linux, use the [web app](https://ytimesy.com).
 
 What the desktop app adds to ytimesy:
 
@@ -106,7 +106,7 @@ In the desktop app, just ask your agent for the change you want, right in the ch
 - **New features by asking.** Say what you want in the app, and it adds the panel, page, command or tool. In T3 Code an agent can restyle the app, and larger changes mean running your own fork. Orca has plugins you install or write.
 - **Cloud machines included.** One toggle moves a thread from your Mac to a machine ytimesy provides, and it keeps working while your computer is off. T3 Code and Orca can also run agents away from your laptop, on machines or cloud accounts you set up.
 
-If you want one interface over agents you already run, both are good choices, and both have Windows, Linux and iOS apps that ytimesy does not have yet. Compared from each project's README and docs on 27 December 2026.
+If you want one interface over agents you already run, both are good choices, and both have Windows and Linux apps that ytimesy does not have yet. Compared from each project's README and docs on 27 December 2026.
 
 ## How it works
 

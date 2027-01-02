@@ -115,9 +115,8 @@
 
 /* One of these shows, for the visitor's device (visitor-system.ts); a Mac's without it. */
 :root:not([data-visitor="android"]) .landing .landing-for-android,
-:root:not([data-visitor="ios"], [data-visitor="other"])
-	.landing
-	.landing-for-web,
+:root:not([data-visitor="ios"]) .landing .landing-for-ios,
+:root:not([data-visitor="other"]) .landing .landing-for-web,
 :root:is([data-visitor="android"], [data-visitor="ios"], [data-visitor="other"])
 	.landing
 	.landing-for-mac,
@@ -129,9 +128,8 @@
 	.landing
 	.landing-also-mac,
 :root:is([data-visitor="android"]) .landing .landing-also-android,
-:root:is([data-visitor="ios"], [data-visitor="other"])
-	.landing
-	.landing-also-web {
+:root:is([data-visitor="ios"]) .landing .landing-also-ios,
+:root:is([data-visitor="other"]) .landing .landing-also-web {
 	display: none;
 }
 .landing-also {

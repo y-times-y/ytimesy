@@ -11,13 +11,13 @@
 
 ### 一队编程智能体，就用你已付费的套餐。
 
-<a href="https://ytimesy.com/download/mac"><picture><source media="(max-width: 640px)" srcset="docs/images/download-mac-small.svg"><img src="docs/images/download-mac.svg" alt="下载 macOS 应用"></picture></a> <a href="https://ytimesy.com/download/android"><picture><source media="(max-width: 640px)" srcset="docs/images/download-android-small.svg"><img src="docs/images/download-android.svg" alt="下载 Android 应用"></picture></a> <a href="https://ytimesy.com"><picture><source media="(max-width: 640px)" srcset="docs/images/ios-web-app-small.svg"><img src="docs/images/ios-web-app.svg" alt="在 iOS 上使用网页版"></picture></a>
+<a href="https://ytimesy.com/download/mac"><picture><source media="(max-width: 640px)" srcset="docs/images/download-mac-small.svg"><img src="docs/images/download-mac.svg" alt="下载 macOS 应用"></picture></a> <a href="https://ytimesy.com/download/android"><picture><source media="(max-width: 640px)" srcset="docs/images/download-android-small.svg"><img src="docs/images/download-android.svg" alt="下载 Android 应用"></picture></a> <a href="https://ytimesy.com/download/ios"><picture><source media="(max-width: 640px)" srcset="docs/images/download-ios-small.svg"><img src="docs/images/download-ios.svg" alt="下载 iOS 应用"></picture></a>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
 [![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
 
-[**官网**](https://ytimesy.com) · [**下载 Mac 版**](https://ytimesy.com/download/mac) · [**下载 Android 版**](https://ytimesy.com/download/android) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**架构**](docs/architecture.md) · [**参与贡献**](CONTRIBUTING.md)
+[**官网**](https://ytimesy.com) · [**下载 Mac 版**](https://ytimesy.com/download/mac) · [**下载 Android 版**](https://ytimesy.com/download/android) · [**下载 iOS 版**](https://ytimesy.com/download/ios) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**架构**](docs/architecture.md) · [**参与贡献**](CONTRIBUTING.md)
 
 **自有 harness，运行在你已有的 Claude、ChatGPT 或 Grok 套餐上。** 让一队智能体在你的 Mac 上或我们的云端机器上工作，两者都能从任意浏览器或你的 Android 手机控制。
 
@@ -35,7 +35,7 @@
 
 打开 `.dmg`，把 ytimesy 拖到“应用程序”文件夹，打开后登录即可。应用会自动更新：新版本准备好后，右下角会出现提示，可以选择 **Restart to update**（重启以更新）或 **Remind me later**（稍后提醒）。
 
-Android 用户请在手机上打开 [Android 下载链接](https://ytimesy.com/download/android)。iOS、Windows 和 Linux 用户请使用[网页版](https://ytimesy.com)，iOS 应用即将推出。
+Android 用户请在手机上打开 [Android 下载链接](https://ytimesy.com/download/android)。iPhone 和 iPad 用户请打开 [iOS 下载链接](https://ytimesy.com/download/ios)，通过 Apple 的 TestFlight 安装。Windows 和 Linux 用户请使用[网页版](https://ytimesy.com)。
 
 桌面应用为 ytimesy 增加的能力：
 
@@ -106,7 +106,7 @@ ytimesy 本身就是智能体，而不是别家智能体的操作界面。它运
 - **说一声就有新功能。** 在应用里说出你想要的，它就会加上相应的面板、页面、命令或工具。在 T3 Code 中，智能体可以更换外观，更大的改动则需要运行你自己的 fork。Orca 提供插件，由你安装或编写。
 - **自带云端机器。** 一个开关就能把线程从你的 Mac 移到 ytimesy 提供的机器上，电脑关机时照常工作。T3 Code 和 Orca 也能在笔记本之外运行智能体，但要用你自己配置的机器或云账号。
 
-如果你想要的是给已经在用的智能体套上一个统一界面，这两个项目都是不错的选择，而且都有 ytimesy 目前还没有的 Windows、Linux 和 iOS 应用。以上比较依据各项目 2026 年 12 月 27 日的 README 和文档。
+如果你想要的是给已经在用的智能体套上一个统一界面，这两个项目都是不错的选择，而且都有 ytimesy 目前还没有的 Windows 和 Linux 应用。以上比较依据各项目 2026 年 12 月 27 日的 README 和文档。
 
 ## 工作原理
 
