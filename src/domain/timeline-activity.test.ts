@@ -630,3 +630,67 @@ describe("a harness's shell tool calls fold like native commands", () => {
 		expect(rows.map((row) => row.kind)).toEqual(["item", "item", "item"]);
 	});
 });
+
+describe("a message read while the agent works", () => {
+	const at = (id: string, startedAt: number, completedAt?: number) =>
+		({
+			...user(id),
+			timing: { startedAt, ...(completedAt ? { completedAt } : {}) },
+		}) as SessionItem;
+	const shown = (items: SessionItem[], status: "running" | "idle") =>
+		groupTimelineRows(items, status).map((row) =>
+			row.kind === "item" ? row.item.id : `${row.kind}:${row.items.length}`,
+		);
+
+	// 2027-01-01, the owner: after Send now "the progress before it disappears".
+	it("leaves what the agent did before it as it was, until the turn ends", () => {
+		const before = [
+			at("ask", 1),
+			answer("plan", "First I read it."),
+			call("one"),
+			answer("next", "Now the fix."),
+			call("two"),
+		];
+		const after = [at("steer", 5), answer("more", "Right, that too.")];
+		expect(shown([...before, ...after], "running")).toEqual([
+			...shown(before, "running"),
+			"steer",
+			"more",
+		]);
+	});
+
+	it("still folds the turns that ended before this one", () => {
+		expect(
+			shown(
+				[
+					at("old", 1, 2),
+					call("a"),
+					answer("done", "Done."),
+					at("ask", 3),
+					call("b"),
+					at("steer", 4),
+					call("c"),
+				],
+				"running",
+			),
+		).toEqual(["old", "work:1", "done", "ask", "b", "steer", "c"]);
+	});
+
+	it("keeps an older turn folded whose end was never recorded", () => {
+		expect(
+			shown(
+				[at("lost", 1), call("a"), at("old", 2, 3), call("b"), at("ask", 4)],
+				"running",
+			),
+		).toEqual(["lost", "work:1", "old", "work:1", "ask"]);
+	});
+
+	it("folds all of it once the turn has ended", () => {
+		expect(
+			shown(
+				[at("ask", 1, 9), call("a"), at("steer", 5, 9), answer("end", "Done.")],
+				"idle",
+			),
+		).toEqual(["ask", "work:1", "steer", "end"]);
+	});
+});
