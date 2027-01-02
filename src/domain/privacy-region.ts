@@ -71,6 +71,18 @@ export function requestCountry(request: {
 	return typeof cf?.country === "string" ? cf.country : null;
 }
 
+/**
+ * The country product analytics saves with a visit: the two-letter code only,
+ * never a region, a city or the address it came from. Null when unknown.
+ */
+export function visitorCountry(
+	request: Parameters<typeof requestCountry>[0],
+): string | null {
+	const code = requestCountry(request)?.trim().toUpperCase() ?? "";
+	// XX is Cloudflare's "unknown"; Tor is T1.
+	return /^[A-Z]{2}$/.test(code) && code !== "XX" ? code : null;
+}
+
 /** Quebec (Law 25): a Canadian connection Cloudflare places in region QC. */
 function quebecRequest(request: { readonly cf?: unknown }, country: string) {
 	if (country.trim().toUpperCase() !== "CA") return false;

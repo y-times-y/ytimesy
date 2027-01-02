@@ -212,7 +212,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 					>
 						<CustomizationFlagProvider on={customization}>
 							<AuthProviders>
-								<Analytics />
+								<Analytics country={region?.country ?? null} />
 								<ThisComputerLoader />
 								<LinkFailureToasts />
 								{/* Off: no styles, no mods, no slots filled, no call to the desktop's mods service. */}

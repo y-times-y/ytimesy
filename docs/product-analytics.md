@@ -14,7 +14,7 @@ The official `posthog-js` SDK loads asynchronously after hydration. Analytics ne
 | `first_step` | step | Before a first message: typed something, or opened the model picker; once per step and page load, never the text or the model |
 | `inspector_opened` | panel | Files, diff, terminal, or desktop opened |
 
-Every browser event also says `client` (`web` or `desktop`) and, on the web, `web_os`: `android`, `ios`, `mac`, `windows`, `linux` or `other`, never a version or a model.
+Every browser event also says `client` (`web` or `desktop`) and, on the web, `web_os`: `android`, `ios`, `mac`, `windows`, `linux` or `other`, never a version or a model. `country` is the two-letter code Cloudflare gives for the connection (`visitorCountry`), left out when unknown; never a region, a city or an IP address. It follows the same consent as every other browser event.
 
 Internal user IDs identify signed-in users; logout resets identity. Anonymous IDs persist in local storage. Do Not Track is respected. Development events are labeled `environment=development`; filter them out for production analysis.
 

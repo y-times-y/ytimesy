@@ -7,6 +7,7 @@ import {
 	STRICT_PRIVACY_COUNTRIES,
 	strictPrivacyCountry,
 	strictPrivacyRequest,
+	visitorCountry,
 } from "./privacy-region";
 
 describe("privacy region", () => {
@@ -86,5 +87,26 @@ describe("replay consent states", () => {
 		expect(replayConsentRequest(us("FL", "CA"))).toBe(false);
 		expect(replayConsentRequest(us(undefined))).toBe(false);
 		expect(replayConsentRequest({ headers: new Headers() })).toBe(false);
+	});
+});
+
+describe("the country product analytics saves", () => {
+	const from = (country: string) =>
+		visitorCountry({ headers: new Headers({ "CF-IPCountry": country }) });
+
+	it("is the two-letter code, and nothing finer", () => {
+		expect(from("in")).toBe("IN");
+		expect(
+			visitorCountry({
+				headers: new Headers(),
+				cf: { country: "CA", regionCode: "QC", city: "Montreal" },
+			}),
+		).toBe("CA");
+	});
+
+	it("is nothing when unknown, for Tor, or for anything that is not a code", () => {
+		for (const country of ["XX", "T1", "", "India", "<b>"])
+			expect(from(country)).toBeNull();
+		expect(visitorCountry({ headers: new Headers() })).toBeNull();
 	});
 });

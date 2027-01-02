@@ -28,6 +28,13 @@ export function setConsentTier(next: ConsentTier) {
 	tier = next;
 }
 
+let country: string | null = null;
+
+/** The two-letter country the server saw (visitorCountry), or null. */
+export function setVisitorCountry(next: string | null) {
+	country = next;
+}
+
 /**
  * In the desktop app nothing starts, sends or is stored without a recorded
  * "allowed": recorded by itself on first use, except where the law asks first
@@ -131,6 +138,7 @@ function analyticsClient(): Promise<PostHog | null> {
 						environment: import.meta.env.PROD ? "production" : "development",
 						// Web (which system) or the desktop app (its version and OS only).
 						...analyticsClientContext(desktopBridge(), navigator),
+						...(country ? { country } : {}),
 					};
 					delete event.$set;
 					delete event.$set_once;
