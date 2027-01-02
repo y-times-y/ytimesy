@@ -43,6 +43,8 @@ type Deps = {
 		readonly fullName: string;
 		readonly branch: string;
 		readonly token: string;
+		/** Its folder on the machines; its name when left out. */
+		readonly folder?: string;
 	} | null>;
 	/** Whether the ref exists on GitHub. */
 	readonly refExists: (
@@ -183,7 +185,12 @@ export function liveEc2WorkInProgress(
 				checkout.installationId,
 				{ repositoryNames: [checkout.name], contents },
 			);
-			return { fullName: checkout.fullName, branch: checkout.branch, token };
+			return {
+				fullName: checkout.fullName,
+				folder: checkout.folder,
+				branch: checkout.branch,
+				token,
+			};
 		},
 		refExists: async (fullName, ref, token) => {
 			const response = await fetch(
@@ -245,7 +252,10 @@ export async function restoreEc2WorkInProgressOnFreestyle(
 		) => Promise<{ exitCode: number; stderr: string }>;
 	},
 	/** The Freestyle checkout's directory for a repository. */
-	directoryOf: (fullName: string) => string,
+	directoryOf: (repository: {
+		readonly fullName: string;
+		readonly folder?: string;
+	}) => string,
 	deps: Deps,
 ): Promise<boolean> {
 	try {
@@ -261,7 +271,7 @@ export async function restoreEc2WorkInProgressOnFreestyle(
 			throw new Error("The saved work is over the 48 MiB transfer limit.");
 		const transfer = `/tmp/ytimesy-wip-${session.id}.tgz.b64`;
 		await target.writeTextFile(transfer, Buffer.from(bytes).toString("base64"));
-		const directory = posixShellQuoted(directoryOf(repository.fullName));
+		const directory = posixShellQuoted(directoryOf(repository));
 		const result = await target.exec(
 			`set -eu; test -d ${directory}; base64 -d < ${posixShellQuoted(transfer)} | tar -xz --strip-components=1 -C ${directory}; rm -f ${posixShellQuoted(transfer)}`,
 			120_000,

@@ -46,7 +46,7 @@ beforeEach(async () => {
 	 repository_set_key text not null default '', archived_at timestamptz,
 	 created_at timestamptz default now(), unique(user_id,repository_id,repository_set_key));
 	create table project_repository(project_id uuid, repository_id bigint, installation_id bigint,
-	 full_name text, branch text, position integer);
+	 full_name text, branch text, position integer, folder text);
 	create table workspace(id uuid primary key, user_id text, project_id uuid unique);
 	create table agent_session(id text primary key, user_id text, project_id uuid, workspace_id uuid,
 	 harness text not null, title text not null, listed_model_id text, status text not null,

@@ -424,6 +424,35 @@ export async function authorizedRepository(
 		{ status: 403 },
 	);
 }
+/**
+ * The repository wherever it is now. A repository moved to another owner is
+ * under that owner's installation: when the saved one no longer has it, the
+ * person's other installations are searched by its id. The first refusal
+ * stands when none has it.
+ */
+export async function locateRepository(
+	token: string,
+	installationId: number,
+	repositoryId: number,
+	find: typeof authorizedRepository = authorizedRepository,
+	list: typeof listAuthorizedRepositories = listAuthorizedRepositories,
+): Promise<RepositoryChoice> {
+	try {
+		return await find(token, installationId, repositoryId);
+	} catch (cause) {
+		// An installation token sees its own installation only.
+		if (
+			!(cause instanceof Response && cause.status === 403) ||
+			token.startsWith("ghs_")
+		)
+			throw cause;
+		const moved = (await list(token)).find(
+			(choice) => choice.repositoryId === repositoryId,
+		);
+		if (!moved) throw cause;
+		return moved;
+	}
+}
 /** Pages of 100 a branch listing reads at most; search narrows the rest. */
 const BRANCH_LIST_PAGES = 10;
 

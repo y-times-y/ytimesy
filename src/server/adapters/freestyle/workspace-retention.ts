@@ -458,7 +458,7 @@ export async function recycleWorkspace(client: Freestyle, sessionId: string) {
 			);
 			if (!project) throw new Error("Recovery project is unavailable.");
 			const roots = repositoriesForProject(project).map((repo) =>
-				repositoryDirectory(repo.fullName),
+				repositoryDirectory(repo),
 			);
 			const digest = await captureSourceTree(
 				connection,

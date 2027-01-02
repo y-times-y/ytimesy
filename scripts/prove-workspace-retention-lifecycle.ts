@@ -59,7 +59,7 @@ try {
 	);
 	const source = client.vms.ref(sourceId);
 	const roots = repositoriesForProject(project).map((repo) =>
-		repositoryDirectory(repo.fullName),
+		repositoryDirectory({ fullName: repo.fullName }),
 	);
 	for (const root of roots) {
 		await source.fs.mkdir(root);

@@ -17,8 +17,11 @@ import {
 	providerClonedCheckoutPath,
 } from "#/domain/project-checkout";
 import {
+	checkoutFolder,
 	type Project,
-	projectFolderName,
+	type ProjectRepository,
+	primaryRepository,
+	type RepositoryChoice,
 	repositoriesForProject,
 } from "#/domain/projects";
 import type { PublicationAuthor } from "#/domain/publication";
@@ -33,15 +36,22 @@ import {
 	reuseHostClonedCheckoutCommand,
 	reusePreparedCheckoutCommand,
 } from "#/server/adapters/freestyle/clone-project";
-import { repositoryFileAtCommit } from "#/server/adapters/github";
 import {
+	locateRepository,
+	repositoryFileAtCommit,
+} from "#/server/adapters/github";
+import {
+	cachedAuthorizedRepository,
 	cachedBranchSha,
-	cachedDefaultBranch,
 } from "#/server/adapters/github/cached-reads";
 import { receiveBrokeredRepository } from "#/server/adapters/github/git-broker";
 import { githubInstallationAccessToken } from "#/server/adapters/github/installation-token";
 import { managedGitSetupCommand } from "#/server/adapters/managed-git-identity";
-import { listProjects, projectForOwner } from "#/server/adapters/projects";
+import {
+	followRepository,
+	listProjects,
+	projectForOwner,
+} from "#/server/adapters/projects";
 import { githubAccessToken } from "#/server/auth/github-connection";
 import { machineHome } from "./chat-checkouts";
 import { managedGitAuthorForUser } from "./managed-git-author";
@@ -145,8 +155,16 @@ function ensureSingleProjectCheckout(
 			machines.exec(
 				workspaceId,
 				providerCloned
-					? reuseHostClonedCheckoutCommand(providerCloned, author)
-					: reusePreparedCheckoutCommand(checkout.name, author),
+					? reuseHostClonedCheckoutCommand(
+							providerCloned,
+							author,
+							checkout.fullName,
+						)
+					: reusePreparedCheckoutCommand(
+							checkout.folder,
+							author,
+							checkout.fullName,
+						),
 				15_000,
 			),
 		);
@@ -236,7 +254,7 @@ function ensureSingleProjectCheckout(
 				provider,
 			),
 		);
-		const destination = projectCheckoutPath(home, checkout.name);
+		const destination = projectCheckoutPath(home, checkout.folder);
 		yield* Effect.tryPromise(() =>
 			receiveBrokeredRepository(
 				{
@@ -321,10 +339,12 @@ export function loadTenantProjectCheckout(scope: {
 			(await sessionHoldsUserMessage(scope.userId, session.id));
 		const additionalRepositories = [];
 		for (const repository of repositoriesForProject(project).slice(1)) {
-			const additional = await checkoutForProject(scope.userId, {
-				...repository,
-				id: project.id,
-			});
+			const additional = await checkoutForProject(
+				scope.userId,
+				{ ...repository, id: project.id },
+				null,
+				repository,
+			);
 			if (additional) additionalRepositories.push(additional);
 		}
 		return {
@@ -387,33 +407,61 @@ async function checkoutForProject(
 	userId: string,
 	project: Project,
 	workingBranch?: string | null,
+	repository: Pick<
+		ProjectRepository,
+		"fullName" | "folder"
+	> = primaryRepository(project),
 ) {
-	const defaultBranch = await projectDefaultBranch(userId, project);
+	const current = await currentRepository(userId, project);
 	return projectCheckoutFromFullName({
 		userId,
 		projectId: project.id,
-		fullName: project.fullName,
+		fullName: current.fullName,
+		folder: checkoutFolder(repository),
 		branch: sessionCloneBranch({
 			selectedBranch: project.branch,
-			defaultBranch,
-			title: projectFolderName(project.fullName),
+			defaultBranch: current.defaultBranch,
+			title: checkoutFolder(repository),
 			id: String(project.repositoryId),
 		}),
 		workingBranch: workingBranch ?? project.branch,
-		installationId: project.installationId,
+		installationId: current.installationId,
 	});
 }
 
-async function projectDefaultBranch(userId: string, project: Project) {
+/**
+ * The project's repository as GitHub has it now, by its id: renamed or moved
+ * since it was added, the project follows it before anything uses the name.
+ * GitHub not answering leaves what is saved.
+ */
+async function currentRepository(
+	userId: string,
+	project: Project,
+): Promise<
+	Pick<RepositoryChoice, "fullName" | "installationId" | "defaultBranch">
+> {
 	try {
 		// Kept 60 s across isolates; a hit mints no token and asks GitHub nothing.
-		return await cachedDefaultBranch({
+		const kept = await cachedAuthorizedRepository({
 			userId,
 			installationId: project.installationId,
 			repositoryId: project.repositoryId,
 			token: () => githubAccessToken(userId),
 		});
+		if (
+			kept.fullName === project.fullName &&
+			kept.installationId === project.installationId
+		)
+			return kept;
+		// The kept answer can be a minute old: only a fresh one changes the project.
+		const current = await locateRepository(
+			await githubAccessToken(userId),
+			project.installationId,
+			project.repositoryId,
+		);
+		await followRepository(userId, project.id, project, current);
+		return current;
 	} catch {
-		return project.branch;
+		return { ...project, defaultBranch: project.branch };
 	}
 }

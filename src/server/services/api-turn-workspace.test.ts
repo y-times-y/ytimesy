@@ -389,6 +389,7 @@ describe("a new chat's pinned base", () => {
 	const fresh = {
 		owner: "acme",
 		name: "app",
+		folder: "app",
 		fullName: "acme/app",
 		branch: "main",
 		workingBranch: "ytimesy/fix-login-1234",

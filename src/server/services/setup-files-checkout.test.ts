@@ -73,6 +73,7 @@ const prepare = (pinnedRevision?: string) =>
 			projectId: "11111111-1111-4111-8111-111111111111",
 			owner: "acme",
 			name: "app",
+			folder: "app",
 			fullName: "acme/app",
 			branch: "main",
 			workingBranch: BRANCH,

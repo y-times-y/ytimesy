@@ -12,11 +12,14 @@ export const PROJECT_CWD_PATH = "/tmp/ytimesy-project-cwd";
 export function reusePreparedCheckoutCommand(
 	repoName: string,
 	author?: PublicationAuthor | null,
+	/** The repository's name on GitHub now: a renamed one's checkout points at it again. */
+	fullName?: string,
 ) {
 	return reuseCheckoutAtDestCommand(
 		`HOME="\${HOME:-/home/ubuntu}"
 DEST="$HOME/"${posixShellQuoted(repoName)}`,
 		author,
+		fullName,
 	);
 }
 
@@ -27,22 +30,37 @@ DEST="$HOME/"${posixShellQuoted(repoName)}`,
 export function reuseHostClonedCheckoutCommand(
 	directory: string,
 	author?: PublicationAuthor | null,
+	/** The repository's name on GitHub now: a renamed one's checkout points at it again. */
+	fullName?: string,
 ) {
 	return reuseCheckoutAtDestCommand(
 		`DEST=${posixShellQuoted(directory)}`,
 		author,
+		fullName,
 	);
+}
+
+/** Points a GitHub origin at the repository's current name, as every fetch into the checkout does; an origin elsewhere stays. */
+function followOriginCommand(fullName: string) {
+	const url = posixShellQuoted(`https://github.com/${fullName}.git`);
+	return `  case "$(git -C "$DEST" remote get-url origin 2>/dev/null)" in
+    ${url}) ;;
+    https://github.com/*) git -C "$DEST" remote set-url origin ${url} || true ;;
+  esac
+`;
 }
 
 /** `destAssignment` sets DEST; the rest sets managed git up there and reports it. */
 function reuseCheckoutAtDestCommand(
 	destAssignment: string,
 	author?: PublicationAuthor | null,
+	/** The repository's name on GitHub now: a renamed one's checkout points at it again. */
+	fullName?: string,
 ) {
 	return `${destAssignment}
 if [ -e "$DEST/.git" ]; then
   ${setupManagedGitForQuotedDirectory('"$DEST"', author)} || exit 1
-  echo present
+${fullName ? followOriginCommand(fullName) : ""}  echo present
   echo "$DEST"
   printf 'branch:%s\\n' "$(git -C "$DEST" branch --show-current 2>/dev/null)"
   printf 'cwd:%s\\n' "$(cat ${posixShellQuoted(PROJECT_CWD_PATH)} 2>/dev/null)"

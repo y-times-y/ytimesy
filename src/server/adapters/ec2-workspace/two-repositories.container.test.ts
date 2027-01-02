@@ -290,6 +290,7 @@ describe.skipIf(!enabled)(
 				projectId: "project",
 				owner: "acme",
 				name,
+				folder: name,
 				fullName: `acme/${name}`,
 				branch: "main",
 				workingBranch: BRANCH,

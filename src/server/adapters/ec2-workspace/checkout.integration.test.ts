@@ -96,6 +96,7 @@ it("a chat placed on EC2 works in the host's /workspace checkout, cloned once", 
 			{
 				owner: "acme",
 				name: "app",
+				folder: "app",
 				fullName: "acme/app",
 				branch: "main",
 				workingBranch: "ytimesy/new-chat",

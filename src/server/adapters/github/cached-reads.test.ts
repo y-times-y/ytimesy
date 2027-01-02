@@ -1,16 +1,12 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const github = vi.hoisted(() => ({
-	authorizedRepository: vi.fn(),
+	locateRepository: vi.fn(),
 	repositoryBranchSha: vi.fn(),
 }));
 vi.mock("../github", () => github);
 
-import {
-	cachedAuthorizedRepository,
-	cachedBranchSha,
-	cachedDefaultBranch,
-} from "./cached-reads";
+import { cachedAuthorizedRepository, cachedBranchSha } from "./cached-reads";
 import { createSharedGithubReads } from "./shared-read-cache";
 
 const repository = {
@@ -24,9 +20,9 @@ const reads = () => createSharedGithubReads({ shared: null });
 const target = { installationId: 7, repositoryId: 42 };
 
 beforeEach(() => {
-	github.authorizedRepository.mockReset();
+	github.locateRepository.mockReset();
 	github.repositoryBranchSha.mockReset();
-	github.authorizedRepository.mockResolvedValue(repository);
+	github.locateRepository.mockResolvedValue(repository);
 	github.repositoryBranchSha.mockResolvedValue("a".repeat(40));
 });
 
@@ -36,14 +32,14 @@ it("authorized repository: a cache hit mints no token and calls GitHub once", as
 	const input = { ...target, userId: "u1", token };
 	expect(await cachedAuthorizedRepository(input, store)).toEqual(repository);
 	expect(await cachedAuthorizedRepository(input, store)).toEqual(repository);
-	expect(github.authorizedRepository).toHaveBeenCalledTimes(1);
-	expect(github.authorizedRepository).toHaveBeenCalledWith("tok", 7, 42);
+	expect(github.locateRepository).toHaveBeenCalledTimes(1);
+	expect(github.locateRepository).toHaveBeenCalledWith("tok", 7, 42);
 	expect(token).toHaveBeenCalledTimes(1);
 });
 
 it("authorized repository: a refusal is never kept, and one user's grant never serves another", async () => {
 	const store = reads();
-	github.authorizedRepository.mockRejectedValueOnce(
+	github.locateRepository.mockRejectedValueOnce(
 		new Response("no", { status: 403 }),
 	);
 	const token = async () => "tok";
@@ -51,9 +47,9 @@ it("authorized repository: a refusal is never kept, and one user's grant never s
 		cachedAuthorizedRepository({ ...target, userId: "u1", token }, store),
 	).rejects.toBeInstanceOf(Response);
 	await cachedAuthorizedRepository({ ...target, userId: "u1", token }, store);
-	expect(github.authorizedRepository).toHaveBeenCalledTimes(2);
+	expect(github.locateRepository).toHaveBeenCalledTimes(2);
 	await cachedAuthorizedRepository({ ...target, userId: "u2", token }, store);
-	expect(github.authorizedRepository).toHaveBeenCalledTimes(3);
+	expect(github.locateRepository).toHaveBeenCalledTimes(3);
 });
 
 it("authorized repository: the synthetic load users share one read, real users never do", async () => {
@@ -66,7 +62,7 @@ it("authorized repository: the synthetic load users share one read, real users n
 		"ytimesy-load-899",
 	])
 		await cachedAuthorizedRepository({ ...target, userId, token }, store);
-	expect(github.authorizedRepository).toHaveBeenCalledTimes(1);
+	expect(github.locateRepository).toHaveBeenCalledTimes(1);
 	await cachedAuthorizedRepository(
 		{ ...target, userId: "real-1", token },
 		store,
@@ -75,15 +71,7 @@ it("authorized repository: the synthetic load users share one read, real users n
 		{ ...target, userId: "real-2", token },
 		store,
 	);
-	expect(github.authorizedRepository).toHaveBeenCalledTimes(3);
-});
-
-it("default branch: reads the repository's default branch name, kept 60 s", async () => {
-	const store = reads();
-	const input = { ...target, userId: "u1", token: async () => "tok" };
-	expect(await cachedDefaultBranch(input, store)).toBe("main");
-	expect(await cachedDefaultBranch(input, store)).toBe("main");
-	expect(github.authorizedRepository).toHaveBeenCalledTimes(1);
+	expect(github.locateRepository).toHaveBeenCalledTimes(3);
 });
 
 it("branch sha: one call per installation, repository and branch; a missing branch is not kept", async () => {

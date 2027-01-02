@@ -3,7 +3,7 @@ import {
 	HOST_CLONED_CHECKOUT_PATH,
 	projectCheckoutPath,
 } from "./project-checkout";
-import { projectFolderName } from "./projects";
+import { checkoutFolder, type ProjectRepository } from "./projects";
 
 /**
  * The home folder of each provider's machines, where a turn clones a project's
@@ -24,17 +24,14 @@ export function providerHome(provider: MachineProviderKind) {
  * chats were captured at /home/ubuntu/<repo>, which does not exist there).
  */
 export function checkpointRepositoryPaths(
-	repositories: readonly { readonly fullName: string }[],
+	repositories: readonly Pick<ProjectRepository, "fullName" | "folder">[],
 	primaryFullName: string,
 	provider: MachineProviderKind,
 ): string[] {
 	return repositories.map((repository) => {
 		return provider === "ec2" && repository.fullName === primaryFullName
 			? HOST_CLONED_CHECKOUT_PATH
-			: projectCheckoutPath(
-					providerHome(provider),
-					projectFolderName(repository.fullName),
-				);
+			: projectCheckoutPath(providerHome(provider), checkoutFolder(repository));
 	});
 }
 
@@ -52,7 +49,7 @@ type CapturedWorkspace = {
  */
 export function checkpointForProvider(
 	workspace: string,
-	repositories: readonly { readonly fullName: string }[],
+	repositories: readonly Pick<ProjectRepository, "fullName" | "folder">[],
 	primaryFullName: string,
 	target: MachineProviderKind,
 ): string {

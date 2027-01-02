@@ -19,6 +19,7 @@ vi.mock("#/server/adapters/github/git-broker", () => ({
 const checkout: ProjectCheckout = {
 	owner: "acme",
 	name: "app",
+	folder: "app",
 	fullName: "acme/app",
 	branch: "main",
 	workingBranch: "ytimesy/new-chat-1",
@@ -105,7 +106,7 @@ it("clones on a machine booted without the template and names the primary checko
 		...checkout,
 		preserveCurrentBranch: false,
 		additionalRepositories: [
-			{ ...checkout, name: "api", fullName: "acme/api" },
+			{ ...checkout, name: "api", folder: "api", fullName: "acme/api" },
 		],
 	});
 	expect(primary).toBe("/home/ubuntu/app");
@@ -173,7 +174,7 @@ describe("a Freestyle session", () => {
 		...checkout,
 		preserveCurrentBranch: false,
 		additionalRepositories: [
-			{ ...checkout, name: "api", fullName: "acme/api" },
+			{ ...checkout, name: "api", folder: "api", fullName: "acme/api" },
 		],
 	};
 	it.each([

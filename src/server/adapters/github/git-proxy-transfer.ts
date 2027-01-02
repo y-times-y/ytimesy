@@ -51,7 +51,7 @@ export function gitProxyConfiguration() {
  * Only a failed fetch or push says this; chat failure wording reads it as
  * "could not fetch its repository", so local Git steps must not use it.
  */
-const TRANSFER_FAILED =
+export const TRANSFER_FAILED =
 	"Workspace Git proxy transfer failed; check repository access.";
 
 /**

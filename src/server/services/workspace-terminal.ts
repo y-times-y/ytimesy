@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { copiedAgentMachineRef } from "#/domain/agent-session";
 import { WorkspaceId } from "#/domain/ids";
+import type { ProjectRepository } from "#/domain/projects";
 import {
 	ec2WorkspacePtyCommand,
 	terminalConnectBlockedReason,
@@ -23,7 +24,7 @@ type TerminalRequest = {
 	readonly projectId: string;
 	readonly sessionId?: string;
 	/** The project's first repository, where the shell opens. */
-	readonly fullName: string;
+	readonly repository: Pick<ProjectRepository, "fullName" | "folder">;
 	readonly cols: number;
 	readonly rows: number;
 	readonly onData: (data: Uint8Array) => void;
@@ -81,7 +82,7 @@ export async function connectWorkspaceTerminal(
 	const pty = await openWorkspacePty({
 		apiKey,
 		providerRef,
-		directory: firstCheckoutDirectory(null, input.fullName, "freestyle"),
+		directory: firstCheckoutDirectory(null, input.repository, "freestyle"),
 		cols: input.cols,
 		rows: input.rows,
 		events: {
@@ -133,7 +134,7 @@ async function connectEc2WorkspaceTerminal(
 			cols: input.cols,
 			rows: input.rows,
 			command: ec2WorkspacePtyCommand(
-				firstCheckoutDirectory(null, input.fullName, "ec2"),
+				firstCheckoutDirectory(null, input.repository, "ec2"),
 			),
 		},
 		{ onData: input.onData, onError: input.onError },

@@ -262,7 +262,7 @@ export function deferredApiTurnWorkspace(
 					: yield* loadTenantProjectCheckout(checkoutScope);
 				additionalRepositoryNames = (
 					checkout?.additionalRepositories ?? []
-				).map((repo) => repo.name);
+				).map((repo) => repo.folder);
 				const pinnedRevision = (yield* Effect.promise(() => pinsCheckout))
 					? yield* Effect.promise(() => pinning)
 					: null;
@@ -491,7 +491,7 @@ export function planNewChat(
 		.catch(() => null);
 	const plannedDirectory = fresh
 		.then((planned) =>
-			planned ? projectCheckoutPath(TEMPLATE_HOME, planned.name) : null,
+			planned ? projectCheckoutPath(TEMPLATE_HOME, planned.folder) : null,
 		)
 		.catch(() => null);
 	return {
