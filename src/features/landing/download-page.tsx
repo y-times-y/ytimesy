@@ -19,7 +19,7 @@ const MAC_STEPS = [
 ] as const;
 
 const ANDROID_STEPS = [
-	"Open the file you downloaded.",
+	"Tap Download for Android, then open the file.",
 	"If Android asks, allow installs from your browser.",
 	"Open ytimesy and sign in.",
 ] as const;
